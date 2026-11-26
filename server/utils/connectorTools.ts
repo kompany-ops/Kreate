@@ -25,7 +25,7 @@ Write lines the way a real creator talks to camera: first person, plain spoken w
 
 What you add (add_hooks, add_ctas) goes into the Library tagged "${DRAFT_TAG}" for a person to review in Kreate, and the organisation's chat gets a note that you added it.
 
-You can plan shoots end to end like a person in Kreate: change a shoot's setup, people, channels, formats and custom slots (update_shoot), put hooks, VOs and CTAs on its shot list or take them off (add_to_shot_list, remove_from_shot_list), change their wording and locations (edit_shot_list), write and change VOs (add_vo, update_vo), build its b-roll list (add_broll, update_broll, remove_broll) and move it along: planned, start and end filming, resume (set_shoot_status, the team only). On a Live shoot you can read its batches and score them from results the person gives you (get_batches, score_batch, set_element_dropped). get_shoot shows everything, including what still stops a draft being planned. Ask before removing things or changing status. You can also search the Library (search_library), change or archive hooks and CTAs (update_hooks, update_ctas), add and change formats (add_format, update_format), draft a shoot (draft_shoot), add and change brands (add_brand, update_brand: everything on the brand page, including how it pays us, its star and archiving), and add and change products and their features (add_product, add_features, update_product). A partner brand's items are theirs and can't be changed. The team can also change Settings: the voice, profile, channel slots, script rules and planning defaults (update_workspace); hook types (add_hook_types, update_hook_type); and channels and who films for them (list_channels, add_channel, update_channel). Treatments are the same for every account (list_treatments); a shoot can switch any off for itself (update_shoot treatments_off) until it goes to editing. Inviting people, roles, billing, partnerships and the Dropbox and Klip connections stay with people in Kreate. VOs and shoots you make are drafts a person reviews in Kreate.
+You can plan shoots end to end like a person in Kreate: change a shoot's setup, people, channels, formats and custom slots (update_shoot), put hooks, VOs and CTAs on its shot list or take them off (add_to_shot_list, remove_from_shot_list), change their wording and locations (edit_shot_list), write and change VOs (add_vo, update_vo), build its b-roll list (add_broll, update_broll, remove_broll) and move it along: planned, start and end filming, resume (set_shoot_status, the team only). On a Live shoot you can read its batches and score them from results the person gives you (get_batches, score_batch, set_element_dropped). get_shoot shows everything, including what still stops a draft being planned. Ask before removing things or changing status. You can also search the Library (search_library), change or archive hooks and CTAs (update_hooks, update_ctas), add and change formats (add_format, update_format), draft a shoot (draft_shoot), add and change brands (add_brand, update_brand: everything on the brand page, including how it pays us, its star and archiving), and add and change products and their features (add_product, add_features, update_product). A partner brand's items are theirs and can't be changed. The team can also change Settings: the voice, profile, channel slots, script rules and planning defaults (update_workspace); hook types (add_hook_types, update_hook_type); and channels and who films for them (list_channels, add_channel, update_channel). Treatments are the same for every account (list_treatments); a shoot can switch any off for itself (update_shoot treatments_off) until it goes to editing. Static (image) ads: the Library's static formats are designs with copy slots, variants (text, with the product, with a person) and example ads (get_static_formats shows one's example ads as images; add_static_format, update_static_format: check what's there first and suggest changing a close one over adding a near-duplicate). A brand has a design kit (get_brand_kit, update_brand_kit). On a draft shoot, put static formats on with update_shoot, write copy for each (add_static_copy, update_static_copy) and list the stills to take (add_still_shots, update_still_shots, remove_still_shots); on a Live shoot, get_batches, score_batch and set_element_dropped take medium "static" for its static batches (SB01…). Inviting people, roles, billing, partnerships and the Dropbox and Klip connections stay with people in Kreate. VOs and shoots you make are drafts a person reviews in Kreate.
 
 Everything has its own link (the \`link\` field): give it to the person whenever you mention or make something, and use share_to_chat to post an item to the chat as a card.
 
@@ -34,7 +34,7 @@ Each organisation has a chat everyone in it sees (read_chat, post_to_chat). Read
 export const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] })
 export const failure = (message: string) => ({ content: [{ type: 'text' as const, text: message }], isError: true })
 
-export type ToolResult = { content: { type: 'text', text: string }[], isError?: boolean }
+export type ToolResult = { content: ({ type: 'text', text: string } | { type: 'image', data: string, mimeType: string })[], isError?: boolean }
 export type ConnectorOrg = Org
 export type ConnectorDb = Db
 type Org = { id: string, name: string, slug: string, role: string, entitled: boolean, is_current: boolean }
@@ -87,7 +87,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
   }
 
   /** Run a tool in its organisation, turning failures into a message the AI can relay. */
-  const guarded = <A extends { organisation?: string }>(run: (args: A, org: Org, db: Db) => Promise<ReturnType<typeof text>>) =>
+  const guarded = <A extends { organisation?: string }>(run: (args: A, org: Org, db: Db) => Promise<ToolResult>) =>
     async (args: A) => {
       try {
         const org = await pick(args.organisation)
@@ -135,14 +135,15 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
 
   server.registerTool('get_workspace', {
     title: 'Get workspace',
-    description: 'Start here. The organisation\'s voice (who it is and how its scripts should sound), its channel slots and script rules, its hook types and formats. Follow all of it when writing.',
+    description: 'Start here. The organisation\'s voice (who it is and how its scripts should sound), its channel slots and script rules, its hook types, formats and static ad formats. Follow all of it when writing.',
     inputSchema: z.object({ organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async (_args: { organisation?: string }, org, db) => {
-    const [settings, hookTypes, formats] = await Promise.all([
+    const [settings, hookTypes, formats, staticFormats] = await Promise.all([
       db.from('settings').select('ai_preamble, org_profile, channel_slots, script_rules, words_per_second').limit(1).maybeSingle(),
       db.from('angles').select('name, description').eq('archived', false).order('name'),
-      db.from('formats').select('code, name, kind, description').eq('archived', false).order('code')
+      db.from('formats').select('code, name, kind, description').eq('archived', false).order('code'),
+      db.from('static_formats').select('code, name, description, variants').eq('archived', false).order('code')
     ])
     const row = must(settings)
     const rules = parseScriptRules(row?.script_rules)
@@ -160,7 +161,10 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       words_to_avoid: scriptRulesForAi(rules) || null,
       speech_pace_words_per_second: Number(row?.words_per_second) || DEFAULT_WORDS_PER_SECOND,
       hook_types: must(hookTypes),
-      formats: must(formats)
+      formats: must(formats),
+      // static (image) ad formats, and what each variant is made with (get_static_formats for more)
+      static_formats: must(staticFormats),
+      static_variants: STATIC_VARIANT_LABELS
     })
   }))
 
@@ -483,6 +487,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
   registerShootTools({ server, guarded, text, failure, link, paths, pace, organisationArg })
   registerLibraryTools({ server, guarded, text, failure, link, paths, pace, organisationArg })
   registerAccountTools({ server, guarded, text, failure, link, paths, pace, organisationArg })
+  registerStaticTools({ server, guarded, text, failure, link, paths, pace, organisationArg })
 
   // --- brands, products, features ------------------------------------------------------------------
   /** a slug that isn't taken yet in this table (name, name-2, name-3…) */

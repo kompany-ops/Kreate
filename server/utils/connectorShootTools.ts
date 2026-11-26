@@ -102,7 +102,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- reading ------------------------------------------------------------------------------------
   server.registerTool('get_shoot', {
     title: 'Get shoot',
-    description: 'Everything about one shoot: its setup, people, channels and custom slots, its formats, every hook, VO and CTA on its shot list (with scripts as they\'ll be filmed, locations and per-person wording), its b-roll shot list, and, for a draft, what still stops it being planned.',
+    description: 'Everything about one shoot: its setup, people, channels and custom slots, its formats, every hook, VO and CTA on its shot list (with scripts as they\'ll be filmed, locations and per-person wording), its b-roll shot list, its statics (static formats, copy and stills, with ids), and, for a draft, what still stops it being planned.',
     inputSchema: z.object({ code: shootArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async ({ code }: { code: string, organisation?: string }, _org, db) => {
@@ -178,6 +178,7 @@ export function registerShootTools(kit: ShootToolKit) {
           status: shot.status
         }
       }),
+      statics: shootStaticsSummary(bundle, link(`${paths.shoot(shoot.code)}?tab=statics`)),
       can_plan: shoot.status === 'draft' ? planBlockers(bundle).length === 0 : undefined,
       to_plan: shoot.status === 'draft' ? planBlockers(bundle) : undefined
     })
@@ -186,7 +187,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- setup ----------------------------------------------------------------------------------------
   server.registerTool('update_shoot', {
     title: 'Update shoot',
-    description: 'Change a shoot\'s setup: product, date, people, channels, formats, custom slot values, batch size, target per channel, b-roll variations, cast and wording mixes, kit, location notes, notes and which treatments it has on. Only what you pass changes. While it\'s a draft everything can change; once planned, only batch size, target, kit, notes and treatments (until it goes to editing). Taking people, channels or formats off takes their lines (and a format\'s VOs and b-roll) off the shot list.',
+    description: 'Change a shoot\'s setup: product, date, people, channels, formats, static formats and static settings (wording mixes, batch size), custom slot values, batch size, target per channel, b-roll variations, cast and wording mixes, kit, location notes, notes and which treatments it has on. Only what you pass changes. While it\'s a draft everything can change; once planned, only batch size, target, kit, notes and treatments (until it goes to editing). Taking people, channels or formats off takes their lines (and a format\'s VOs and b-roll) off the shot list.',
     inputSchema: z.object({
       shoot: shootArg,
       product_id: z.string().uuid().optional().describe('Another product (from list_brands). Only while it has no VOs.'),
@@ -205,6 +206,10 @@ export function registerShootTools(kit: ShootToolKit) {
       location_notes: z.string().max(2000).nullable().optional(),
       notes: z.string().max(4000).nullable().optional(),
       treatments: z.record(z.string().max(120), z.boolean()).optional().describe('Treatments to switch on (true) or off (false) for this shoot, by name (list_treatments), e.g. {"Search bar": false}. Others stay as they are.'),
+      add_static_formats: z.array(z.string().max(20)).max(20).optional().describe('Static format codes to add, e.g. ["SF02"] (get_static_formats). The first needing product or person photos adds suggested stills.'),
+      remove_static_formats: z.array(z.string().max(20)).max(20).optional().describe('Static format codes to take off (their copy goes too)'),
+      static_wording_mixes: z.number().int().min(0).max(50).optional().describe('Extra static ads per copy from mixing the other wordings of its slots (0 = first wordings only)'),
+      static_batch_size_pct: z.number().min(0).max(100).optional().describe('The share of the shoot\'s valid static recipes each static batch submits, %'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: true }
@@ -212,12 +217,13 @@ export function registerShootTools(kit: ShootToolKit) {
     shoot: string, product_id?: string, date?: string | null, people?: string[], channels?: string[], add_formats?: string[], remove_formats?: string[],
     custom_slots?: Record<string, string | null>, batch_size_pct?: number, target_per_channel?: number, broll_variations?: number,
     cast_mixes?: number, wording_mixes?: number, kit?: string, location_notes?: string | null, notes?: string | null,
-    treatments?: Record<string, boolean>, organisation?: string
+    treatments?: Record<string, boolean>, add_static_formats?: string[], remove_static_formats?: string[],
+    static_wording_mixes?: number, static_batch_size_pct?: number, organisation?: string
   }, org, db) => {
     let bundle = await loadShoot(db, input.shoot)
     requireNotLive(bundle)
     const changed: string[] = []
-    const draftOnly = (['product_id', 'date', 'people', 'channels', 'add_formats', 'remove_formats', 'custom_slots', 'broll_variations', 'cast_mixes', 'wording_mixes'] as const)
+    const draftOnly = (['product_id', 'date', 'people', 'channels', 'add_formats', 'remove_formats', 'custom_slots', 'broll_variations', 'cast_mixes', 'wording_mixes', 'add_static_formats', 'remove_static_formats'] as const)
       .filter(key => input[key] !== undefined)
     if (draftOnly.length) requireDraft(bundle, `its ${draftOnly.join(', ').replaceAll('_', ' ')}`)
 
@@ -238,6 +244,8 @@ export function registerShootTools(kit: ShootToolKit) {
     if (input.kit !== undefined) patch.kit = input.kit
     if (input.location_notes !== undefined) patch.location_notes = input.location_notes?.trim() || null
     if (input.notes !== undefined) patch.notes = input.notes?.trim() || null
+    if (input.static_wording_mixes !== undefined) patch.static_wording_variations = input.static_wording_mixes
+    if (input.static_batch_size_pct !== undefined) patch.static_submission_rate = input.static_batch_size_pct / 100
     if (input.treatments && Object.keys(input.treatments).length) {
       const off = new Set(bundle.shoot.treatments_off)
       for (const [name, on] of Object.entries(input.treatments)) {
@@ -300,6 +308,19 @@ export function registerShootTools(kit: ShootToolKit) {
       }
       changed.push('formats')
     }
+    if (input.add_static_formats?.length || input.remove_static_formats?.length) {
+      const codes = [...(input.add_static_formats ?? []), ...(input.remove_static_formats ?? [])].map(entry => entry.trim().toUpperCase())
+      const rows = list(await db.from('static_formats').select('id, code').in('code', codes))
+      const unknown = codes.filter(entry => !rows.some(row => row.code === entry))
+      if (unknown.length) throw new Error(`These aren't static formats here: ${unknown.join(', ')} (get_static_formats).`)
+      bundle = await loadShoot(db, bundle.shoot.code)
+      const adding = rows.filter(row => input.add_static_formats?.some(code => same(code, row.code)))
+      if (adding.length) await addShootStaticFormats(db, bundle, adding.map(row => row.id))
+      for (const row of rows.filter(entry => input.remove_static_formats?.some(code => same(code, entry.code)))) {
+        await removeShootStaticFormat(db, bundle, row.id)
+      }
+      changed.push('static formats')
+    }
     if (!changed.length) return failure('Nothing to change: pass at least one field.')
     bundle = await loadShoot(db, bundle.shoot.code)
     return text({
@@ -309,6 +330,7 @@ export function registerShootTools(kit: ShootToolKit) {
       people: bundle.people.map(person => person.name),
       channels: bundle.channels.map(channel => channel.name),
       formats: planFormats(bundle).map(format => format.code),
+      static_formats: bundle.statics?.formats.map(format => format.code) ?? [],
       shot_list_lines: bundle.items.length,
       to_plan: bundle.shoot.status === 'draft' ? planBlockers(bundle) : undefined,
       link: link(paths.shoot(bundle.shoot.code))

@@ -1,6 +1,8 @@
 import * as z from 'zod/v4'
 import type { Update } from '#shared/types/models'
 import type { Manifest } from '#shared/utils/manifest'
+import type { Recipe } from '#shared/utils/recipes'
+import type { StaticRecipe } from '#shared/utils/staticRecipes'
 import type { ShootToolKit } from './connectorShootTools'
 
 // The AI connector's account tools: the Settings an AI needs to write well (voice, channel slots,
@@ -287,22 +289,37 @@ export function registerAccountTools(kit: AccountToolKit) {
   // --- batches: scores ---------------------------------------------------------------------------
   const shootArg = z.string().min(2).max(10).describe('The shoot code, e.g. S008')
 
-  async function liveShoot(db: ConnectorDb, code: string) {
+  type Medium = 'video' | 'static'
+  const mediumArg = z.enum(['video', 'static']).optional().describe('video (B01…, the default) or static (SB01…, the static image ads\' batches)')
+  /** the elements a set of recipes uses: video's (treatments, hooks…) or static's (formats, variants, copy, people) */
+  const elementsOf = (medium: Medium, recipes: { id: string }[]): { kind: string, key: string }[] =>
+    medium === 'static' ? staticBatchElements(recipes as StaticRecipe[]) : batchElements(recipes as Recipe[])
+
+  async function liveShoot(db: ConnectorDb, code: string, medium: Medium = 'video') {
     const shoot = check(await db.from('shoots').select('id, code, status').eq('code', code.trim().toUpperCase()).maybeSingle())
     if (!shoot) throw new Error(`There's no shoot ${code}. Use a code from list_shoots.`)
     if (shoot.status !== 'edited') throw new Error(`${shoot.code} isn't Live, so it has no batches.`)
+    const kinds: readonly string[] = medium === 'static' ? STATIC_ELEMENT_KINDS : ELEMENT_KINDS
     const [manifest, batches, overrides] = await Promise.all([
       db.from('shoot_manifests').select('data').eq('shoot_id', shoot.id).order('version', { ascending: false }).limit(1).maybeSingle(),
-      db.from('shoot_shortlists').select('id, code, size, entry_ids, status, status_at, created_at').eq('shoot_id', shoot.id).eq('medium', 'video').order('code'),
-      db.from('shoot_element_overrides').select('element_kind, element_key, dropped').eq('shoot_id', shoot.id)
+      db.from('shoot_shortlists').select('id, code, size, entry_ids, status, status_at, created_at').eq('shoot_id', shoot.id).eq('medium', medium).order('code'),
+      db.from('shoot_element_overrides').select('element_kind, element_key, dropped').eq('shoot_id', shoot.id).in('element_kind', [...kinds])
     ])
     const batchRows = check(batches) ?? []
-    const scores = batchRows.length
-      ? check(await db.from('batch_scores').select('shortlist_id, element_kind, element_key, score').in('shortlist_id', batchRows.map(batch => batch.id))) ?? []
+    const ids = batchRows.map(batch => batch.id)
+    const scores = ids.length ? check(await db.from('batch_scores').select('shortlist_id, element_kind, element_key, score').in('shortlist_id', ids)) ?? [] : []
+    const reviews = ids.length && medium === 'static'
+      ? check(await db.from('static_render_reviews').select('shortlist_id, recipe_id, decision').in('shortlist_id', ids)) ?? []
       : []
     const data = check(manifest)?.data as Manifest | null | undefined
-    const recipes = data ? buildRecipes(data) : []
-    return { shoot, recipes, batches: batchRows, scores, overrides: check(overrides) ?? [] }
+    let recipes: { id: string }[] = []
+    if (data && medium === 'static') {
+      const input = staticInputFromManifest(data)
+      recipes = input ? buildStaticRecipes(input) : []
+    } else if (data) {
+      recipes = buildRecipes(data)
+    }
+    return { shoot, medium, recipes, batches: batchRows, scores, reviews, overrides: check(overrides) ?? [] }
   }
 
   function batchReport(loaded: Awaited<ReturnType<typeof liveShoot>>) {
@@ -311,16 +328,22 @@ export function registerAccountTools(kit: AccountToolKit) {
     const records = elementRecords(loaded.scores.filter(row => measured.has(row.shortlist_id)), loaded.overrides)
     return {
       shoot: loaded.shoot.code,
+      medium: loaded.medium,
       recipes: loaded.recipes.length,
       batches: loaded.batches.map((batch) => {
         const recipes = batch.entry_ids.map(id => byId.get(id)).filter(recipe => !!recipe)
         const scored = new Map(loaded.scores.filter(row => row.shortlist_id === batch.id).map(row => [`${row.element_kind}:${row.element_key}`, row.score]))
+        const reviews = loaded.reviews.filter(row => row.shortlist_id === batch.id)
         return {
           code: batch.code,
           status: batch.status,
           since: batch.status_at,
           renders: batch.size,
-          elements: batchElements(recipes).map(element => ({ ...element, score: scored.get(elementId(element)) ?? null }))
+          elements: elementsOf(loaded.medium, recipes).map(element => ({ ...element, score: scored.get(`${element.kind}:${element.key}`) ?? null })),
+          // static: Kanvas's renders a person approved or rejected (a rejected one can go in a later batch)
+          ...(reviews.length
+            ? { reviews: { approved: reviews.filter(row => row.decision === 'approved').length, rejected: reviews.filter(row => row.decision === 'rejected').length } }
+            : {})
         }
       }),
       // tallies across measured batches; dropped ones aren't picked for new batches
@@ -332,19 +355,20 @@ export function registerAccountTools(kit: AccountToolKit) {
 
   server.registerTool('get_batches', {
     title: 'Get batches',
-    description: 'A Live shoot\'s batches: each one\'s status (batched, rendering, submitted, measured), renders, and the elements its recipes use (treatments, hooks, formats, hook types, VOs, CTAs, people) with their scores; plus each element\'s tally across measured batches, and the scoring guide. Making batches happens in Kreate.',
-    inputSchema: z.object({ shoot: shootArg, organisation: organisationArg }),
+    description: 'A Live shoot\'s batches: each one\'s status (batched, rendering, submitted, measured), renders, and the elements its recipes use with their scores (video: treatments, hooks, formats, hook types, VOs, CTAs, people; static: static formats, variants, copy, people); plus each element\'s tally across measured batches, and the scoring guide. Video and static batches are scored apart: pass medium static for static ones. Making batches happens in Kreate.',
+    inputSchema: z.object({ shoot: shootArg, medium: mediumArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
-  }, guarded(async ({ shoot }: { shoot: string, organisation?: string }, org, db) => text({ organisation: org.name, ...batchReport(await liveShoot(db, shoot)) })))
+  }, guarded(async ({ shoot, medium }: { shoot: string, medium?: Medium, organisation?: string }, org, db) => text({ organisation: org.name, ...batchReport(await liveShoot(db, shoot, medium)) })))
 
   server.registerTool('score_batch', {
     title: 'Score batch',
     description: 'Score a batch\'s elements winner, mid or loser by the scoring guide (get_batches), or clear a score (null), and move the batch along (rendering, submitted, measured). Only measured batches count toward which elements the next batch picks or drops. Only score from results the person gives you; never guess.',
     inputSchema: z.object({
       shoot: shootArg,
-      batch: z.string().min(2).max(10).describe('The batch code, e.g. B01'),
+      batch: z.string().min(2).max(10).describe('The batch code, e.g. B01, or SB01 for a static batch'),
+      medium: mediumArg,
       scores: z.array(z.object({
-        kind: z.enum(ELEMENT_KINDS),
+        kind: z.enum([...ELEMENT_KINDS, ...STATIC_ELEMENT_KINDS]),
         key: z.string().min(1).max(200).describe('The element\'s key, as get_batches shows it'),
         score: z.enum(SCORES).nullable()
       })).max(200).optional(),
@@ -352,12 +376,12 @@ export function registerAccountTools(kit: AccountToolKit) {
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ shoot, batch: code, scores, status }: { shoot: string, batch: string, scores?: { kind: string, key: string, score: string | null }[], status?: string, organisation?: string }, org, db) => {
-    const loaded = await liveShoot(db, shoot)
+  }, guarded(async ({ shoot, batch: code, medium, scores, status }: { shoot: string, batch: string, medium?: Medium, scores?: { kind: string, key: string, score: string | null }[], status?: string, organisation?: string }, org, db) => {
+    const loaded = await liveShoot(db, shoot, medium ?? (/^SB/i.test(code.trim()) ? 'static' : 'video'))
     const batch = loaded.batches.find(entry => same(entry.code, code))
     if (!batch) return failure(`${loaded.shoot.code} has no batch ${code}. It has ${loaded.batches.map(entry => entry.code).join(', ') || 'none yet'}.`)
     const recipes = batch.entry_ids.map(id => loaded.recipes.find(recipe => recipe.id === id)).filter(recipe => !!recipe)
-    const inBatch = new Set(batchElements(recipes).map(elementId))
+    const inBatch = new Set(elementsOf(loaded.medium, recipes).map(element => `${element.kind}:${element.key}`))
     const notIn = (scores ?? []).filter(entry => !inBatch.has(`${entry.kind}:${entry.key}`))
     if (notIn.length) return failure(`Not in ${batch.code}: ${notIn.map(entry => `${entry.kind} ${entry.key}`).join(', ')}. get_batches lists its elements.`)
     if (!scores?.length && !status) return failure('Nothing to change: pass scores or a status.')
@@ -369,7 +393,7 @@ export function registerAccountTools(kit: AccountToolKit) {
       }
     }
     if (status && status !== batch.status) check(await db.from('shoot_shortlists').update({ status, status_at: new Date().toISOString() }).eq('id', batch.id))
-    return text({ organisation: org.name, batch: batch.code, scored: scores?.length ?? 0, ...(status ? { status } : {}), ...batchReport(await liveShoot(db, shoot)) })
+    return text({ organisation: org.name, batch: batch.code, scored: scores?.length ?? 0, ...(status ? { status } : {}), ...batchReport(await liveShoot(db, shoot, loaded.medium)) })
   }))
 
   server.registerTool('set_element_dropped', {
@@ -377,15 +401,15 @@ export function registerAccountTools(kit: AccountToolKit) {
     description: 'Drop an element from a Live shoot\'s future batches by hand, keep one the automatic rule dropped (2+ losers and no wins), or go back to the rule (null). Confirm with the person first.',
     inputSchema: z.object({
       shoot: shootArg,
-      kind: z.enum(ELEMENT_KINDS),
+      kind: z.enum([...ELEMENT_KINDS, ...STATIC_ELEMENT_KINDS]).describe('Video kinds (treatment, hook, format, hook_type, vo, cta, person) or static ones (static_format, variant, static_copy, avatar)'),
       key: z.string().min(1).max(200),
       dropped: z.boolean().nullable().describe('true drops it, false keeps it, null goes back to the automatic rule'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
   }, guarded(async ({ shoot, kind, key, dropped }: { shoot: string, kind: string, key: string, dropped: boolean | null, organisation?: string }, org, db) => {
-    const loaded = await liveShoot(db, shoot)
-    if (!batchElements(loaded.recipes).some(element => element.kind === kind && element.key === key)) return failure(`${loaded.shoot.code}'s recipes have no ${kind} ${key}.`)
+    const loaded = await liveShoot(db, shoot, (STATIC_ELEMENT_KINDS as readonly string[]).includes(kind) ? 'static' : 'video')
+    if (!elementsOf(loaded.medium, loaded.recipes).some(element => element.kind === kind && element.key === key)) return failure(`${loaded.shoot.code}'s recipes have no ${kind} ${key}.`)
     if (dropped === null) check(await db.from('shoot_element_overrides').delete().eq('shoot_id', loaded.shoot.id).eq('element_kind', kind).eq('element_key', key))
     else check(await db.from('shoot_element_overrides').upsert({ shoot_id: loaded.shoot.id, element_kind: kind, element_key: key, dropped }))
     return text({ organisation: org.name, shoot: loaded.shoot.code, element: `${kind}:${key}`, now: dropped === null ? 'automatic' : dropped ? 'dropped' : 'kept', link: link(`${paths.shoot(loaded.shoot.code)}?tab=batches`) })

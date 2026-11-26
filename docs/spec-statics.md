@@ -2,7 +2,7 @@
 
 Adds **static ads** to Kreate: a Library of static formats, a design kit per brand, stills on the shoot checklist, static copy written per shoot, static recipes and static batches. Kanvas makes the ads; Kreate decides what gets made, as it does with Klip. This document adds to [spec.md](spec.md); section numbers in brackets point into it. When this is built, fold it into spec.md.
 
-*2026-11-20. Built: phases 1–4 (§11). Still to build: the connector tools (§9) and Kanvas licence and billing (§8).*
+*2026-11-21. Built: phases 1–5 (§11). Still to build: Kanvas licence and billing (§8).*
 
 **Settled while building:**
 - The Kanvas contract is [contract-kanvas.md](contract-kanvas.md) (version 1), copied to Kanvas's `docs/contract.md`; `tests/kanvasContract.test.ts` keeps them together.
@@ -203,3 +203,12 @@ Every tool below runs as the person, under the database's rules, through the sam
 6. **Kanvas licence and billing.**
 
 Acceptance: a shoot with three static formats (one per variant family) plans, films stills, goes Live, builds static recipes with stable IDs, picks SB01 with no two recipes sharing a format + copy, and shows Kanvas's renders with a blocking approval for a generated product.
+
+**Phase 5 as built** (`server/utils/connectorStaticTools.ts`, plus `get_workspace`, `get_shoot`, `update_shoot` and the batch tools):
+- `get_static_formats` with `format` returns the format as text, then up to 6 of its example ads as image content (PNG, JPG, WebP, GIF up to 4 MB each); PDFs and the rest are listed with signed links.
+- `add_static_format` / `update_static_format` fetch `reference_urls` server-side (public http(s) only, images or PDF, 20 MB) and store them with `addStaticReference`; one that can't be fetched is reported under `problems` and the rest still save. `update_static_format` removes example ads by number. A new format is tagged `ai-draft` and posts the chat note (`post_ai_drafts_event` takes `static formats`).
+- `add_static_copy` / `update_static_copy` (by code, `remove: true` to delete): only the slots passed change; channel, person and feature by name.
+- `get_brand_kit` / `update_brand_kit`: colours, fonts by family (a font keeps its uploaded file while its family is unchanged), style notes, rules; logos and font files stay uploads.
+- `add_still_shots` / `update_still_shots` / `remove_still_shots` by id (`get_shoot` lists them under `statics`).
+- `update_shoot`: `add_static_formats`, `remove_static_formats` (draft only), `static_wording_mixes`, `static_batch_size_pct`.
+- `get_batches` / `score_batch` / `set_element_dropped` take `medium` (`score_batch` infers it from an `SB` code; `set_element_dropped` from the element kind). Static batches show approved / rejected review counts.
