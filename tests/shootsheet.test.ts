@@ -428,6 +428,9 @@ describe('clipSpotInfo', () => {
     // b-roll says which format's section it's in, so a clip can be reused in another format's b-roll
     b.broll[0] = { ...b.broll[0]!, format_id: 'f1' }
     expect(clipSpotInfo(b, 'broll:s1:c2:0')!.brollFormat).toBe('f1')
+    b.broll[0] = { ...b.broll[0]!, feature: { slug: 'calm', name: 'Calm' } }
+    expect(clipSpotInfo(b, 'broll:s1:c2:0')).toMatchObject({ brollFeature: 'calm', brollChannel: 'c2' })
+    expect(clipSpotInfo(b, 'broll:s1:shared:0')!.brollChannel).toBeNull()
     b.broll[0] = { ...b.broll[0]!, format_id: null }
     expect(clipSpotInfo(b, 'broll:s1:c2:0')!.brollFormat).toBeNull()
     expect(clipSpotInfo(b, 'item:nope')).toBeNull()

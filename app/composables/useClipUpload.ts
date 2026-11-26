@@ -177,6 +177,17 @@ export interface ClipSpotInfo {
   label: string
   /** b-roll only: the format whose section it's in (null: general product shots) */
   brollFormat?: string | null
+  /** b-roll only: the product feature it shows (null: generic, under any VO) */
+  brollFeature?: string | null
+  /** b-roll only: the channel it's for (null: shared by every channel) */
+  brollChannel?: string | null
+}
+
+const isBroll = (info: ClipSpotInfo) => info.shot.startsWith('broll:')
+/** whether two b-roll clips could end up in the same video: each of channel, format and feature the same or open */
+function brollCanMeet(a: ClipSpotInfo, b: ClipSpotInfo) {
+  const open = (x: string | null | undefined, y: string | null | undefined) => !x || !y || x === y
+  return open(a.brollChannel, b.brollChannel) && open(a.brollFormat, b.brollFormat) && open(a.brollFeature, b.brollFeature)
 }
 
 const shared = shallowReactive(new Map<string, SharedClip>())
@@ -529,9 +540,10 @@ export const useClipUpload = () => {
       if (spots.includes(other.target) || other.name !== file.name || (other.size !== null && other.size !== file.size)) continue
       const info = spotInfo(other.target)
       if (info && info.shot === mine) continue
-      // b-roll in two different formats' sections never lands in the same video, so reusing a clip
-      // there is fine; general product shots go under any VO, so they still count
-      if (mineInfo?.brollFormat && info?.brollFormat && mineInfo.brollFormat !== info.brollFormat) continue
+      // two b-roll clips only meet in one video on the same channel, in the same format's section and
+      // about the same feature, so the same file is fine anywhere else. General product shots (no
+      // format), generic ones (no feature) and shared ones (no channel) can go anywhere, so they count.
+      if (mineInfo && info && isBroll(mineInfo) && isBroll(info) && !brollCanMeet(mineInfo, info)) continue
       return { label: info?.label ?? 'another shot', by: other.by }
     }
     return null

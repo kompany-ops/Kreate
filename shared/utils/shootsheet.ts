@@ -659,7 +659,7 @@ export function brollShortfalls(
 export function clipSpotInfo(
   bundle: Pick<ShootBundle, 'items' | 'broll' | 'people' | 'channels' | 'statics'>,
   target: string
-): { shot: string, label: string, brollFormat?: string | null } | null {
+): { shot: string, label: string, brollFormat?: string | null, brollFeature?: string | null, brollChannel?: string | null } | null {
   const [kind, id, part] = target.split(':')
   const channelName = (channelId: string | null | undefined) => bundle.channels.find(channel => channel.id === channelId)?.name
   if (kind === 'item') {
@@ -679,7 +679,10 @@ export function clipSpotInfo(
       shot: `broll:${shot.id}`,
       label: [`b-roll "${shot.description}"`, channelName(part === 'shared' ? null : part)].filter(Boolean).join(' · '),
       // its format's section (null: general product shots, which go under any VO)
-      brollFormat: shot.format_id ?? null
+      brollFormat: shot.format_id ?? null,
+      // the feature it shows (null: generic, under any VO) and the channel it's filmed for (null: shared)
+      brollFeature: shot.feature?.slug ?? null,
+      brollChannel: part && part !== 'shared' ? part : null
     }
   }
   if (kind === 'still') {
