@@ -489,8 +489,10 @@ export interface BatchOptions {
   size: number
   /** recipe ids already batched: never batched again */
   exclude?: Set<string>
-  /** lower is picked first, before the spread (the batch loop: recipes with winning or untried elements) */
+  /** lower is picked first, before the spread */
   prefer?: (recipe: Recipe) => number
+  /** lower is picked first among recipes the spread can't tell apart (the batch loop: recipes with winning elements) */
+  favour?: (recipe: Recipe) => number
   /** recipes already picked for this batch: counted in the spread, and their hook + VO pairs are taken */
   after?: Recipe[]
 }
@@ -511,7 +513,7 @@ export function availableRecipes(recipes: Recipe[], options: Pick<BatchOptions, 
  * CTAs and b-roll only break ties. Ties after that break on a stable hash.
  */
 /** A hook + VO pair: a standalone VO's hook wordings count as different hooks. */
-const pairKey = (recipe: Recipe) => `${recipe.hook.item_id}|${recipe.hook.take ?? ''}|${recipe.vo.item_id}`
+export const pairKey = (recipe: Recipe) => `${recipe.hook.item_id}|${recipe.hook.take ?? ''}|${recipe.vo.item_id}`
 
 export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] {
   const candidates = availableRecipes(recipes, options)
@@ -527,6 +529,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     count(`format:${recipe.vo.format}`),
     count(`hook_type:${recipe.hook.hook_type}`),
     count(`treatment:${recipe.treatment?.slug ?? ''}`),
+    options.favour?.(recipe) ?? 0,
     count(`hook:${recipe.hook.item_id}`) + count(`vo:${recipe.vo.item_id}`),
     count(`cta:${recipe.cta.item_id}`),
     recipe.vo.beats.flatMap(beat => beat.broll).reduce((sum, file) => sum + count(`broll:${file}`), 0),

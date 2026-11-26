@@ -142,7 +142,7 @@ Kanvas rewrites the whole file each time; renders from every static batch stay i
 
 ```ts
 { schema_version: 1, shoot: string, batch: 'SB01', medium: 'static', manifest_version: number, generated_at: string,
-  pick: { exploit: number, explore: number }, statics_file: 'statics.json', renders_folder: 'renders/SB01', recipes: string[] }
+  statics_file: 'statics.json', renders_folder: 'renders/SB01', recipes: string[] }
 ```
 
 and `batches/SB01.csv` for people. Kanvas renders each recipe into `renders/SB01/<channel>/<recipe id>.<size>.png`, in every size its recipe lists.

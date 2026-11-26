@@ -38,9 +38,10 @@ async function saveSize() {
   })
   emit('changed')
 }
-const exploitShare = computed(() => Number(shoot.value.exploit_share ?? DEFAULT_EXPLOIT_SHARE))
 const nextCode = computed(() => nextStaticBatchCode(batches.value.map(batch => batch.code)))
-const preview = computed(() => pickStaticBatch(recipes.value, { size: size.value, exclude: batched.value, exploitShare: exploitShare.value, records: records.value }))
+// something has won (a winner not dropped): those go first where the spread can't choose
+const anyWinner = computed(() => [...records.value.values()].some(record => record.winners > 0 && !record.dropped))
+const preview = computed(() => pickStaticBatch(recipes.value, { size: size.value, exclude: batched.value, records: records.value }))
 const waitingOn = computed(() => batches.value.filter(batch => batch.status !== 'measured').map(batch => batch.code))
 const usedPct = computed(() => Math.round(loop.used.value * 100))
 
@@ -66,7 +67,6 @@ async function generate() {
       medium: 'static',
       manifest_version: manifestVersion,
       generated_at: new Date().toISOString(),
-      pick: { exploit: pick.exploit, explore: pick.explore },
       // the recipes are in ../statics.json; render each into renders/<batch>/<channel>/<recipe id>.<size>.png
       statics_file: 'statics.json',
       renders_folder: `renders/${code}`,
@@ -80,8 +80,7 @@ async function generate() {
       medium: 'static',
       size: chosen.length,
       entry_ids: chosen.map(recipe => recipe.id),
-      manifest_version: manifestVersion,
-      exploit_share: exploitShare.value
+      manifest_version: manifestVersion
     }))
   }, `${code}: ${chosen.length} static ad${chosen.length === 1 ? '' : 's'} batched`)
   generating.value = false
@@ -267,12 +266,9 @@ const NEXT: Partial<Record<BatchStatus, { status: BatchStatus, label: string, ic
             Measure {{ waitingOn.join(', ') }} first.
           </p>
           <p v-else class="text-sm text-muted">
-            {{ formatNumber(preview.recipes.length) }} ads ({{ sizePct }}% of {{ formatNumber(recipes.length) }}):
-            <template v-if="preview.exploit">
-              {{ formatNumber(preview.exploit) }} exploit winners, {{ formatNumber(preview.explore) }} explore.
-            </template>
-            <template v-else>
-              all exploring, until something wins.
+            {{ formatNumber(preview.recipes.length) }} ad{{ preview.recipes.length === 1 ? '' : 's' }}, one per format + copy, spread across variants, people and channels{{ anyWinner ? ', winners first where tied' : '' }}.
+            <template v-if="preview.recipes.length < size">
+              Batch size asks for {{ formatNumber(size) }}, but only {{ formatNumber(preview.room) }} format + copy pair{{ preview.room === 1 ? ' is' : 's are' }} left to batch: the other ads are variant and channel versions of those, for later batches.
             </template>
             <template v-if="preview.dropped">
               {{ formatNumber(preview.dropped) }} left out for a dropped element.

@@ -3,12 +3,13 @@
 // formats, hook types, treatments and people; b-roll isn't scored) as a winner, mid or loser, and
 // opens the next batch. The next batch learns from every score so far:
 // - Drop: leave out any recipe with a dropped element (2+ losers and no wins, or dropped by hand);
-// - Exploit: the shoot's share (70% by default) goes to recipes made of elements that have won;
-// - Explore: the rest goes to recipes with elements not tried yet.
+// - Spread: the rest are picked Best in Show (people, formats, hook types, treatments used least
+//   so far; no two recipes share a hook + VO pair), and where that can't choose, recipes made of
+//   elements that have won go first.
 // Nothing is ever batched twice. Pure: the app loads the scores and passes them in.
 
 import type { Recipe } from './recipes'
-import { chooseBatch } from './recipes'
+import { chooseBatch, pairKey } from './recipes'
 
 /** The elements that make a recipe, most important first: picks favour winning (or untried) treatments, then hooks, then formats… */
 export const ELEMENT_KINDS = ['treatment', 'hook', 'format', 'hook_type', 'vo', 'cta', 'person'] as const
@@ -34,7 +35,6 @@ export const SCORE_GUIDE: Record<Score, { label: string, rule: string }> = {
 
 /** Losers it takes to drop an element automatically, as long as it has never won. */
 export const DROP_AFTER_LOSSES = 2
-export const DEFAULT_EXPLOIT_SHARE = 0.7
 
 export interface Element { kind: ElementKind, key: string }
 export const elementId = (element: Element) => `${element.kind}:${element.key}`
@@ -112,26 +112,24 @@ export interface PickOptions {
   size: number
   /** recipe ids already in a batch: never batched again */
   exclude?: Set<string>
-  /** the share of the batch to exploit what's won (0-1); the rest explores */
-  exploitShare?: number
   records?: Map<string, ElementRecord>
 }
 
 export interface Pick {
   recipes: Recipe[]
-  /** how many were picked to exploit winners, and to explore untried elements */
-  exploit: number
-  explore: number
   /** recipes left out because an element is dropped */
   dropped: number
+  /**
+   * The most this batch can hold: one recipe per hook + VO pair not batched yet (the other recipes
+   * of a pair are its b-roll, CTA and treatment versions, which go in later batches)
+   */
+  room: number
 }
 
 /**
- * Pick the next batch. Before anything has won, it's all exploring (the usual Best in Show spread).
- * After that, the exploit share goes to recipes with the most (weighted) winning elements, and the
- * rest to recipes with the most untried elements, topped up from whatever's left if either runs
- * short. Within each, Best in Show still spreads people, formats, hook types and treatments, and no
- * two recipes share a hook + VO pair.
+ * Pick the next batch: leave out recipes with a dropped element, then spread (Best in Show) across
+ * people, formats, hook types and treatments, one recipe per hook + VO pair. Where the spread can't
+ * choose between recipes, the one with the most (weighted) winning elements goes first.
  */
 export function pickBatch(recipes: Recipe[], options: PickOptions): Pick {
   const records = options.records ?? new Map<string, ElementRecord>()
@@ -139,27 +137,8 @@ export function pickBatch(recipes: Recipe[], options: PickOptions): Pick {
   const stateOf = (element: Element) => elementState(records.get(elementId(element)))
   const open = recipes.filter(recipe => !exclude.has(recipe.id))
   const available = open.filter(recipe => !recipeElements(recipe).some(element => stateOf(element) === 'dropped'))
-  const dropped = open.length - available.length
-  const weigh = (recipe: Recipe, state: ReturnType<typeof elementState>) =>
-    recipeElements(recipe).filter(element => stateOf(element) === state).reduce((sum, element) => sum + WEIGHT[element.kind], 0)
-
-  const anyWinner = [...records.values()].some(record => record.winners > 0 && !record.dropped)
-  if (!anyWinner) {
-    const chosen = chooseBatch(available, { size: options.size })
-    return { recipes: chosen, exploit: 0, explore: chosen.length, dropped }
-  }
-
-  const share = Math.min(1, Math.max(0, options.exploitShare ?? DEFAULT_EXPLOIT_SHARE))
-  const exploitPool = available.filter(recipe => weigh(recipe, 'winner') > 0)
-  const exploit = chooseBatch(exploitPool, { size: Math.round(options.size * share), prefer: recipe => -weigh(recipe, 'winner') })
-  const taken = new Set(exploit.map(recipe => recipe.id))
-  const explorePool = available.filter(recipe => !taken.has(recipe.id) && weigh(recipe, 'untried') > 0)
-  const explore = chooseBatch(explorePool, { size: options.size - exploit.length, prefer: recipe => -weigh(recipe, 'untried'), after: exploit })
-  const chosen = [...exploit, ...explore]
-  // either side ran short: top up from the rest
-  if (chosen.length < options.size) {
-    const used = new Set(chosen.map(recipe => recipe.id))
-    chosen.push(...chooseBatch(available.filter(recipe => !used.has(recipe.id)), { size: options.size - chosen.length, after: chosen }))
-  }
-  return { recipes: chosen, exploit: exploit.length, explore: chosen.length - exploit.length, dropped }
+  const won = (recipe: Recipe) =>
+    recipeElements(recipe).filter(element => stateOf(element) === 'winner').reduce((sum, element) => sum + WEIGHT[element.kind], 0)
+  const chosen = chooseBatch(available, { size: options.size, favour: recipe => -won(recipe) })
+  return { recipes: chosen, dropped: open.length - available.length, room: new Set(available.map(pairKey)).size }
 }

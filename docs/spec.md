@@ -277,7 +277,7 @@ Hooks, CTAs and VOs written in a shoot (`shoot_id` set) can be deleted (RLS), wh
 - `product_id`, `shoot_date date`, `location_notes text`, `notes text`
 - `status text check (status in ('draft','planned','shooting','filmed','editing','edited'))` — `draft` → `planned` → `shooting` → `filmed` (and back, §9) → `editing` (Klip has the manifest) → `edited`, shown as **Live** (recipes built, batches running; §12b). Batches carry their own statuses
 - `stale_at`, `stale_by` — set when an admin marks the shoot **stale** (any time, from the shoot page's header; **Not stale** clears it). A stale shoot is archived from view: the shoots list hides it (its **Stale** filter shows only stale shoots) and so does the brand page. Its status and everything else stay as they are.
-- `exploit_share numeric default 0.7` — the share of each new batch that exploits elements that have won (§12b)
+- `exploit_share numeric default 0.7` — no longer used (batches stopped splitting exploit / explore, 2026-11-25)
 - `started_at`, `started_by`, `ended_at`, `ended_by` — stamped by trigger on status changes only
 - `broll_variations int default 1` (≥ 1) — different b-roll selections per hook + VO + CTA, each its own recipe; also how many clips each channel films of every b-roll shot (the checklist wants that many)
 - `vo_variations int default 1` (≥ 0) — **Cast mixes**: mixed versions per VO per channel, beats swapped between the people cast on it (0 = no mixing)
@@ -327,7 +327,7 @@ Snapshots matter: editing a template later must never change a shoot that's alre
 **shoot_shortlists** — a Live shoot's batches (§12b)
 - `shoot_id`, `code` (`B01`…), `size`, `entry_ids text[]` (recipe IDs; never repeated across batches), `manifest_version`
 - `status text check (status in ('batched','rendering','submitted','measured')) default 'batched'`, `status_at` — when it last moved
-- `exploit_share numeric` — the exploit share it was picked with
+- `exploit_share numeric` — the exploit share older batches were picked with (null from 2026-11-25)
 
 **batch_scores** — one score per element a measured batch used: `shortlist_id`, `element_kind` (`hook`, `vo`, `cta`, `format`, `hook_type`, `treatment`, `person`), `element_key` (a code, hook type, treatment slug or person slug), `score` (`winner` | `mid` | `loser`), `notes`.
 
@@ -640,12 +640,10 @@ Once a shoot is Live its details lock (nothing in the plan's tabs can change), t
   - **Loser**: its ads got little or no spend.
   A batch is marked measured once every element is scored.
 - **Undo and reset** (owner or team): **Undo** on the latest batch deletes it and its scores (`undo_batch`), so its recipes can be batched again and the next batch reuses its code. Only the latest, since each batch was picked from the scores before it. **Reset all batches** deletes every batch and score (`reset_batches`), starting again from B01. Either way their `batches/Bxx.json` and `.csv` and `renders/Bxx/` (with anything rendered) go to Dropbox's deleted files; elements dropped or kept by hand stay as they are.
-- **Exploit / Explore / Drop** (only measured batches' scores count):
-  - **Drop**: an element with 2+ losers and no wins is dropped automatically, and any element can be dropped or kept by hand in the **Elements** panel (`shoot_element_overrides`). Recipes with a dropped element are left out;
-  - **Exploit**: the shoot's exploit share (70% by default, editable per shoot, recorded on each batch) goes to recipes with the most winning elements, treatments, hooks and formats counting double;
-  - **Explore**: the rest goes to recipes with the most untried elements (weighted the same way). Either side running short is topped up from the rest. Before anything has won, the whole batch explores.
-- **Spread** (Best in Show, within exploit and explore alike): no two recipes in a batch share a hook + VO pair (a shared hook is fine), so b-roll variations of one recipe go in later batches; each pick is then the recipe whose person, then format, then hook type, then treatment has been used least so far; CTAs and b-roll only break ties. A mixed VO is its own VO here, and mixed recipes count as one more "person".
-- **Files**: `recipes.json` (every valid recipe, written when the shoot goes Live), `batches/B01.json` (the recipe IDs grouped by channel, in pick order within each, with the manifest version and how many exploit and explore; plus `B01.csv` for people, in the same order) and an empty `renders/B01/<channel>/` for each channel in the batch. Klip's renderer renders each recipe to `renders/B01/<channel>/<recipe id>.mp4` from `edited/` and writes `renders/B01/report.json`.
+- **Drop** (only measured batches' scores count): an element with 2+ losers and no wins is dropped automatically, and any element can be dropped or kept by hand in the **Elements** panel (`shoot_element_overrides`). Recipes with a dropped element are left out.
+- **Spread** (Best in Show): no two recipes in a batch share a hook + VO pair (a shared hook is fine), so b-roll, CTA and treatment versions of one go in later batches; each pick is then the recipe whose person, then format, then hook type, then treatment has been used least so far; then recipes with the most winning elements (treatments, hooks and formats counting double); CTAs and b-roll only break the remaining ties. A mixed VO is its own VO here, and mixed recipes count as one more "person". There's no exploit / explore split (removed 2026-11-25).
+- **Size**: the batch size asks for a share of the recipes, but a batch holds at most one recipe per hook + VO pair not batched yet; the Batches tab says so when that caps it.
+- **Files**: `recipes.json` (every valid recipe, written when the shoot goes Live), `batches/B01.json` (the recipe IDs grouped by channel, in pick order within each, with the manifest version; plus `B01.csv` for people, in the same order) and an empty `renders/B01/<channel>/` for each channel in the batch. Klip's renderer renders each recipe to `renders/B01/<channel>/<recipe id>.mp4` from `edited/` and writes `renders/B01/report.json`.
 
 ### Treatments
 

@@ -5,9 +5,9 @@ import type { BatchLoop, BatchRow, BatchStatus } from '~/composables/useBatchLoo
 
 // A Live shoot's batches (spec §14b). Each goes batched -> rendering (Showdog) -> submitted (to the
 // brand) -> measured: every element it used is scored winner, mid or loser by the guidelines. Once
-// every batch is measured the next can be made: dropped elements are left out, the exploit share
-// goes to recipes with winning elements and the rest explores untried ones. Nothing is batched
-// twice. Making one writes batches/B01.json (+ CSV) and an empty renders/B01/<channel>/ per channel
+// every batch is measured the next can be made: dropped elements are left out, the rest are spread
+// across people, formats, hook types and treatments (winners first where that's a tie), one recipe
+// per hook + VO pair. Nothing is batched twice. Making one writes batches/B01.json (+ CSV) and an empty renders/B01/<channel>/ per channel
 // for Showdog, all of it grouped by channel; the recipes themselves were written when it went Live.
 const props = defineProps<{ bundle: LoadedShoot, loop: BatchLoop }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -38,19 +38,10 @@ async function saveSize() {
   emit('changed')
 }
 const nextCode = computed(() => nextBatchCode(batches.value.map(batch => batch.code)))
-const exploitPct = ref(Math.round(Number(shoot.value.exploit_share ?? DEFAULT_EXPLOIT_SHARE) * 100))
-watch(() => shoot.value.exploit_share, value => exploitPct.value = Math.round(Number(value ?? DEFAULT_EXPLOIT_SHARE) * 100))
-const preview = computed(() => pickBatch(recipes.value, { size: size.value, exclude: batched.value, exploitShare: exploitPct.value / 100, records: records.value }))
+// something has won (a winner not dropped): those go first where the spread can't choose
+const anyWinner = computed(() => [...records.value.values()].some(record => record.winners > 0 && !record.dropped))
+const preview = computed(() => pickBatch(recipes.value, { size: size.value, exclude: batched.value, records: records.value }))
 const waitingOn = computed(() => batches.value.filter(batch => batch.status !== 'measured').map(batch => batch.code))
-
-async function saveShare() {
-  const share = Math.min(100, Math.max(0, Math.round(Number(exploitPct.value) || 0)))
-  exploitPct.value = share
-  await run(async () => {
-    must(await db.from('shoots').update({ exploit_share: share / 100 }).eq('id', shoot.value.id))
-  })
-  emit('changed')
-}
 
 const generating = ref(false)
 async function generate() {
@@ -71,8 +62,8 @@ async function generate() {
     await dropboxUploader.writeText(`${base.value}/batches/${code}.json`, JSON.stringify({
       // 9: recipes.json is version 3: each take carries its blocks and Klip's text, and a treated
       // version uses the untreated version's takes (docs/contract.md §7).
-      // 8: recipes.json is written when the shoot goes Live; `pick` says how many exploit winners
-      // and how many explore. 7: beats, hook and CTA can be shown screen (text: `text`, no file) or voice_note;
+      // 8: recipes.json is written when the shoot goes Live (and `pick` said how many exploited
+      // winners; no longer written). 7: beats, hook and CTA can be shown screen (text: `text`, no file) or voice_note;
       // treatments can be combinations (`parts`). 6: recipe.treatment. 5: standalone VOs, each beat's
       // option and show. 4: hook.hook_type. 3: mixed VOs. 2: renders split by channel
       schema_version: 9,
@@ -80,7 +71,6 @@ async function generate() {
       batch: code,
       manifest_version: manifestVersion,
       generated_at: new Date().toISOString(),
-      pick: { exploit: pick.exploit, explore: pick.explore },
       // the recipes are in ../recipes.json; render each into renders/<batch>/<channel>/<recipe id>.mp4
       recipes_file: 'recipes.json',
       renders_folder: `renders/${code}`,
@@ -95,8 +85,7 @@ async function generate() {
       code,
       size: chosen.length,
       entry_ids: chosen.map(recipe => recipe.id),
-      manifest_version: manifestVersion,
-      exploit_share: exploitPct.value / 100
+      manifest_version: manifestVersion
     }))
   }, `${code}: ${chosen.length} recipe${chosen.length === 1 ? '' : 's'} batched`)
   generating.value = false
@@ -242,7 +231,6 @@ const tally = (element: Element) => {
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const pct = (value: number | null) => value === null ? null : Math.round(Number(value) * 100)
 const KIND_ICONS: Record<ElementKind, string> = {
   treatment: 'i-lucide-sparkles', hook: 'i-lucide-anchor', format: 'i-lucide-layout-template', hook_type: 'i-lucide-tags',
   vo: 'i-lucide-mic', cta: 'i-lucide-megaphone', person: 'i-lucide-user'
@@ -266,12 +254,9 @@ const KIND_ICONS: Record<ElementKind, string> = {
             Measure {{ waitingOn.join(', ') }} first: each batch learns from the scores of the ones before it.
           </p>
           <p v-else class="text-sm text-muted">
-            {{ formatNumber(preview.recipes.length) }} recipes ({{ sizePct }}% of {{ formatNumber(recipes.length) }}):
-            <template v-if="preview.exploit">
-              {{ formatNumber(preview.exploit) }} exploit winners, {{ formatNumber(preview.explore) }} explore.
-            </template>
-            <template v-else>
-              all exploring, until something wins.
+            {{ formatNumber(preview.recipes.length) }} recipe{{ preview.recipes.length === 1 ? '' : 's' }}, one per hook + VO pair, spread across people, formats, hook types and treatments{{ anyWinner ? ', winners first where tied' : '' }}.
+            <template v-if="preview.recipes.length < size">
+              Batch size asks for {{ formatNumber(size) }}, but only {{ formatNumber(preview.room) }} hook + VO pair{{ preview.room === 1 ? ' is' : 's are' }} left to batch: the other recipes are b-roll, CTA and treatment versions of those, and go in later batches.
             </template>
             <template v-if="preview.dropped">
               {{ formatNumber(preview.dropped) }} left out for a dropped element.
@@ -296,17 +281,7 @@ const KIND_ICONS: Record<ElementKind, string> = {
           </template>
         </UInput>
         <span class="text-muted">· {{ formatNumber(size) }} of {{ formatNumber(recipes.length) }} recipes</span>
-        <span class="text-xs text-dimmed">The share of the shoot's recipes each batch takes (at least one). Also the shoot's Batch size in Setup.</span>
-      </div>
-      <div v-if="isAdmin" class="flex flex-wrap items-center gap-2 text-sm">
-        <span class="text-muted">Exploit</span>
-        <UInput v-model.number="exploitPct" type="number" min="0" max="100" class="w-20" size="sm" @change="saveShare">
-          <template #trailing>
-            <span class="text-xs text-muted">%</span>
-          </template>
-        </UInput>
-        <span class="text-muted">· explore {{ 100 - exploitPct }}%</span>
-        <span class="text-xs text-dimmed">Exploit: recipes with elements that have won. Explore: recipes with elements not tried yet.</span>
+        <span class="text-xs text-dimmed">The share of the shoot's recipes each batch asks for (at least one), capped at one recipe per hook + VO pair. Also the shoot's Batch size in Setup.</span>
       </div>
     </UCard>
 
@@ -317,7 +292,6 @@ const KIND_ICONS: Record<ElementKind, string> = {
         <span class="font-mono font-semibold text-highlighted">{{ batch.code }}</span>
         <UBadge :label="BATCH_STATUS_LABELS[batch.status]" :color="BATCH_STATUS_COLORS[batch.status]" variant="subtle" size="sm" />
         <span class="text-muted">{{ batch.size }} recipe{{ batch.size === 1 ? '' : 's' }}</span>
-        <span v-if="pct(batch.exploit_share) !== null" class="text-xs text-dimmed">{{ pct(batch.exploit_share) }}% exploit</span>
         <span class="ml-auto text-xs text-muted">{{ BATCH_STATUS_LABELS[batch.status] }} {{ when(batch.status_at) }}</span>
         <UButton
           v-if="isAdmin && NEXT[batch.status]"

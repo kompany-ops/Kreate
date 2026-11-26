@@ -509,18 +509,19 @@ describe('the batch loop', () => {
     expect(pick.recipes.every(recipe => recipe.hook.code === 'H01')).toBe(true)
   })
 
-  it('exploits winners with the shoot’s share and explores untried elements with the rest', () => {
-    const records = elementRecords([score('hook', 'H01', 'winner'), score('cta', 'C01', 'mid'), score('cta', 'C02', 'mid')])
-    const pick = pickBatch(recipes, { size: 4, exploitShare: 0.5, records })
-    expect(pick).toMatchObject({ exploit: 2, explore: 2 })
-    expect(pick.recipes.slice(0, 2).map(recipe => recipe.hook.code)).toEqual(['H01', 'H01'])
-    expect(pick.recipes.slice(2).map(recipe => recipe.hook.code)).toEqual(['H02', 'H02'])
-    expect(new Set(pick.recipes.map(recipe => recipe.id)).size).toBe(4)
+  it('spreads first, puts winners first where the spread is tied, and caps a batch at one recipe per hook + VO pair', () => {
+    const records = elementRecords([score('hook', 'H02', 'winner')])
+    const pick = pickBatch(recipes, { size: 50, records })
+    // one per hook + VO pair: the batch holds `room` recipes however large the size asked for
+    expect(pick.recipes).toHaveLength(pick.room)
+    expect(new Set(pick.recipes.map(recipe => `${recipe.hook.item_id}|${recipe.vo.item_id}`)).size).toBe(pick.recipes.length)
+    // a tie on the spread goes to the winner
+    expect(pickBatch(recipes, { size: 1, records }).recipes[0]!.hook.code).toBe('H02')
   })
 
-  it('explores everything until something has won, and never repeats a batched recipe', () => {
+  it('never repeats a batched recipe', () => {
     const first = pickBatch(recipes, { size: 3 })
-    expect(first).toMatchObject({ exploit: 0, explore: 3 })
+    expect(first.recipes).toHaveLength(3)
     const second = pickBatch(recipes, { size: 8, exclude: new Set(first.recipes.map(recipe => recipe.id)) })
     expect(second.recipes.some(recipe => first.recipes.includes(recipe))).toBe(false)
   })

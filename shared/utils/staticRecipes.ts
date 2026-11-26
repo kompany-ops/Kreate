@@ -2,7 +2,7 @@
 // make, built from its manifest, and the static batch loop (§7). Kreate decides which ads exist;
 // Kanvas makes them. Pure and deterministic: the same manifest makes the same recipes and IDs.
 import type { ElementRecord } from './batchLoop'
-import { DEFAULT_EXPLOIT_SHARE, elementState } from './batchLoop'
+import { elementState } from './batchLoop'
 import type { PlanStatic } from './kanvas'
 import { buildStaticPlan } from './kanvas'
 import { batchSize, hash, pickCombos } from './recipes'
@@ -149,13 +149,14 @@ export function staticBatchElements(recipes: StaticRecipe[]) {
 
 /**
  * Choose a static batch, one recipe at a time (Best in Show): no two share a format + copy pair; then
- * the least-used variant, person and format first; ties on a stable hash.
+ * the least-used variant, person and format first; then `favour`; ties on a stable hash.
  */
-export function chooseStaticBatch(recipes: StaticRecipe[], options: { size: number, prefer?: (recipe: StaticRecipe) => number, after?: StaticRecipe[] }): StaticRecipe[] {
+const pair = (recipe: StaticRecipe) => `${recipe.format}|${recipe.copy.code}`
+
+export function chooseStaticBatch(recipes: StaticRecipe[], options: { size: number, prefer?: (recipe: StaticRecipe) => number, favour?: (recipe: StaticRecipe) => number, after?: StaticRecipe[] }): StaticRecipe[] {
   const used = new Map<string, number>()
   const count = (key: string) => used.get(key) ?? 0
   const pairs = new Set<string>()
-  const pair = (recipe: StaticRecipe) => `${recipe.format}|${recipe.copy.code}`
   const take = (recipe: StaticRecipe) => {
     pairs.add(pair(recipe))
     for (const key of [`variant:${recipe.variant}`, `person:${recipe.person ?? ''}`, `format:${recipe.format}`, `channel:${recipe.channel}`]) used.set(key, count(key) + 1)
@@ -168,6 +169,7 @@ export function chooseStaticBatch(recipes: StaticRecipe[], options: { size: numb
     count(`person:${recipe.person ?? ''}`),
     count(`format:${recipe.format}`),
     count(`channel:${recipe.channel}`),
+    options.favour?.(recipe) ?? 0,
     hash(recipe.id)
   ]
   const better = (a: number[], b: number[]) => {
@@ -195,34 +197,20 @@ export function chooseStaticBatch(recipes: StaticRecipe[], options: { size: numb
 }
 
 /**
- * The next static batch (§7), as video's: dropped elements are left out; once something has won,
- * the exploit share goes to recipes with the most (weighted) winning elements and the rest to the
- * most untried; topped up from the rest if either runs short. Nothing is batched twice.
+ * The next static batch (§7), as video's: recipes with a dropped element are left out, the rest
+ * spread Best in Show with one per format + copy pair, and where the spread can't choose, the one
+ * with the most (weighted) winning elements goes first. Nothing is batched twice. `room` is the most
+ * the batch can hold: one per format + copy pair not batched yet.
  */
-export function pickStaticBatch(recipes: StaticRecipe[], options: { size: number, exclude?: Set<string>, exploitShare?: number, records?: Map<string, ElementRecord> }) {
+export function pickStaticBatch(recipes: StaticRecipe[], options: { size: number, exclude?: Set<string>, records?: Map<string, ElementRecord> }) {
   const records = options.records ?? new Map<string, ElementRecord>()
   const stateOf = (element: { kind: string, key: string }) => elementState(records.get(`${element.kind}:${element.key}`))
   const open = recipes.filter(recipe => !options.exclude?.has(recipe.id))
   const available = open.filter(recipe => !staticRecipeElements(recipe).some(element => stateOf(element) === 'dropped'))
-  const dropped = open.length - available.length
-  const weigh = (recipe: StaticRecipe, state: ReturnType<typeof elementState>) =>
-    staticRecipeElements(recipe).filter(element => stateOf(element) === state).reduce((sum, element) => sum + WEIGHT[element.kind], 0)
-
-  const anyWinner = [...records.values()].some(record => record.winners > 0 && !record.dropped)
-  if (!anyWinner) {
-    const chosen = chooseStaticBatch(available, { size: options.size })
-    return { recipes: chosen, exploit: 0, explore: chosen.length, dropped }
-  }
-  const share = Math.min(1, Math.max(0, options.exploitShare ?? DEFAULT_EXPLOIT_SHARE))
-  const exploit = chooseStaticBatch(available.filter(recipe => weigh(recipe, 'winner') > 0), { size: Math.round(options.size * share), prefer: recipe => -weigh(recipe, 'winner') })
-  const taken = new Set(exploit.map(recipe => recipe.id))
-  const explore = chooseStaticBatch(available.filter(recipe => !taken.has(recipe.id) && weigh(recipe, 'untried') > 0), { size: options.size - exploit.length, prefer: recipe => -weigh(recipe, 'untried'), after: exploit })
-  const chosen = [...exploit, ...explore]
-  if (chosen.length < options.size) {
-    const used = new Set(chosen.map(recipe => recipe.id))
-    chosen.push(...chooseStaticBatch(available.filter(recipe => !used.has(recipe.id)), { size: options.size - chosen.length, after: chosen }))
-  }
-  return { recipes: chosen, exploit: exploit.length, explore: chosen.length - exploit.length, dropped }
+  const won = (recipe: StaticRecipe) =>
+    staticRecipeElements(recipe).filter(element => stateOf(element) === 'winner').reduce((sum, element) => sum + WEIGHT[element.kind], 0)
+  const chosen = chooseStaticBatch(available, { size: options.size, favour: recipe => -won(recipe) })
+  return { recipes: chosen, dropped: open.length - available.length, room: new Set(available.map(pair)).size }
 }
 
 /** SB01, SB02…: the next static batch code. */

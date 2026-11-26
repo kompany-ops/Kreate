@@ -113,14 +113,16 @@ describe('static batches', () => {
     expect(new Set(pick.recipes.map(recipe => recipe.variant)).size).toBe(2)
   })
 
-  it('leaves out dropped elements and exploits winners', () => {
+  it('leaves out dropped elements and puts winners first where the spread is tied', () => {
     const recipes = buildStaticRecipes(input())
     const dropped = elementRecords([], [{ element_kind: 'variant', element_key: 'text', dropped: true }])
     expect(pickStaticBatch(recipes, { size: 10, records: dropped }).recipes.every(recipe => recipe.variant !== 'text')).toBe(true)
     const won = elementRecords([{ element_kind: 'static_format', element_key: 'SF02', score: 'winner' }])
-    const pick = pickStaticBatch(recipes, { size: 2, records: won, exploitShare: 0.5 })
-    expect(pick.exploit).toBe(1)
+    const pick = pickStaticBatch(recipes, { size: 1, records: won })
     expect(pick.recipes[0]!.format).toBe('SF02')
+    // one per format + copy pair, whatever the size
+    const all = pickStaticBatch(recipes, { size: 50 })
+    expect(all.recipes).toHaveLength(all.room)
   })
 })
 
