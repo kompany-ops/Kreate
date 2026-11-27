@@ -8,6 +8,9 @@ import type { BrollShot } from '#shared/utils/loadShoot'
 // shots. Shared by every channel. Panels start collapsed. A shot can be for one product feature:
 // its clips go in b-roll/<beat>/<feature>/ and only under VOs about that feature; otherwise it's
 // generic b-roll for its beat. The feature is set while the shoot is a draft (it names the folder).
+// A shot can be used for other beats too (Also for…): each use is its own row, the same as the
+// first (`same_as`), with its description kept in sync by the database. They're filmed once on the
+// checklist, one clip filling them all.
 export interface BrollFormat {
   id: string
   code: string
@@ -164,6 +167,40 @@ function suggestionMenu(section: BrollSection, beat: string): DropdownMenuItem[]
   ]
 }
 
+// --- one shot, several beats ------------------------------------------------------------------
+const sectionOf = (shot: Row<'broll_shots'>) => sections.value.find(section => section.formatId ? shot.format_id === section.formatId : isGeneral(shot))
+/** where a shot is used, e.g. "F02 · problem" or "General · product" */
+const placeLabel = (shot: Row<'broll_shots'>) => `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'General'} · ${shot.beat}`
+const leadOf = (shot: Row<'broll_shots'>) => shot.same_as ? props.shots.find(entry => entry.id === shot.same_as) ?? null : null
+const followersOf = (shot: Row<'broll_shots'>) => props.shots.filter(entry => entry.same_as === shot.id)
+/** The other beats a shot can also be used for (not already in its group), as a menu. */
+function alsoForMenu(shot: Row<'broll_shots'>): DropdownMenuItem[][] {
+  const group = [shot, ...followersOf(shot)]
+  const taken = new Set(group.map(entry => `${sectionOf(entry)?.value}|${entry.beat}`))
+  return sections.value.map(section => section.beats
+    .filter(beat => !taken.has(`${section.value}|${beat}`))
+    .map(beat => ({
+      label: `${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}`,
+      icon: 'i-lucide-plus',
+      onSelect: () => alsoFor(shot, section, beat)
+    }))).filter(items => items.length)
+}
+async function alsoFor(shot: Row<'broll_shots'>, section: BrollSection, beat: string) {
+  await run(async () => {
+    must(await db.from('broll_shots').insert({
+      shoot_id: props.shootId,
+      channel_id: shot.channel_id,
+      format_id: section.formatId,
+      beat,
+      description: shot.description,
+      feature_id: shot.feature_id,
+      same_as: shot.id,
+      sort_order: nextOrder()
+    }))
+    emit('changed')
+  }, `Also used for ${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}`)
+}
+
 async function update(shot: Row<'broll_shots'>, patch: Update<'broll_shots'>) {
   await run(async () => {
     must(await db.from('broll_shots').update(patch).eq('id', shot.id))
@@ -287,7 +324,25 @@ async function remove(shot: Row<'broll_shots'>) {
                 placeholder="Describe the shot"
                 size="sm"
                 class="min-w-48 flex-1"
+                :disabled="!!leadOf(shot)"
+                :title="leadOf(shot) ? `The same shot as ${placeLabel(leadOf(shot)!)}: change it there` : undefined"
                 @change="update(shot, { description: ($event.target as HTMLInputElement).value })"
+              />
+              <UBadge
+                v-if="leadOf(shot)"
+                :label="`Same shot as ${placeLabel(leadOf(shot)!)}`"
+                icon="i-lucide-link"
+                color="primary"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-else-if="followersOf(shot).length"
+                :label="`Also for ${followersOf(shot).map(placeLabel).join(', ')}`"
+                icon="i-lucide-link"
+                color="primary"
+                variant="subtle"
+                size="sm"
               />
               <USelectMenu
                 v-if="features.length"
@@ -322,6 +377,24 @@ async function remove(shot: Row<'broll_shots'>) {
                 size="sm"
               />
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
+              <!-- the same shot for other beats: filmed once, one clip for all of them -->
+              <UDropdownMenu
+                v-if="props.draft && !leadOf(shot) && alsoForMenu(shot).length"
+                :items="alsoForMenu(shot)"
+                :content="{ align: 'end' }"
+              >
+                <UButton icon="i-lucide-copy-plus" size="xs" color="neutral" variant="ghost" aria-label="Also use this shot for another beat" title="Also for another beat" />
+              </UDropdownMenu>
+              <UButton
+                v-if="props.draft && leadOf(shot)"
+                icon="i-lucide-unlink"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                aria-label="Make this its own shot"
+                title="Make it its own shot (filmed separately)"
+                @click="update(shot, { same_as: null })"
+              />
               <UButton
                 v-if="props.draft"
                 icon="i-lucide-x"

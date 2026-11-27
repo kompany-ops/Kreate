@@ -2,7 +2,7 @@
 import type { Json } from '#shared/types/database.types'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleTreatment } from '#shared/utils/shootsheet'
-import type { EditsCheck, Manifest } from '#shared/utils/manifest'
+import type { BrollTick, EditsCheck, Manifest } from '#shared/utils/manifest'
 import type { KlipIndex } from '#shared/utils/klip'
 
 // Filmed → Editing → Live (spec §14, docs/contract.md). Starting editing writes the plan's manifest
@@ -81,7 +81,7 @@ async function backToFilmed() {
 const checking = ref(false)
 const result = ref<EditsCheck | null>(null)
 let index: KlipIndex | null = null
-let brollShots = new Map<string, string>()
+let brollShots = new Map<string, BrollTick[]>()
 /** each still's photos in raw/, for static recipes */
 let stills: ReturnType<typeof stillAssets> = { product: {}, avatar: {} }
 
@@ -98,13 +98,16 @@ async function check() {
       db.from('shoot_clips').select('target, path, state').eq('shoot_id', shoot.value.id)
     ])
     const rows = clipRows.data ?? []
-    // which b-roll shot each uploaded clip was for, by its place in raw/
-    brollShots = new Map(rows
-      .filter(row => row.target.startsWith('broll:') && row.path)
-      .flatMap((row) => {
-        const relative = relativeToStage(props.bundle, row.path!, status.root, 'raw')
-        return relative ? [[relative, row.target.split(':')[1]!] as [string, string]] : []
-      }))
+    // every b-roll shot (and channel) each uploaded clip is ticked for, by its place in raw/: one
+    // file can fill shots on several channels and beats
+    brollShots = new Map()
+    for (const row of rows) {
+      if (!row.target.startsWith('broll:') || !row.path) continue
+      const relative = relativeToStage(props.bundle, row.path, status.root, 'raw')
+      if (!relative) continue
+      const [, shot, channel] = row.target.split(':')
+      brollShots.set(relative, [...(brollShots.get(relative) ?? []), { shot: shot!, channel: channel && channel !== 'shared' ? channel : null }])
+    }
 
     stills = stillAssets(raw.flatMap((file) => {
       const relative = relativeToStage(props.bundle, file.path, status.root, 'raw')

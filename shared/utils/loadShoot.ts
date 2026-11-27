@@ -223,12 +223,17 @@ export function bundleToCalcInput(
       status: item.status,
       recordingKey: recordingKey(item, bundle.channelSlots)
     })),
-    // b-roll is only filmed on channels with a VO it can go under (its beat, its feature)
-    brollShots: bundle.broll.map(shot => ({
-      channelId: shot.channel_id ?? null,
-      status: shot.status,
-      ...(shot.feature || shot.format_id ? { channels: brollChannelIds(bundle, shot) } : {})
-    })),
+    // b-roll is only filmed on channels with a VO it can go under (its beat, its feature); a shot
+    // also used for other beats (`same_as` it) is filmed once, on any channel one of them needs
+    brollShots: bundle.broll.filter(shot => !shot.same_as).map((shot) => {
+      const group = [shot, ...bundle.broll.filter(entry => entry.same_as === shot.id)]
+      const scoped = group.some(entry => entry.feature || entry.format_id)
+      return {
+        channelId: shot.channel_id ?? null,
+        status: shot.status,
+        ...(scoped ? { channels: [...new Set(group.flatMap(entry => brollChannelIds(bundle, entry)))] } : {})
+      }
+    }),
     submissionRate: Number(bundle.shoot.submission_rate),
     brollVariations: bundle.shoot.broll_variations,
     voVariations: bundle.shoot.vo_variations ?? 0,

@@ -175,7 +175,9 @@ export function registerShootTools(kit: ShootToolKit) {
           description: shot.description,
           feature: shot.feature?.name ?? null,
           channel: channelName(shot.channel_id),
-          status: shot.status
+          status: shot.status,
+          // the same shot as another (one description, filmed once with it)
+          same_as: shot.same_as ?? undefined
         }
       }),
       statics: shootStaticsSummary(bundle, link(`${paths.shoot(shoot.code)}?tab=statics`)),
@@ -700,19 +702,20 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('update_broll', {
     title: 'Update b-roll',
-    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for.',
+    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for, or make it the same shot as another (one description, filmed once, one clip for both: use it when one shot fits several beats or formats).',
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
         id: z.string().uuid(),
         description: z.string().min(1).max(500).optional(),
         beat: z.string().max(60).optional(),
-        feature: z.string().max(120).nullable().optional().describe('The feature it shows, by name; null: generic')
+        feature: z.string().max(120).nullable().optional().describe('The feature it shows, by name; null: generic'),
+        same_as: z.string().uuid().nullable().optional().describe('While it\'s a draft: the id of the shot it\'s the same as (it takes that shot\'s description and is filmed with it); null makes it its own shot again')
       })).min(1).max(50),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ shoot: code, shots }: { shoot: string, shots: { id: string, description?: string, beat?: string, feature?: string | null }[], organisation?: string }, org, db) => {
+  }, guarded(async ({ shoot: code, shots }: { shoot: string, shots: { id: string, description?: string, beat?: string, feature?: string | null, same_as?: string | null }[], organisation?: string }, org, db) => {
     const bundle = await loadShoot(db, code)
     requireNotLive(bundle)
     const features = list(await db.from('product_features').select('id, name').eq('product_id', bundle.shoot.product_id))
@@ -731,6 +734,11 @@ export function registerShootTools(kit: ShootToolKit) {
       if (change.feature !== undefined) {
         requireDraft(bundle, 'a b-roll shot\'s feature')
         patch.feature_id = change.feature === null ? null : byNames(features, [change.feature], `feature of ${bundle.product.name}`)[0]!.id
+      }
+      if (change.same_as !== undefined) {
+        requireDraft(bundle, 'which b-roll shots are the same')
+        if (change.same_as && !bundle.broll.some(entry => entry.id === change.same_as && entry.id !== shot.id)) throw new Error(`There's no other b-roll shot ${change.same_as} on ${bundle.shoot.code}.`)
+        patch.same_as = change.same_as
       }
       if (!Object.keys(patch).length) continue
       check(await db.from('broll_shots').update(patch).eq('id', shot.id))

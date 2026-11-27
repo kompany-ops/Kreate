@@ -10,6 +10,9 @@ import type { ClipSpotInfo } from '~/composables/useClipUpload'
 // adds the same one twice; adding one anyway asks first and takes over the slot.
 // Every clip is sanity-checked first (clipChecks.ts, presets in Settings); anything off asks
 // before saving.
+// B-roll is one file for as many shots as it fits: picking a file already uploaded for another
+// shot offers to tick that clip here too (nothing is uploaded again), Remove takes it off this shot
+// only while other shots use it, and `reuse` asks the page to tick it against more shots.
 //
 // `part` splits it so the button can sit in an item's top row and the clip below:
 // 'actions' = Add clip / Replace, 'clip' = the attached clip, 'all' = both.
@@ -44,9 +47,12 @@ const props = withDefaults(defineProps<{
 
 // A saved clip is what ticks a deliverable off: `saved` when this target gains one,
 // `removed` when it loses it.
-const emit = defineEmits<{ saved: [], removed: [] }>()
+const emit = defineEmits<{ saved: [target: string], removed: [], reuse: [target: string] }>()
 
-const { clipFor, elsewhere, save, remove, duplicateOf } = useClipUpload()
+const { clipFor, elsewhere, save, remove, duplicateOf, brollSpots, assignBroll, unassignBroll } = useClipUpload()
+const broll = computed(() => isBrollTarget(props.target))
+/** a b-roll clip's other shots: the same file ticked for them */
+const otherShots = computed(() => broll.value ? Math.max(0, brollSpots(props.target).length - 1) : 0)
 const { confirmDialog } = useConfirm()
 const toast = useToast()
 const clip = computed(() => clipFor(props.target))
@@ -90,10 +96,26 @@ async function send(file: File) {
     description: `Use this clip instead? The one on ${otherPhone.value} will no longer count.`,
     confirmLabel: 'Use this clip'
   }))) return
-  // the same file already used for another shot is usually a mix-up
+  // the same file already used for another shot: b-roll ticks that clip here too (one file for
+  // every shot it fits); for a take it's usually a mix-up
   if (props.spotInfo) {
     const spots = [props.target, ...(props.also ?? []).map(spot => spot.target)]
     const duplicate = duplicateOf(props.shoot, file, spots, props.spotInfo)
+    if (duplicate && broll.value && isBrollTarget(duplicate.target)) {
+      if (!(await confirmDialog({
+        title: 'Already added for another shot',
+        description: `${file.name} is already the clip for ${duplicate.label}${duplicate.by ? ` (added on ${duplicate.by}'s phone)` : ''}. Use that clip for this shot too? It isn't uploaded again.`,
+        confirmLabel: 'Use it here too'
+      }))) return
+      try {
+        await assignBroll(duplicate.target, [{ target: props.target, path: props.path }])
+      } catch (error) {
+        toast.add({ title: 'Couldn\'t use that clip here', description: error instanceof Error ? error.message : undefined, color: 'error', icon: 'i-lucide-triangle-alert' })
+        return
+      }
+      emit('saved', props.target)
+      return
+    }
     if (duplicate && !(await confirmDialog({
       title: 'Already used for another shot',
       description: `${file.name} is already the clip for ${duplicate.label}${duplicate.by ? ` (added on ${duplicate.by}'s phone)` : ''}. Use it here too, or cancel and pick another.`,
@@ -119,7 +141,7 @@ async function send(file: File) {
     toast.add({ title: 'Couldn\'t save the clip on this phone', description: 'The phone may be out of space. Free some up, then try again.', color: 'error', icon: 'i-lucide-hard-drive' })
     return
   }
-  emit('saved')
+  emit('saved', props.target)
 }
 
 async function onPick(event: Event) {
@@ -132,6 +154,22 @@ async function onPick(event: Event) {
 // --- clip ------------------------------------------------------------------
 
 async function removeClip() {
+  // b-roll ticked for other shots too: only this shot lets go of it
+  if (otherShots.value) {
+    if (!(await confirmDialog({
+      title: 'Take this clip off this shot?',
+      description: `It stays for the ${otherShots.value} other shot${otherShots.value === 1 ? '' : 's'} it's used for.`,
+      confirmLabel: 'Take it off'
+    }))) return
+    try {
+      await unassignBroll(props.target)
+    } catch (error) {
+      toast.add({ title: 'Couldn\'t take it off', description: error instanceof Error ? error.message : undefined, color: 'error', icon: 'i-lucide-triangle-alert' })
+      return
+    }
+    emit('removed')
+    return
+  }
   const uploaded = clip.value?.state === 'uploaded'
   if (!(await confirmDialog({
     title: uploaded ? 'Remove this clip from Dropbox?' : 'Remove this clip?',
@@ -221,8 +259,20 @@ const badge = computed(() => {
     <p v-if="showClip && !clip && other" class="flex items-center gap-1.5 rounded-md border border-default px-2 py-1.5 text-sm text-muted">
       <UIcon name="i-lucide-smartphone" class="size-4 shrink-0" />
       <span class="min-w-0 flex-1 truncate">
-        {{ other.fileName }} · on {{ otherPhone }}{{ other.state === 'uploaded' ? ' · uploaded' : '' }}
+        {{ other.fileName }} · on {{ otherPhone }}{{ other.state === 'uploaded' ? ' · uploaded' : '' }}<template v-if="otherShots">
+          · also for {{ otherShots }} other shot{{ otherShots === 1 ? '' : 's' }}
+        </template>
       </span>
+      <UButton
+        v-if="broll && other.state === 'uploaded'"
+        icon="i-lucide-copy-plus"
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        :aria-label="`Use the clip for ${props.label} for more shots`"
+        title="Use for more shots"
+        @click="emit('reuse', props.target)"
+      />
       <UButton
         v-if="other.state === 'uploaded' && other.path"
         icon="i-lucide-external-link"
@@ -246,6 +296,8 @@ const badge = computed(() => {
           <p class="text-xs text-muted tabular-nums">
             {{ formatFileSize(clip.size) }}<template v-if="clip.details">
               · {{ clip.details }}
+            </template><template v-if="otherShots">
+              · also for {{ otherShots }} other shot{{ otherShots === 1 ? '' : 's' }}
             </template>
           </p>
         </div>
@@ -261,11 +313,21 @@ const badge = computed(() => {
           @click="viewInDropbox(clip.path!)"
         />
         <UButton
+          v-if="broll"
+          icon="i-lucide-copy-plus"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          :aria-label="`Use the clip for ${props.label} for more shots`"
+          title="Use for more shots"
+          @click="emit('reuse', props.target)"
+        />
+        <UButton
           icon="i-lucide-trash-2"
           color="error"
           variant="ghost"
           size="sm"
-          :aria-label="`Remove the clip for ${props.label}`"
+          :aria-label="otherShots ? `Take the clip off ${props.label}` : `Remove the clip for ${props.label}`"
           @click="removeClip"
         />
       </div>

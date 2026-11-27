@@ -117,9 +117,9 @@ describe('buildManifest', () => {
     const manifest = buildManifest(b, index(b), {
       version: 1,
       generatedAt: '2026-10-21T10:00:00Z',
-      brollShots: new Map([['topdognix/b-roll/problem/img_1.mov', 'b1']])
+      brollShots: new Map([['topdognix/b-roll/problem/img_1.mov', [{ shot: 'b1', channel: null }]]])
     })
-    expect(manifest).toMatchObject({ version: 1, schema_version: 13, plan_hash: planHash(b) })
+    expect(manifest).toMatchObject({ version: 1, schema_version: 14, plan_hash: planHash(b) })
     // the edited clip and the raw one it came from, each under its own extension
     expect(manifest.clips[0]).toMatchObject({ file: 'topdognix/hooks/joe/H01.mp4', raw_file: 'topdognix/hooks/joe/H01.mov', blocks: { captions: 'topdognix/hooks/joe/H01.captions.webm' } })
     expect(manifest.clips[4]).toMatchObject({ file: 'topdognix/b-roll/problem/IMG_1.mp4', raw_file: 'topdognix/b-roll/problem/IMG_1.MOV' })
@@ -137,6 +137,24 @@ describe('buildManifest', () => {
     // the clip added for shot b1 knows its shot; one added some other way doesn't
     expect(manifest.clips[4]).toMatchObject({ section: 'problem', shot: { id: 'b1' } })
     expect(manifest.clips[5]).toMatchObject({ section: 'general', shot: null })
+  })
+
+  it('lists one b-roll file under every channel and beat it’s ticked for, once each', () => {
+    const b = bundle()
+    b.channels.push({ id: 'c2', name: 'topdogwhiskey', slug: 'topdogwhiskey', folder_slug: 'whiskey', dogs: ['whiskey'], slot_values: {} } as ShootBundle['channels'][number])
+    b.broll.push({ id: 'b2', channel_id: null, format_id: null, beat: 'general', description: 'pack shot', status: 'filmed' })
+    const manifest = buildManifest(b, index(b), {
+      version: 1,
+      generatedAt: '2026-10-21T10:00:00Z',
+      // IMG_1 is in nix's problem folder, ticked for b1 on both channels and for b2 (general) on nix, twice
+      brollShots: new Map([['topdognix/b-roll/problem/img_1.mov', [
+        { shot: 'b1', channel: 'c1' }, { shot: 'b1', channel: 'c2' }, { shot: 'b2', channel: 'c1' }, { shot: 'b2', channel: 'c1' }
+      ]]])
+    })
+    const img1 = manifest.clips.filter(clip => clip.kind === 'broll' && clip.file === 'topdognix/b-roll/problem/IMG_1.mp4')
+    expect(img1.map(clip => clip.kind === 'broll' ? `${clip.channel} ${clip.section} ${clip.shot?.id}` : '')).toEqual([
+      'topdognix problem b1', 'topdogwhiskey problem b1', 'topdognix general b2'
+    ])
   })
 
   it('records the problems it was marked ready with, and leaves out what Klip couldn’t edit', () => {

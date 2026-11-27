@@ -504,6 +504,7 @@ export type Database = {
           id: string
           org_id: string
           shoot_id: string
+          same_as: string | null
           sort_order: number
           status: string
           updated_at: string
@@ -520,6 +521,7 @@ export type Database = {
           id?: string
           org_id?: string
           shoot_id: string
+          same_as?: string | null
           sort_order?: number
           status?: string
           updated_at?: string
@@ -536,6 +538,7 @@ export type Database = {
           id?: string
           org_id?: string
           shoot_id?: string
+          same_as?: string | null
           sort_order?: number
           status?: string
           updated_at?: string

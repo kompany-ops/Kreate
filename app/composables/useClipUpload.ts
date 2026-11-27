@@ -8,6 +8,11 @@
 // One take can fill several spots: a line that uses no channel slot is recorded once and used
 // on each of the person's channels, so the clip is saved once under its first spot (`target`)
 // with the others in `also`, uploaded once and copied in Dropbox to the other channels' folders.
+//
+// B-roll is never copied: one clip (one file in Dropbox, in its first shot's folder) can be ticked
+// against any b-roll shots on any channel, each a `shoot_clips` row with the same `path`. The
+// manifest lists the file under every channel and beat it's ticked for (buildManifest), so Klip
+// edits it once. Taking it off a shot takes away that tick; the file goes with the last one.
 
 /**
  * saved: on this phone, waiting to be uploaded. failed: the upload didn't go through; retried with
@@ -183,12 +188,8 @@ export interface ClipSpotInfo {
   brollChannel?: string | null
 }
 
-const isBroll = (info: ClipSpotInfo) => info.shot.startsWith('broll:')
-/** whether two b-roll clips could end up in the same video: each of channel, format and feature the same or open */
-function brollCanMeet(a: ClipSpotInfo, b: ClipSpotInfo) {
-  const open = (x: string | null | undefined, y: string | null | undefined) => !x || !y || x === y
-  return open(a.brollChannel, b.brollChannel) && open(a.brollFormat, b.brollFormat) && open(a.brollFeature, b.brollFeature)
-}
+/** a b-roll spot (`broll:<shot>:<channel>:<n>`): its clip is shared between shots, not copied */
+export const isBrollTarget = (target: string) => target.startsWith('broll:')
 
 const shared = shallowReactive(new Map<string, SharedClip>())
 /** shoot code -> id, for the shared rows */
@@ -229,9 +230,15 @@ export const useClipUpload = () => {
     if (rows.error) return
     for (const [target, clip] of shared) if (clip.shootId === shoot.id) shared.delete(target)
     for (const row of rows.data ?? []) setShared(row)
-    // clips saved while offline get their shared rows now
+    // clips saved while offline get their shared rows now; an uploaded b-roll clip instead lets go
+    // of ticks taken off on another phone
     for (const clip of uniqueClips()) {
       if (clip.shoot !== shoot.code) continue
+      if (isBrollTarget(clip.target) && clip.state === 'uploaded') {
+        const kept = spotsOf(clip).filter(spot => shared.has(spot.target))
+        if (kept.length && kept.length < spotsOf(clip).length) await keepSpots(clip, kept.map(spot => spot.target)).catch(() => {})
+        continue
+      }
       for (const spot of spotsOf(clip)) if (!shared.has(spot.target)) share(spot.target, clip).catch(() => {})
     }
   }
@@ -298,6 +305,13 @@ export const useClipUpload = () => {
     if (clip.state !== 'uploaded' || !clip.path?.startsWith('/')) return
     const extension = extensionOf(clip.name, clip.type)
     await dropboxUploader.remove(clip.path)
+    if (isBrollTarget(clip.target)) {
+      // one file: drop the ticks other phones added to it too
+      const shootId = shootIds.get(clip.shoot)
+      if (shootId) await db.from('shoot_clips').delete().eq('shoot_id', shootId).eq('path', clip.path)
+      for (const [target, row] of shared) if (row.shootId === shootId && row.path === clip.path) shared.delete(target)
+      return
+    }
     for (const spot of clip.also) {
       if (spot.path) await dropboxUploader.remove(spot.path)
       else await dropboxUploader.remove(`${spot.dest}${extension}`, true)
@@ -432,8 +446,8 @@ export const useClipUpload = () => {
         return
       }
       if (!result.uploaded || !result.path) throw new Error('not uploaded')
-      // the same take into every other channel's spot
-      for (const spot of clip.also) spot.path = await uploader.copy(result.path, `${spot.dest}${extension}`)
+      // the same take into every other channel's spot; b-roll's other shots share the one file
+      for (const spot of clip.also) spot.path = isBrollTarget(clip.target) ? result.path : await uploader.copy(result.path, `${spot.dest}${extension}`)
       // no captions beside it: Klip makes them from what was said (docs/contract.md §7)
       clip.path = result.path
       clip.state = 'uploaded'
@@ -517,6 +531,107 @@ export const useClipUpload = () => {
     })
   }
 
+  // --- b-roll: one clip, ticked against several shots --------------------------------------
+
+  /** Keep only these spots of a clip on this phone (the first becomes its own spot). */
+  async function keepSpots(clip: AttachedClip, targets: string[]) {
+    const keep = spotsOf(clip).filter(spot => targets.includes(spot.target))
+    for (const spot of spotsOf(clip)) if (!targets.includes(spot.target) && clips.get(spot.target) === clip) clips.delete(spot.target)
+    if (!keep.length) {
+      // none of its ticks are this phone's any more (the file stays for other phones' ticks)
+      if (clip.url) URL.revokeObjectURL(clip.url)
+      await inStore('readwrite', store => store.delete(clip.target))
+      return
+    }
+    if (keep[0]!.target !== clip.target) {
+      await inStore('readwrite', store => store.delete(clip.target))
+      clip.target = keep[0]!.target
+      clip.dest = keep[0]!.dest
+    }
+    clip.also = keep.slice(1).map(spot => ({ target: spot.target, dest: spot.dest, path: (spot as ClipSpot).path ?? clip.path }))
+    await inStore('readwrite', store => store.put(toStored(clip)))
+  }
+
+  /** Every b-roll spot the clip in `target` fills (on any phone): one file, several shots. */
+  function brollSpots(target: string): string[] {
+    const local = clips.get(target)
+    if (local) {
+      const own = spotsOf(local).map(spot => spot.target)
+      // ticks added on other phones share its path
+      const more = local.path ? [...shared.entries()].filter(([spot, row]) => isBrollTarget(spot) && row.path === local.path && !own.includes(spot)).map(([spot]) => spot) : []
+      return [...own, ...more]
+    }
+    const row = shared.get(target)
+    if (!row) return []
+    if (!row.path) return [target]
+    return [...shared.entries()].filter(([spot, other]) => isBrollTarget(spot) && other.shootId === row.shootId && other.path === row.path).map(([spot]) => spot)
+  }
+
+  /**
+   * Tick the b-roll clip in `target` against more shots (`add`: free spots, each with its shot's
+   * folder) and take it off others (`drop`). Nothing is uploaded again: every spot shares its file.
+   * A clip still waiting to upload on another phone can only be changed there.
+   */
+  async function assignBroll(target: string, add: { target: string, path: string }[], drop: string[] = []) {
+    const local = clips.get(target)
+    const row = shared.get(target)
+    if (!local && !row) throw new Error('That clip isn\'t on this shoot any more.')
+    const fresh = add.filter(spot => !clips.has(spot.target) && !shared.has(spot.target))
+    if (local) {
+      for (const spot of fresh) {
+        local.also.push({ target: spot.target, dest: local.dest, path: local.path })
+        clips.set(spot.target, local)
+        await share(spot.target, local)
+      }
+      if (fresh.length) await inStore('readwrite', store => store.put(toStored(local)))
+    } else if (fresh.length) {
+      if (row!.state !== 'uploaded' || !row!.path) throw new Error(`It's still waiting to upload on ${row!.by ? `${row!.by}'s phone` : 'another phone'}: use it for more shots there, or here once it's uploaded.`)
+      const inserted = must(await db.from('shoot_clips')
+        .insert(fresh.map(spot => ({ shoot_id: row!.shootId, target: spot.target, file_name: row!.fileName, size: row!.size ?? 0, state: 'uploaded', path: row!.path })))
+        .select('target, shoot_id, file_name, state, created_by, size, path')) ?? []
+      for (const entry of inserted) setShared(entry)
+    }
+    for (const spot of drop) await unassignBroll(spot)
+  }
+
+  /**
+   * A shoot's b-roll clips, each once with every spot it's ticked for: this phone's, and other
+   * phones' (by file once uploaded), newest first.
+   */
+  function brollClips(shoot: string): { target: string, name: string, state: string, by: string | null, spots: string[] }[] {
+    const shootId = shootIds.get(shoot)
+    const out: { target: string, name: string, state: string, by: string | null, spots: string[] }[] = []
+    const seen = new Set<string>()
+    for (const clip of uniqueClips().filter(entry => entry.shoot === shoot && isBrollTarget(entry.target)).sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0))) {
+      const spots = brollSpots(clip.target)
+      for (const spot of spots) seen.add(spot)
+      out.push({ target: clip.target, name: clip.name, state: clip.state, by: null, spots })
+    }
+    for (const [target, row] of shared) {
+      if (row.shootId !== shootId || !isBrollTarget(target) || seen.has(target)) continue
+      const spots = brollSpots(target)
+      for (const spot of spots) seen.add(spot)
+      out.push({ target, name: row.fileName, state: row.state, by: row.by, spots })
+    }
+    return out
+  }
+
+  /**
+   * Take a b-roll clip off one shot. While it's ticked for others, only that tick goes; the last
+   * one removes the clip (from Dropbox too, once uploaded).
+   */
+  async function unassignBroll(target: string) {
+    const spots = brollSpots(target)
+    if (spots.length <= 1) return remove(target)
+    const local = clips.get(target)
+    const row = shared.get(target)
+    if (!local && row && row.state !== 'uploaded') throw new Error(`It's still waiting to upload on ${row.by ? `${row.by}'s phone` : 'another phone'}: change it there.`)
+    if (local) await keepSpots(local, spotsOf(local).map(spot => spot.target).filter(spot => spot !== target))
+    shared.delete(target)
+    const shootId = local ? shootIds.get(local.shoot) : row?.shootId
+    if (shootId) must(await db.from('shoot_clips').delete().eq('shoot_id', shootId).eq('target', target))
+  }
+
   /**
    * The same file (name and size) already used for a different shot on this shoot, on any
    * phone: usually a mix-up. `spots` are the ones this take is for (its copies on the person's
@@ -527,10 +642,9 @@ export const useClipUpload = () => {
     file: { name: string, size: number },
     spots: string[],
     spotInfo: (target: string) => ClipSpotInfo | null
-  ): { label: string, by: string | null } | null {
+  ): { label: string, by: string | null, target: string } | null {
     const shootId = shootIds.get(shoot)
-    const mineInfo = spotInfo(spots[0]!)
-    const mine = mineInfo?.shot
+    const mine = spotInfo(spots[0]!)?.shot
     const candidates: { target: string, name: string, size: number | null, by: string | null }[] = [
       ...[...clips.entries()].filter(([, clip]) => clip.shoot === shoot).map(([target, clip]) => ({ target, name: clip.name, size: clip.size, by: null })),
       ...[...shared.entries()].filter(([target, clip]) => clip.shootId === shootId && !clips.has(target))
@@ -540,11 +654,7 @@ export const useClipUpload = () => {
       if (spots.includes(other.target) || other.name !== file.name || (other.size !== null && other.size !== file.size)) continue
       const info = spotInfo(other.target)
       if (info && info.shot === mine) continue
-      // two b-roll clips only meet in one video on the same channel, in the same format's section and
-      // about the same feature, so the same file is fine anywhere else. General product shots (no
-      // format), generic ones (no feature) and shared ones (no channel) can go anywhere, so they count.
-      if (mineInfo && info && isBroll(mineInfo) && isBroll(info) && !brollCanMeet(mineInfo, info)) continue
-      return { label: info?.label ?? 'another shot', by: other.by }
+      return { label: info?.label ?? 'another shot', by: other.by, target: other.target }
     }
     return null
   }
@@ -552,8 +662,14 @@ export const useClipUpload = () => {
   /** Each phone's clips for a shoot (by whoever added them), for the upload progress. */
   function phones(shootId: string) {
     const byPhone = new Map<string, { name: string, total: number, uploaded: number }>()
-    for (const clip of shared.values()) {
+    const files = new Set<string>()
+    for (const [target, clip] of shared) {
       if (clip.shootId !== shootId) continue
+      // one b-roll file ticked for several shots is one clip
+      if (isBrollTarget(target) && clip.path) {
+        if (files.has(clip.path)) continue
+        files.add(clip.path)
+      }
       const key = clip.byId ?? 'unknown'
       const phone = byPhone.get(key) ?? { name: clip.by ?? 'Someone', total: 0, uploaded: 0 }
       phone.total++
@@ -576,6 +692,10 @@ export const useClipUpload = () => {
     /** whether a target has footage on any phone (this one included) */
     taken: (target: string) => clips.has(target) || shared.has(target),
     duplicateOf,
+    brollSpots,
+    assignBroll,
+    brollClips,
+    unassignBroll,
     load,
     discardBefore,
     resync: fetchShared,

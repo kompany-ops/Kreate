@@ -14,7 +14,7 @@ import type { BeatShow } from './shootsheet'
 import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot } from './shootsheet'
 import type { Ingredient, KlipIndex, KlipTake, TakeBlocks, TakeRole, TakeText } from './klip'
 import { BLOCKS, ingredientsFor, isDrawable, isTextIngredient, planHash, takeRole, treatmentIngredients } from './klip'
-import { DEFAULT_WORDS_PER_SECOND, beatWordings, estimateSeconds, parseBeats, parseTakeKey } from './slots'
+import { DEFAULT_WORDS_PER_SECOND, beatWordings, estimateSeconds, parseBeats, parseTakeKey, slugify } from './slots'
 
 const MEDIA = new Set(['mov', 'mp4', 'm4v', 'hevc', 'webm', 'm4a', 'mp3', 'wav', 'aac', 'caf', 'aif', 'aiff'])
 
@@ -209,6 +209,9 @@ export interface BrollClip extends ClipBase {
 
 export type ManifestClip = TakeClip | BrollClip
 
+/** A b-roll clip ticked for a shot on the checklist: the shot, and the channel it's for (null: shared). */
+export interface BrollTick { shot: string, channel: string | null }
+
 export interface Manifest {
   schema_version: number
   version: number
@@ -232,13 +235,13 @@ export interface Manifest {
 
 /**
  * The manifest for a shoot whose edits check out, from Klip's index (edited/_klip.json).
- * `brollShots` maps a b-roll clip's raw path to the shot it was added for (from the checklist's
- * clip records).
+ * `brollShots` maps a b-roll clip's raw path to every shot (and channel) it's ticked for on the
+ * checklist (its clip records: one file can fill shots on several channels and beats).
  */
 export function buildManifest(
   bundle: ShootBundle,
   index: KlipIndex,
-  options: { version: number, generatedAt: string, brollShots?: Map<string, string>, overridden?: string[], wordsPerSecond?: number, stills?: Manifest['static_assets'] }
+  options: { version: number, generatedAt: string, brollShots?: Map<string, BrollTick[]>, overridden?: string[], wordsPerSecond?: number, stills?: Manifest['static_assets'] }
 ): Manifest {
   const clips: ManifestClip[] = []
   const personSlug = (id: string) => bundle.people.find(p => p.id === id)?.slug ?? 'unknown'
@@ -329,27 +332,45 @@ export function buildManifest(
   }
 
   // b-roll: every clip Klip edited in each channel's b-roll folders (the folders are kept, only the
-  // extension changes), matched to its shot by its raw path. A clip in a feature folder
-  // (b-roll/<beat>/<feature>/) is for that feature; one directly in the beat folder is generic.
+  // extension changes). A clip in a feature folder (b-roll/<beat>/<feature>/) is for that feature;
+  // one directly in the beat folder is generic. One ticked on the checklist for several shots (on
+  // any channels and beats) is one file, listed once under each channel, beat and feature it fills,
+  // so recipes there can use it; one dropped in Dropbox by hand is where its folder says.
   const shots = new Map(bundle.broll.filter(shot => shot.id).map(shot => [shot.id!, shot]))
-  const shotByName = new Map([...(options.brollShots ?? [])].map(([path, id]) => [withoutExtension(path).toLowerCase(), id]))
+  const ticksByName = new Map([...(options.brollShots ?? [])].map(([path, ticks]) => [withoutExtension(path).toLowerCase(), ticks]))
+  const channelSlugOf = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.slug ?? null
   for (const clip of index.broll) {
     if (clip.status !== 'edited' || !clip.file) continue
     const match = clip.file.match(/^([^/]+)\/b-roll\/([^/]+)\/(?:([^/]+)\/)?[^/]+$/)
     if (!match) continue
-    const [, channel, section, feature] = match as unknown as [string, string, string, string | undefined]
-    const shotId = shotByName.get(withoutExtension(clip.raw_file).toLowerCase())
-    const shot = shotId ? shots.get(shotId) ?? null : null
-    clips.push({
-      kind: 'broll',
-      channel,
-      section,
-      feature: feature ?? null,
-      file: clip.file,
-      raw_file: clip.raw_file,
-      duration: clip.duration ?? null,
-      shot: shot ? { id: shot.id!, description: shot.description, beat: shot.beat, general: !shot.format_id } : null
+    const [, folderChannel, folderSection, folderFeature] = match as unknown as [string, string, string, string | undefined]
+    const places: { channel: string, section: string, feature: string | null, shot: BrollClip['shot'] }[] = (ticksByName.get(withoutExtension(clip.raw_file).toLowerCase()) ?? []).flatMap((tick) => {
+      const shot = shots.get(tick.shot)
+      if (!shot) return []
+      return [{
+        channel: channelSlugOf(tick.channel) ?? folderChannel,
+        section: shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
+        feature: shot.feature?.slug ?? null,
+        shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: !shot.format_id }
+      }]
     })
+    if (!places.length) places.push({ channel: folderChannel, section: folderSection, feature: folderFeature ?? null, shot: null })
+    const listed = new Set<string>()
+    for (const place of places) {
+      const key = `${place.channel}|${place.section}|${place.feature ?? ''}`
+      if (listed.has(key)) continue
+      listed.add(key)
+      clips.push({
+        kind: 'broll',
+        channel: place.channel,
+        section: place.section,
+        feature: place.feature,
+        file: clip.file,
+        raw_file: clip.raw_file,
+        duration: clip.duration ?? null,
+        shot: place.shot
+      })
+    }
   }
 
   const plan = buildShootsheet(bundle)

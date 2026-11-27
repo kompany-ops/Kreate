@@ -152,6 +152,8 @@ export interface BundleBroll {
   sort_order?: number
   /** the product feature this b-roll is for (its folder and the VOs it can go under); null = generic */
   feature?: { slug: string, name: string } | null
+  /** the shot this one is the same as (used for this beat too, filmed once with it); null = its own */
+  same_as?: string | null
 }
 
 /** A Library treatment that's on: applied to every recipe that has what it needs (§12b). */
@@ -902,6 +904,9 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
 }
 
 /**
+ * 14: a b-roll file ticked for several shots on the checklist is listed once under each channel,
+ * section and feature it fills (the same `file` in several entries); each entry's `shot` is the one
+ * it fills there.
  * 13: the plan follows shoot sheet 12 (`static`), and a Live manifest of a shoot with static formats
  * carries `static_assets`: each still's photos, by channel (product) and person (avatar).
  * 12: a hook or CTA clip can be another wording of it (`option` 2, 3…, its file `<code>-<option>`);
@@ -923,7 +928,7 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * longer carry product_visible. 3: clips carry `feature` (VOs the feature they're about, b-roll its
  * feature folder or null).
  */
-export const MANIFEST_SCHEMA_VERSION = 13
+export const MANIFEST_SCHEMA_VERSION = 14
 
 /**
  * The manifest before the edits are in (spec §14): just the plan, version 0, no clips. Written
