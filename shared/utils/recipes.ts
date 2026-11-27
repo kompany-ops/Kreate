@@ -493,7 +493,7 @@ export interface BatchOptions {
   prefer?: (recipe: Recipe) => number
   /** lower is picked first among recipes the spread can't tell apart (the batch loop: recipes with winning elements) */
   favour?: (recipe: Recipe) => number
-  /** recipes already picked for this batch: counted in the spread, and their hook + VO pairs are taken */
+  /** recipes already picked for this batch: counted in the spread */
   after?: Recipe[]
 }
 
@@ -506,8 +506,12 @@ export function availableRecipes(recipes: Recipe[], options: Pick<BatchOptions, 
 }
 
 /**
- * Choose a batch, one recipe at a time. No two recipes share a hook + VO pair, so b-roll
- * variations of one go in later batches. Each pick is the recipe `prefer` ranks first, then whose
+ * Choose a batch, one recipe at a time, up to its size. Hook + VO pairs not in the batch yet go
+ * first, so every pair is in before any comes back (as another CTA, treatment or b-roll version); a
+ * pair can come back once they're all in (2026-11-27: no longer one per pair). Each pick is the
+ * recipe `prefer` ranks first, then the least-used hook + VO pair, then the most different video:
+ * the one sharing the fewest parts (hook, VO, CTA, treatment, person, format, hook type, b-roll)
+ * with its closest match already in the batch, then fewest shared across the batch; then whose
  * person (mixed VOs count as one more "person"), then format, then hook type, then treatment has
  * been used least so far (so every person, mixed VOs and every format appear before any repeats);
  * CTAs and b-roll only break ties. Ties after that break on a stable hash.
@@ -515,16 +519,51 @@ export function availableRecipes(recipes: Recipe[], options: Pick<BatchOptions, 
 /** A hook + VO pair: a standalone VO's hook wordings count as different hooks. */
 export const pairKey = (recipe: Recipe) => `${recipe.hook.item_id}|${recipe.hook.take ?? ''}|${recipe.vo.item_id}`
 
+/** What a video is made of, to tell how alike two are. */
+function recipeParts(recipe: Recipe) {
+  return {
+    parts: new Set([
+      `hook:${recipe.hook.item_id}|${recipe.hook.take ?? ''}`,
+      `vo:${recipe.vo.item_id}`,
+      `cta:${recipe.cta.item_id}`,
+      `treatment:${recipe.treatment?.slug ?? ''}`,
+      `person:${recipe.mixed ? '(mixed)' : recipe.person}`,
+      `format:${recipe.vo.format}`,
+      `hook_type:${recipe.hook.hook_type ?? ''}`
+    ]),
+    broll: new Set([...recipe.hook.broll, ...recipe.vo.beats.flatMap(beat => beat.broll), ...recipe.cta.broll])
+  }
+}
+type Parts = ReturnType<typeof recipeParts>
+/** How alike two videos are: the parts they share, and one more if they show any of the same b-roll. */
+function likeness(a: Parts, b: Parts) {
+  let shared = 0
+  for (const part of a.parts) if (b.parts.has(part)) shared++
+  for (const file of a.broll) {
+    if (b.broll.has(file)) {
+      shared++
+      break
+    }
+  }
+  return shared
+}
+
 export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] {
   const candidates = availableRecipes(recipes, options)
   const used = new Map<string, number>()
   const count = (key: string) => used.get(key) ?? 0
   const bump = (key: string) => used.set(key, count(key) + 1)
-  const pairs = new Set<string>()
   const chosen: Recipe[] = []
+  // each candidate's likeness to its closest match in the batch so far, and to the batch in all
+  const parts = new Map(candidates.map(recipe => [recipe.id, recipeParts(recipe)]))
+  const closest = new Map<string, number>()
+  const overall = new Map<string, number>()
 
   const score = (recipe: Recipe): number[] => [
     options.prefer?.(recipe) ?? 0,
+    count(`pair:${pairKey(recipe)}`),
+    closest.get(recipe.id) ?? 0,
+    overall.get(recipe.id) ?? 0,
     count(`person:${recipe.mixed ? '(mixed)' : recipe.person}`),
     count(`format:${recipe.vo.format}`),
     count(`hook_type:${recipe.hook.hook_type}`),
@@ -541,7 +580,13 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
   }
 
   const take = (best: Recipe) => {
-    pairs.add(pairKey(best))
+    const picked = parts.get(best.id) ?? recipeParts(best)
+    for (const recipe of candidates) {
+      const alike = likeness(parts.get(recipe.id)!, picked)
+      closest.set(recipe.id, Math.max(closest.get(recipe.id) ?? 0, alike))
+      overall.set(recipe.id, (overall.get(recipe.id) ?? 0) + alike)
+    }
+    bump(`pair:${pairKey(best)}`)
     bump(`person:${best.mixed ? '(mixed)' : best.person}`)
     bump(`format:${best.vo.format}`)
     bump(`hook_type:${best.hook.hook_type}`)
@@ -558,7 +603,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     let best: Recipe | null = null
     let bestScore: number[] = []
     for (const recipe of candidates) {
-      if (taken.has(recipe.id) || pairs.has(pairKey(recipe))) continue
+      if (taken.has(recipe.id)) continue
       const s = score(recipe)
       if (!best || better(s, bestScore)) {
         best = recipe
@@ -567,6 +612,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     }
     if (!best) break
     chosen.push(best)
+    taken.add(best.id)
     take(best)
   }
   return chosen

@@ -180,8 +180,8 @@ describe('variations', () => {
     expect(recipes).toHaveLength(2)
     expect(recipes.map(recipe => recipe.id)).toContain(single!.id)
     expect(recipes[0]!.vo.beats[0]!.broll).not.toEqual(recipes[1]!.vo.beats[0]!.broll)
-    // never two of them in one batch: they share the hook + VO pair
-    expect(chooseBatch(recipes, { size: 2 })).toHaveLength(1)
+    // both can go in one batch: the batch fills to its size
+    expect(chooseBatch(recipes, { size: 2 })).toHaveLength(2)
   })
 
   it('stops at as many different selections as the b-roll allows', () => {
@@ -442,13 +442,18 @@ describe('batches', () => {
     expect(batchSize(0, 0.05)).toBe(0)
   })
 
-  it('never repeats a hook + VO pair in a batch, and spreads across people first', () => {
+  it('puts every hook + VO pair in before any comes back, and spreads across people first', () => {
     const batch = chooseBatch(recipes, { size: 8 })
     const pairs = batch.map(recipe => `${recipe.hook.item_id}|${recipe.vo.item_id}`)
-    expect(new Set(pairs).size).toBe(pairs.length)
-    // 2 people × 2 hooks × 1 VO = 4 distinct pairs
-    expect(batch).toHaveLength(4)
+    // 2 people × 2 hooks × 1 VO = 4 distinct pairs, all in the first four
+    expect(new Set(pairs.slice(0, 4)).size).toBe(4)
+    expect(batch).toHaveLength(Math.min(8, recipes.length))
     expect(batch.slice(0, 2).map(recipe => recipe.person).sort()).toEqual(['joe', 'sam'])
+    // a pair that comes back is its most different version: here, the other CTA
+    for (const pair of new Set(pairs)) {
+      const ctas = batch.filter(recipe => `${recipe.hook.item_id}|${recipe.vo.item_id}` === pair).map(recipe => recipe.cta.code)
+      expect(new Set(ctas).size).toBe(ctas.length)
+    }
   })
 
   it('never batches a recipe twice', () => {
@@ -462,7 +467,9 @@ describe('batches', () => {
     const [pick] = chooseBatch(recipes, { size: 1, prefer: recipe => recipe.cta.item_id === 'nix-sam-C02' ? -1 : 0 })
     expect(pick!.cta.item_id).toBe('nix-sam-C02')
     const rest = chooseBatch(recipes, { size: 8, after: [pick!] })
-    expect(rest.some(recipe => recipe.id === pick!.id || (recipe.hook.item_id === pick!.hook.item_id && recipe.vo.item_id === pick!.vo.item_id))).toBe(false)
+    expect(rest.some(recipe => recipe.id === pick!.id)).toBe(false)
+    // the three other hook + VO pairs come before the pick's pair comes back
+    expect(rest.slice(0, 3).some(recipe => recipe.hook.item_id === pick!.hook.item_id && recipe.vo.item_id === pick!.vo.item_id)).toBe(false)
   })
 
   it('writes a batch grouped by channel, keeping the pick order within each channel', () => {
@@ -509,12 +516,10 @@ describe('the batch loop', () => {
     expect(pick.recipes.every(recipe => recipe.hook.code === 'H01')).toBe(true)
   })
 
-  it('spreads first, puts winners first where the spread is tied, and caps a batch at one recipe per hook + VO pair', () => {
+  it('spreads first, puts winners first where the spread is tied, and fills the batch to its size', () => {
     const records = elementRecords([score('hook', 'H02', 'winner')])
     const pick = pickBatch(recipes, { size: 50, records })
-    // one per hook + VO pair: the batch holds `room` recipes however large the size asked for
-    expect(pick.recipes).toHaveLength(pick.room)
-    expect(new Set(pick.recipes.map(recipe => `${recipe.hook.item_id}|${recipe.vo.item_id}`)).size).toBe(pick.recipes.length)
+    expect(pick.recipes).toHaveLength(Math.min(50, recipes.length))
     // a tie on the spread goes to the winner
     expect(pickBatch(recipes, { size: 1, records }).recipes[0]!.hook.code).toBe('H02')
   })

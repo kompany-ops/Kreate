@@ -7,7 +7,7 @@ import type { BatchLoop, BatchRow, BatchStatus } from '~/composables/useBatchLoo
 // brand) -> measured: every element it used is scored winner, mid or loser by the guidelines. Once
 // every batch is measured the next can be made: dropped elements are left out, the rest are spread
 // across people, formats, hook types and treatments (winners first where that's a tie), one recipe
-// per hook + VO pair. Nothing is batched twice. Making one writes batches/B01.json (+ CSV) and an empty renders/B01/<channel>/ per channel
+// hook + VO pair before any comes back. Nothing is batched twice. Making one writes batches/B01.json (+ CSV) and an empty renders/B01/<channel>/ per channel
 // for Showdog, all of it grouped by channel; the recipes themselves were written when it went Live.
 const props = defineProps<{ bundle: LoadedShoot, loop: BatchLoop }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -254,10 +254,7 @@ const KIND_ICONS: Record<ElementKind, string> = {
             Measure {{ waitingOn.join(', ') }} first: each batch learns from the scores of the ones before it.
           </p>
           <p v-else class="text-sm text-muted">
-            {{ formatNumber(preview.recipes.length) }} recipe{{ preview.recipes.length === 1 ? '' : 's' }}, one per hook + VO pair, spread across people, formats, hook types and treatments{{ anyWinner ? ', winners first where tied' : '' }}.
-            <template v-if="preview.recipes.length < size">
-              Batch size asks for {{ formatNumber(size) }}, but only {{ formatNumber(preview.room) }} hook + VO pair{{ preview.room === 1 ? ' is' : 's are' }} left to batch: the other recipes are b-roll, CTA and treatment versions of those, and go in later batches.
-            </template>
+            {{ formatNumber(preview.recipes.length) }} recipe{{ preview.recipes.length === 1 ? '' : 's' }} ({{ sizePct }}% of {{ formatNumber(recipes.length) }}), every hook + VO pair before any repeats, spread across people, formats, hook types and treatments{{ anyWinner ? ', winners first where tied' : '' }}.
             <template v-if="preview.dropped">
               {{ formatNumber(preview.dropped) }} left out for a dropped element.
             </template>
@@ -281,7 +278,7 @@ const KIND_ICONS: Record<ElementKind, string> = {
           </template>
         </UInput>
         <span class="text-muted">· {{ formatNumber(size) }} of {{ formatNumber(recipes.length) }} recipes</span>
-        <span class="text-xs text-dimmed">The share of the shoot's recipes each batch asks for (at least one), capped at one recipe per hook + VO pair. Also the shoot's Batch size in Setup.</span>
+        <span class="text-xs text-dimmed">The share of the shoot's recipes each batch takes (at least one). Also the shoot's Batch size in Setup.</span>
       </div>
     </UCard>
 

@@ -4,12 +4,12 @@
 // opens the next batch. The next batch learns from every score so far:
 // - Drop: leave out any recipe with a dropped element (2+ losers and no wins, or dropped by hand);
 // - Spread: the rest are picked Best in Show (people, formats, hook types, treatments used least
-//   so far; no two recipes share a hook + VO pair), and where that can't choose, recipes made of
+//   so far; every hook + VO pair before any comes back), and where that can't choose, recipes made of
 //   elements that have won go first.
 // Nothing is ever batched twice. Pure: the app loads the scores and passes them in.
 
 import type { Recipe } from './recipes'
-import { chooseBatch, pairKey } from './recipes'
+import { chooseBatch } from './recipes'
 
 /** The elements that make a recipe, most important first: picks favour winning (or untried) treatments, then hooks, then formats… */
 export const ELEMENT_KINDS = ['treatment', 'hook', 'format', 'hook_type', 'vo', 'cta', 'person'] as const
@@ -119,16 +119,11 @@ export interface Pick {
   recipes: Recipe[]
   /** recipes left out because an element is dropped */
   dropped: number
-  /**
-   * The most this batch can hold: one recipe per hook + VO pair not batched yet (the other recipes
-   * of a pair are its b-roll, CTA and treatment versions, which go in later batches)
-   */
-  room: number
 }
 
 /**
  * Pick the next batch: leave out recipes with a dropped element, then spread (Best in Show) across
- * people, formats, hook types and treatments, one recipe per hook + VO pair. Where the spread can't
+ * people, formats, hook types and treatments, every hook + VO pair before any comes back. Where the spread can't
  * choose between recipes, the one with the most (weighted) winning elements goes first.
  */
 export function pickBatch(recipes: Recipe[], options: PickOptions): Pick {
@@ -140,5 +135,5 @@ export function pickBatch(recipes: Recipe[], options: PickOptions): Pick {
   const won = (recipe: Recipe) =>
     recipeElements(recipe).filter(element => stateOf(element) === 'winner').reduce((sum, element) => sum + WEIGHT[element.kind], 0)
   const chosen = chooseBatch(available, { size: options.size, favour: recipe => -won(recipe) })
-  return { recipes: chosen, dropped: open.length - available.length, room: new Set(available.map(pairKey)).size }
+  return { recipes: chosen, dropped: open.length - available.length }
 }
