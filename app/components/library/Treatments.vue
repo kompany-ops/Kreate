@@ -15,6 +15,7 @@ const KINDS = [
 ]
 const PLACEMENTS = [
   { label: 'The hook', value: 'hook' },
+  { label: 'The VO', value: 'vo' },
   { label: 'The whole video', value: 'video' },
   { label: 'The CTA', value: 'cta' }
 ]

@@ -155,7 +155,7 @@ export function registerAccountTools(kit: AccountToolKit) {
   // --- treatments ----------------------------------------------------------------------------------
   server.registerTool('list_treatments', {
     title: 'List treatments',
-    description: 'The treatments: ways a finished recipe is presented (layouts, overlays such as a search bar, footage such as greenscreen), and combinations of them. Every account has the same set, changed by Kreate only. Each one makes its own version of every recipe that has what it needs, unless a shoot switches it off (update_shoot treatments_off, until the shoot goes to editing).',
+    description: 'The treatments: ways a finished recipe is presented (layouts, overlays such as a search bar, footage such as greenscreen), each landing on the hook, the VO, the CTA or the whole video; Kreate combines ones on different sections by itself (one per section). Every account has the same set, changed by Kreate only. Each one makes its own version of every recipe that has what it needs, unless a shoot switches it off (update_shoot treatments_off, until the shoot goes to editing).',
     inputSchema: z.object({ organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async (_input: { organisation?: string }, org, db) => {

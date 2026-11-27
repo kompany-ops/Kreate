@@ -2,12 +2,13 @@
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { Element, ElementKind, Score } from '#shared/utils/batchLoop'
 import type { BatchLoop, BatchRow, BatchStatus } from '~/composables/useBatchLoop'
+import { brollRepeats } from '#shared/utils/recipes'
 
 // A Live shoot's batches (spec §14b). Each goes batched -> rendering (Showdog) -> submitted (to the
 // brand) -> measured: every element it used is scored winner, mid or loser by the guidelines. Once
 // every batch is measured the next can be made: dropped elements are left out, the rest are spread
-// across people, formats, hook types and treatments (winners first where that's a tie), one recipe
-// hook + VO pair before any comes back. Nothing is batched twice. Making one writes batches/B01.json (+ CSV) and an empty renders/B01/<channel>/ per channel
+// across people, formats, hook types and treatments (winners first where that's a tie), every
+// hook + VO pair before any comes back, b-roll clips spread across the batch. Nothing is batched twice. Making one writes batches/B01.json (+ CSV) and an empty renders/B01/<channel>/ per channel
 // for Showdog, all of it grouped by channel; the recipes themselves were written when it went Live.
 const props = defineProps<{ bundle: LoadedShoot, loop: BatchLoop }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -41,6 +42,8 @@ const nextCode = computed(() => nextBatchCode(batches.value.map(batch => batch.c
 // something has won (a winner not dropped): those go first where the spread can't choose
 const anyWinner = computed(() => [...records.value.values()].some(record => record.winners > 0 && !record.dropped))
 const preview = computed(() => pickBatch(recipes.value, { size: size.value, exclude: batched.value, records: records.value }))
+// how the next batch's b-roll repeats: a clip twice in one video, or one clip in several videos
+const repeats = computed(() => brollRepeats(preview.value.recipes))
 const waitingOn = computed(() => batches.value.filter(batch => batch.status !== 'measured').map(batch => batch.code))
 
 const generating = ref(false)
@@ -59,6 +62,8 @@ async function generate() {
     if (!canBatch.value) throw new Error(`Measure ${waitingOn.value.join(', ')} first`)
     if (!chosen.length) throw new Error('Nothing left to batch: every recipe has been batched or has a dropped element')
     const manifestVersion = loop.manifest.value!.version
+    // the recipes as Kreate builds them now (the same ids), so the renderer gets any fixes
+    await writeRecipesFile(base.value, shoot.value.code, loop.manifest.value!, recipes.value)
     await dropboxUploader.writeText(`${base.value}/batches/${code}.json`, JSON.stringify({
       // 9: recipes.json is version 3: each take carries its blocks and Klip's text, and a treated
       // version uses the untreated version's takes (docs/contract.md §7).
@@ -258,6 +263,18 @@ const KIND_ICONS: Record<ElementKind, string> = {
             <template v-if="preview.dropped">
               {{ formatNumber(preview.dropped) }} left out for a dropped element.
             </template>
+          </p>
+          <p v-if="canBatch && (repeats.within || repeats.shared)" class="mt-1 flex items-start gap-1.5 text-sm text-warning">
+            <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0" />
+            <span>
+              <template v-if="repeats.within">
+                {{ formatNumber(repeats.within) }} video{{ repeats.within === 1 ? ' plays' : 's play' }} a b-roll clip twice: their beats run longer than the b-roll filmed for them, so a clip comes back (as far from itself as it can).
+              </template>
+              <template v-if="repeats.shared">
+                {{ formatNumber(repeats.videos) }} videos share {{ formatNumber(repeats.clips) }} b-roll clip{{ repeats.clips === 1 ? '' : 's' }}, so some clips are in more than one (up to {{ formatNumber(repeats.most) }}), spread as evenly as the recipes allow.
+              </template>
+              Film more b-roll to avoid it.
+            </span>
           </p>
         </div>
         <UButton

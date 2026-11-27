@@ -6,6 +6,7 @@ import type { Row } from '../types/models'
 import type { BundleItem, BundleTreatment, ShootBundle } from './shootsheet'
 import type { CalcInput, CalcSettings, CalcTreatment, ItemKind } from './calculator'
 import { beatShow, brollChannelIds, isFilmed, isStandalone, recordingKey } from './shootsheet'
+import { combinationsOf, combinedTreatment } from './klip'
 import { beatWordings, parseBeats } from './slots'
 import { parseChannelSlots } from './orgProfile'
 
@@ -238,7 +239,8 @@ export function bundleToCalcInput(
     brollVariations: bundle.shoot.broll_variations,
     voVariations: bundle.shoot.vo_variations ?? 0,
     wordingVariations: bundle.shoot.wording_variations ?? 0,
-    treatments: (bundle.treatments ?? []).map(function toCalc(treatment: BundleTreatment): CalcTreatment {
+    // the treatments that are on, and every combination of them on different sections (as the recipes make them)
+    treatments: [...(bundle.treatments ?? []), ...combinationsOf(bundle.treatments ?? []).map(parts => combinedTreatment(parts) as BundleTreatment)].map(function toCalc(treatment: BundleTreatment): CalcTreatment {
       return {
         name: treatment.name,
         kind: treatment.kind,

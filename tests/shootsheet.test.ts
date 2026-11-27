@@ -240,7 +240,7 @@ describe('skeleton zip', () => {
     expect(folders).toEqual(expect.arrayContaining([`${shoot}/raw`, `${shoot}/edited`, `${shoot}/renders`]))
     // everything lives in the shoot folder
     expect(folders.every(folder => folder.startsWith(shoot))).toBe(true)
-    expect(JSON.parse(files[`${shoot}/manifest.json`]!)).toEqual({ schema_version: 14, version: 0, plan_hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), generated_at: null, plan: sheet, clips: [] })
+    expect(JSON.parse(files[`${shoot}/manifest.json`]!)).toEqual({ schema_version: 15, version: 0, plan_hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), generated_at: null, plan: sheet, clips: [] })
   })
 
   it('files b-roll for a product feature a level down in its beat folder', () => {
@@ -298,6 +298,19 @@ describe('brollShortfalls', () => {
     // problem 4s: 3 own shots (5.4s). product 6s: none of its own, so 6s from 2 product shots (3.6s)
     const [warning] = brollShortfalls(bundle([...shot('problem', 'f1', 3), ...shot('product', null, 2)]), 2.5)
     expect(warning).toBe('V01 (wellbymak): its product beat needs about 6s of b-roll beyond their own shots, but the 2 product shots give about 4s, so clips will repeat. Plan more shots for that beat, or more product shots.')
+  })
+  it('says when clips filmed for other beats fill in before any repeat', () => {
+    // product 6s, problem 4s: 2 product shots (3.6s) short, but 6 shots in all (10.8s) cover both
+    const [warning] = brollShortfalls(bundle([...shot('problem', 'f1', 4), ...shot('product', null, 2)]), 2.5)
+    expect(warning).toContain('clips filmed for other beats fill in (clips repeat only if those run out too)')
+  })
+  it('with greenscreen or picture-in-picture on, warns when the b-roll can’t cover a VO’s whole video', () => {
+    const green = { name: 'Greenscreen', kind: 'footage', placement: 'video', needs: ['speaker_video'], component: 'greenscreen', settings: {}, parts: [] }
+    const shots = [...shot('problem', 'f1', 3), ...shot('product', null, 1)]
+    expect(brollShortfalls({ ...bundle([...shot('problem', 'f1', 3), ...shot('product', null, 4)]), treatments: [] }, 2.5)).toEqual([])
+    // problem 4s + product 6s = 10s (its own hook and CTA beats get none), against 4 shots (about 7s)
+    const warnings = brollShortfalls({ ...bundle(shots), treatments: [green] } as Parameters<typeof brollShortfalls>[0], 2.5)
+    expect(warnings).toContain('V01 (wellbymak): Greenscreen plays b-roll under every VO beat, about 10s, but its b-roll gives about 7s (4 shots), so clips will repeat in those versions. Plan more b-roll shots, or turn it off for this shoot.')
   })
   it('says nothing when there’s enough, and ignores hook and CTA beats (never over b-roll)', () => {
     expect(brollShortfalls(bundle([...shot('problem', 'f1', 3), ...shot('product', null, 4)]), 2.5)).toEqual([])

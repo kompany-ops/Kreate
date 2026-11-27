@@ -37,7 +37,7 @@
 import type { BrollClip, Manifest, TakeClip } from './manifest'
 import type { BeatShow } from './shootsheet'
 import type { TakeBlocks, TakeRole, TakeText } from './klip'
-import { hasIngredient, isDrawable, treatmentIngredients } from './klip'
+import { backdropRoles, combinationsOf, combinedTreatment, hasIngredient, isDrawable, treatmentIngredients } from './klip'
 import { beatWordings, parseBeats, slugify } from './slots'
 
 /**
@@ -55,6 +55,8 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
  * recipes.json's version.
  * 4: `hook` and `cta` carry `option`, which wording of a Library hook or CTA it is (1 = the line;
  * 2, 3… its other wordings, a take each: `<code>-<option>`); IDs name it the same way.
+ * (4, 2026-11-27, same shape: a greenscreen or picture-in-picture version carries b-roll under every
+ * take it covers, `hook.broll`, each beat's `broll` and `cta.broll`, face beats included.)
  * 3: each take (hook, cta, every beat) carries `blocks` (its captions, and what the shoot's
  * treatments need: `cutout`, `captions-retro`) and `klip_text` (a search query, placed text),
  * replacing `hook.caption`, `cta.caption` and `vo_captions`; a treated version keeps the untreated
@@ -62,6 +64,9 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
  * 2: treated versions, with files swapped for Klip's treated copies.
  */
 export const RECIPES_SCHEMA_VERSION = 4
+
+/** the manifest schema from which treatments on different sections are combined automatically */
+export const AUTO_COMBINATIONS_FROM = 15
 
 export interface RecipeBeat {
   beat: string
@@ -116,8 +121,10 @@ export interface RecipeTreatment {
   needs: string[]
   component: string
   settings: unknown
-  /** a curated combination: its parts, each drawn on its own part of the video */
+  /** a combination: its parts, each drawn on its own section of the video */
   parts?: RecipeTreatment[]
+  /** a combination Kreate made from treatments on different sections (not one set up by hand): its parts are scored, not it */
+  auto?: boolean
 }
 
 /**
@@ -148,39 +155,55 @@ export function hash(text: string): number {
 }
 const shortHash = (text: string) => hash(text).toString(16).padStart(8, '0')
 
-/** The b-roll one video has played so far: how often each clip, and the clip just before (null after a beat with none). */
+/**
+ * The b-roll one video has played so far: how often each clip, when each was last played (the
+ * count of clips played before it), and the clip just before (null after a beat with none).
+ */
 export interface BrollState {
   uses: Map<string, number>
   last: string | null
+  playedAt?: Map<string, number>
+  clock?: number
 }
 
 /**
- * Fill `duration` seconds from `own` (the beat's clips) then `extra` (product shots), clip by clip.
- * Each pick is the clip used least in the video so far (fresh clips first), the beat's own before
- * product shots, then a fixed order for this recipe. A clip can come back later in the video, but
- * never straight after itself. Null when it can't be covered (no clip but the one just played).
+ * Fill `duration` seconds from `own` (the beat's clips), then `extra` (product shots), then `rest`
+ * (the channel's other b-roll), clip by clip. Each pick is the clip used least in the video so far
+ * (fresh clips first, so a clip from another beat comes before any repeat), the beat's own before
+ * product shots before the rest, then a fixed order for this recipe. A clip comes back only when every clip there
+ * has been played (the last resort), never straight after itself, and then the one played longest
+ * ago, so repeats sit as far apart as they can. Null when it can't be covered (no clip but the one
+ * just played).
  */
-function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string): string[] | null {
+function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = []): string[] | null {
   const order = (clips: BrollClip[]) => [...clips].sort((a, b) => hash(`${seed}|${a.file}`) - hash(`${seed}|${b.file}`))
   const files = new Set<string>()
-  const pool = [...order(own), ...order(extra)].filter(clip => (clip.duration ?? 0) > 0 && !files.has(clip.file) && !!files.add(clip.file))
+  const pool = [...order(own), ...order(extra), ...order(rest)].filter(clip => (clip.duration ?? 0) > 0 && !files.has(clip.file) && !!files.add(clip.file))
   const uses = new Map(state.uses)
+  const playedAt = new Map(state.playedAt)
+  let clock = state.clock ?? 0
   const picks: BrollClip[] = []
   let covered = 0
   let previous = state.last
+  const ago = (clip: BrollClip) => playedAt.get(clip.file) ?? -1
   while (covered < duration) {
     let best: BrollClip | null = null
     for (const clip of pool) {
       if (clip.file === previous) continue
-      if (!best || (uses.get(clip.file) ?? 0) < (uses.get(best.file) ?? 0)) best = clip
+      const used = uses.get(clip.file) ?? 0
+      const bestUsed = best ? uses.get(best.file) ?? 0 : 0
+      if (!best || used < bestUsed || (used === bestUsed && used > 0 && ago(clip) < ago(best))) best = clip
     }
     if (!best) return null
     picks.push(best)
     covered += best.duration!
     uses.set(best.file, (uses.get(best.file) ?? 0) + 1)
+    playedAt.set(best.file, clock++)
     previous = best.file
   }
   state.uses = uses
+  state.playedAt = playedAt
+  state.clock = clock
   state.last = previous
   return picks.map(clip => clip.file)
 }
@@ -246,8 +269,19 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
   const takes = manifest.clips.filter((clip): clip is TakeClip => clip.kind !== 'broll')
   const broll = manifest.clips.filter((clip): clip is BrollClip => clip.kind === 'broll')
   const recipes: Recipe[] = []
-  // the treatments that are on (older manifests have none)
-  const treatments: RecipeTreatment[] = ((manifest.plan.treatments ?? []) as RecipeTreatment[]).filter(isDrawable)
+  // the treatments that are on (older manifests have none). From manifest schema 15 Kreate combines
+  // them by section (one on the hook, one on the VO, one on the CTA); older manifests have their
+  // curated combinations, kept as they were so a Live shoot's recipes don't change
+  const planned = ((manifest.plan.treatments ?? []) as RecipeTreatment[]).filter(isDrawable)
+  const treatments: RecipeTreatment[] = (manifest.schema_version ?? 0) >= AUTO_COMBINATIONS_FROM
+    ? (() => {
+        const singles = planned.filter(treatment => treatment.component !== 'combo')
+        return [...singles, ...combinationsOf(singles).map((parts) => {
+          const combined = combinedTreatment(parts)
+          return { ...combined, slug: slugify(combined.name) }
+        })]
+      })()
+    : planned
   // layouts (and combinations with a layout part) re-lay the beats; the rest are drawn on top
   const layouts = treatments.filter(treatment => layoutOf(treatment))
   const others = treatments.filter(treatment => !layoutOf(treatment))
@@ -360,7 +394,7 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
             // the first selection keeps the seed recipes always had, so their IDs don't change
             const seed = variation ? `${base}|v${variation}` : base
             const played: BrollState = { uses: new Map(), last: null }
-            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`)
+            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, channelBroll)
             const sectionOf = (name: string) => channelBroll.filter(clip => clip.section === slugify(name))
 
             // a standalone hook shown over b-roll is covered like a beat
@@ -431,10 +465,37 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
             }
             recipes.push(recipe)
             // the other treatments: a version of the untreated recipe for each that applies, with
-            // the same files (the renderer composes the treatment from the takes' blocks)
+            // the same takes (the renderer composes the treatment from the takes' blocks). One that
+            // plays b-roll under every take it covers (greenscreen's backdrop, picture-in-picture)
+            // gets b-roll for each of them, picked over the whole video so no clip repeats until
+            // every clip on the channel has played; left out when the channel's b-roll can't cover it.
             if (!layoutTreatment) {
               for (const treatment of others.filter(treatment => applies(treatment, hook, cta))) {
-                recipes.push({ ...recipe, id: `${recipe.id}_${treatment.slug}`, treatment })
+                const roles = backdropRoles(treatment)
+                if (!roles.length) {
+                  recipes.push({ ...recipe, id: `${recipe.id}_${treatment.slug}`, treatment })
+                  continue
+                }
+                const under: BrollState = { uses: new Map(), last: null }
+                const back = (take: TakeClip, role: TakeRole, own: BrollClip[], extra: BrollClip[], key: string): string[] | null => {
+                  if (!roles.includes(roleOf(take, role)) || !take.duration || showOf(take) === 'screen' || showOf(take) === 'voice_note') {
+                    under.last = null
+                    return []
+                  }
+                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, channelBroll)
+                }
+                const hookFiles = back(hook, 'hook', sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
+                const beatFiles = hookFiles && body.map(beat => back(beat, 'beat', sectionOf(beat.beat ?? ''), productShots, beat.beat ?? ''))
+                const ctaFiles = beatFiles && !beatFiles.includes(null) && back(cta, 'cta', productShots, channelBroll.filter(clip => clip.section !== 'general'), 'cta')
+                if (!hookFiles || !beatFiles || !ctaFiles) continue
+                recipes.push({
+                  ...recipe,
+                  id: `${recipe.id}_${treatment.slug}`,
+                  treatment,
+                  hook: { ...recipe.hook, broll: hookFiles },
+                  vo: { ...recipe.vo, beats: recipe.vo.beats.map((beat, index) => ({ ...beat, broll: beatFiles[index] ?? [] })) },
+                  cta: { ...recipe.cta, broll: ctaFiles }
+                })
               }
             }
           }
@@ -510,14 +571,39 @@ export function availableRecipes(recipes: Recipe[], options: Pick<BatchOptions, 
  * first, so every pair is in before any comes back (as another CTA, treatment or b-roll version); a
  * pair can come back once they're all in (2026-11-27: no longer one per pair). Each pick is the
  * recipe `prefer` ranks first, then the least-used hook + VO pair, then the most different video:
- * the one sharing the fewest parts (hook, VO, CTA, treatment, person, format, hook type, b-roll)
- * with its closest match already in the batch, then fewest shared across the batch; then whose
+ * the one sharing the fewest parts (hook, VO, CTA, treatment, person, format, hook type, and each
+ * b-roll clip) with its closest match already in the batch, then whose b-roll clips are in the
+ * fewest videos of the batch so far, then fewest shared across the batch; then whose
  * person (mixed VOs count as one more "person"), then format, then hook type, then treatment has
  * been used least so far (so every person, mixed VOs and every format appear before any repeats);
  * CTAs and b-roll only break ties. Ties after that break on a stable hash.
  */
 /** A hook + VO pair: a standalone VO's hook wordings count as different hooks. */
 export const pairKey = (recipe: Recipe) => `${recipe.hook.item_id}|${recipe.hook.take ?? ''}|${recipe.vo.item_id}`
+
+/** Every b-roll clip a recipe plays, in order (hook, VO beats, CTA); a clip can be in it more than once. */
+export const recipeBroll = (recipe: Recipe) => [...recipe.hook.broll, ...recipe.vo.beats.flatMap(beat => beat.broll), ...recipe.cta.broll]
+
+/**
+ * How a batch's b-roll repeats: `within`, the videos that play a clip twice (their beats run longer
+ * than the clips there: the last resort); `shared`, the clips in more than one video, and `most`,
+ * the most videos one clip is in. `videos` play b-roll, `clips` is how many different clips they use.
+ */
+export function brollRepeats(recipes: Recipe[]) {
+  const inVideos = new Map<string, number>()
+  let within = 0
+  let videos = 0
+  for (const recipe of recipes) {
+    const files = recipeBroll(recipe)
+    if (!files.length) continue
+    videos++
+    const distinct = new Set(files)
+    if (distinct.size < files.length) within++
+    for (const file of distinct) inVideos.set(file, (inVideos.get(file) ?? 0) + 1)
+  }
+  const counts = [...inVideos.values()]
+  return { videos, clips: counts.length, within, shared: counts.filter(n => n > 1).length, most: Math.max(0, ...counts) }
+}
 
 /** What a video is made of, to tell how alike two are. */
 function recipeParts(recipe: Recipe) {
@@ -531,20 +617,15 @@ function recipeParts(recipe: Recipe) {
       `format:${recipe.vo.format}`,
       `hook_type:${recipe.hook.hook_type ?? ''}`
     ]),
-    broll: new Set([...recipe.hook.broll, ...recipe.vo.beats.flatMap(beat => beat.broll), ...recipe.cta.broll])
+    broll: new Set(recipeBroll(recipe))
   }
 }
 type Parts = ReturnType<typeof recipeParts>
-/** How alike two videos are: the parts they share, and one more if they show any of the same b-roll. */
+/** How alike two videos are: the parts they share, and one more for each b-roll clip they both show. */
 function likeness(a: Parts, b: Parts) {
   let shared = 0
   for (const part of a.parts) if (b.parts.has(part)) shared++
-  for (const file of a.broll) {
-    if (b.broll.has(file)) {
-      shared++
-      break
-    }
-  }
+  for (const file of a.broll) if (b.broll.has(file)) shared++
   return shared
 }
 
@@ -559,10 +640,19 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
   const closest = new Map<string, number>()
   const overall = new Map<string, number>()
 
+  // how often a recipe's most-used b-roll clip is in the batch already: among videos as alike as
+  // each other, the one with fresher clips goes first, so clips spread across the batch
+  const brollReuse = (recipe: Recipe) => {
+    let most = 0
+    for (const file of parts.get(recipe.id)!.broll) most = Math.max(most, count(`broll:${file}`))
+    return most
+  }
+
   const score = (recipe: Recipe): number[] => [
     options.prefer?.(recipe) ?? 0,
     count(`pair:${pairKey(recipe)}`),
     closest.get(recipe.id) ?? 0,
+    brollReuse(recipe),
     overall.get(recipe.id) ?? 0,
     count(`person:${recipe.mixed ? '(mixed)' : recipe.person}`),
     count(`format:${recipe.vo.format}`),
@@ -571,7 +661,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     options.favour?.(recipe) ?? 0,
     count(`hook:${recipe.hook.item_id}`) + count(`vo:${recipe.vo.item_id}`),
     count(`cta:${recipe.cta.item_id}`),
-    recipe.vo.beats.flatMap(beat => beat.broll).reduce((sum, file) => sum + count(`broll:${file}`), 0),
+    [...parts.get(recipe.id)!.broll].reduce((sum, file) => sum + count(`broll:${file}`), 0),
     hash(recipe.id)
   ]
   const better = (a: number[], b: number[]) => {
@@ -594,7 +684,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     bump(`hook:${best.hook.item_id}`)
     bump(`vo:${best.vo.item_id}`)
     bump(`cta:${best.cta.item_id}`)
-    for (const file of best.vo.beats.flatMap(beat => beat.broll)) bump(`broll:${file}`)
+    for (const file of picked.broll) bump(`broll:${file}`)
   }
   const taken = new Set((options.after ?? []).map(recipe => recipe.id))
   for (const recipe of options.after ?? []) take(recipe)

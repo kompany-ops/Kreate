@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrollClip, Manifest, TakeClip } from '../shared/utils/manifest'
 import type { Recipe } from '../shared/utils/recipes'
 import { elementId, elementRecords, elementState, pickBatch, recipeElements } from '../shared/utils/batchLoop'
-import { batchCsv, batchOrder, batchSize, beatMixes, buildRecipes, byChannel, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
+import { batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
 
 /** every block and text Klip could make for a take, so any treatment has what it needs */
 const everything = (file: string) => ({
@@ -84,9 +84,37 @@ describe('buildRecipes', () => {
     // every clip (the beat's own, then the product shot) once before any comes back
     expect(new Set(all.slice(0, 3)).size).toBe(3)
     expect(all[2]).toBe('nix/b-roll/general/g1.mp4')
-    expect(all).toHaveLength(5)
     // never the same clip twice in a row, across beats too
     all.slice(1).forEach((file, index) => expect(file).not.toBe(all[index]))
+  })
+
+  it('brings back the clip played longest ago when one has to repeat', () => {
+    const [recipe] = buildRecipes(manifest([
+      take('hook', 'H01', 'joe', 'nix'),
+      ...vo('V01', 'joe', 'nix', [['problem', 13]]),
+      take('cta', 'C01', 'joe', 'nix'),
+      clip('nix', 'problem', 'p1', 2), clip('nix', 'problem', 'p2', 2), clip('nix', 'problem', 'p3', 2)
+    ]))
+    const all = recipe!.vo.beats[0]!.broll
+    // three clips, then the same three in the same order: each repeat as far from itself as it can be
+    expect(all).toHaveLength(7)
+    expect(all.slice(3, 6)).toEqual(all.slice(0, 3))
+    expect(all[6]).toBe(all[0])
+  })
+
+  it('says how the b-roll of a batch repeats', () => {
+    const recipes = buildRecipes(manifest([
+      take('hook', 'H01', 'joe', 'nix'), take('hook', 'H02', 'joe', 'nix'),
+      ...vo('V01', 'joe', 'nix', [['problem', 3]]),
+      take('cta', 'C01', 'joe', 'nix'),
+      clip('nix', 'problem', 'p1', 2), clip('nix', 'problem', 'p2', 2)
+    ]))
+    const repeats = brollRepeats(recipes)
+    expect(repeats.videos).toBe(recipes.length)
+    expect(repeats.within).toBe(0)
+    expect(repeats.clips).toBe(2)
+    expect(repeats.most).toBeGreaterThan(1)
+    expect(brollRepeats([])).toEqual({ videos: 0, clips: 0, within: 0, shared: 0, most: 0 })
   })
 
   it('drops a recipe whose beat could only be covered by a clip back to back', () => {
@@ -309,6 +337,61 @@ describe('treatments', () => {
     expect(recipes.map(recipe => recipe.id).sort()).toEqual([plain!.id, `${plain!.id}_greenscreen`, `${plain!.id}_search-bar`].sort())
     expect(recipes.find(recipe => recipe.id === plain!.id)!.treatment).toBeNull()
     expect(recipes.find(recipe => recipe.id.endsWith('_search-bar'))!.treatment!.name).toBe('Search bar')
+  })
+
+  it('gives greenscreen and picture-in-picture b-roll under every VO beat (never the hook or CTA), with no clip twice while others are left', () => {
+    // a face beat and a b-roll beat: the untreated version only has b-roll for the second
+    const faceAndBroll = [
+      take('hook', 'H01', 'joe', 'nix'),
+      ...vo('V01', 'joe', 'nix', [['intro', 3], ['problem', 3]]).map(t => t.beat === 'intro' ? { ...t, show: 'face' as const } : t),
+      take('cta', 'C01', 'joe', 'nix'),
+      ...nixBroll, clip('nix', 'problem', 'p4', 2), clip('nix', 'problem', 'p5', 2)
+    ]
+    const recipes = buildRecipes(withTreatments(faceAndBroll, [treatment('Greenscreen', 'footage', ['speaker_video'])]))
+    const plain = recipes.find(recipe => !recipe.treatment)!
+    const green = recipes.find(recipe => recipe.treatment?.slug === 'greenscreen')!
+    expect(plain.vo.beats[0]!.broll).toEqual([])
+    expect(plain.hook.broll).toEqual([])
+    // on the VO only: the face beat gets b-roll too, the hook and CTA none
+    for (const beat of green.vo.beats) expect(beat.broll.length).toBeGreaterThan(0)
+    expect(green.hook.broll).toEqual([])
+    expect(green.cta.broll).toEqual([])
+    const all = recipeBroll(green)
+    expect(new Set(all).size).toBe(all.length)
+    expect(green.id).toBe(`${plain.id}_greenscreen`)
+  })
+
+  it('leaves out a greenscreen version the channel’s b-roll can’t cover', () => {
+    // one 4s clip: enough for the b-roll beat, but not for the face beat before it as well
+    const little = [
+      take('hook', 'H01', 'joe', 'nix'),
+      ...vo('V01', 'joe', 'nix', [['intro', 3], ['problem', 3]]).map(t => t.beat === 'intro' ? { ...t, show: 'face' as const } : t),
+      take('cta', 'C01', 'joe', 'nix'), clip('nix', 'problem', 'p1', 4)
+    ]
+    const recipes = buildRecipes(withTreatments(little, [treatment('Greenscreen', 'footage', ['speaker_video'])]))
+    expect(recipes.map(recipe => recipe.treatment?.slug ?? null)).toEqual([null])
+  })
+
+  it('combines treatments on different sections by itself (manifest 15), one per section, never the whole-video ones', () => {
+    const m = withTreatments(clips, [
+      treatment('Search bar', 'overlay', ['text']),
+      treatment('Face to camera', 'layout', ['speaker_video'], { show: 'face' }),
+      treatment('Greenscreen', 'footage', ['speaker_video']),
+      treatment('Retro look', 'overlay', []),
+      // an old curated combination in the plan is ignored: the parts combine by themselves
+      { ...treatment('Search, then face to camera', 'layout', ['speaker_video', 'text']), component: 'combo', parts: [treatment('Search bar', 'overlay', ['text']), treatment('Face to camera', 'layout', ['speaker_video'], { show: 'face' })] }
+    ])
+    m.schema_version = 15
+    const slugs = [...new Set(buildRecipes(m).map(recipe => recipe.treatment?.slug ?? null))].sort()
+    expect(slugs).toEqual([null, 'face-to-camera', 'greenscreen', 'retro-look', 'search-bar', 'search-bar-face-to-camera', 'search-bar-greenscreen'].sort())
+    const combo = buildRecipes(m).find(recipe => recipe.treatment?.slug === 'search-bar-greenscreen')!
+    expect(combo.treatment).toMatchObject({ name: 'Search bar + Greenscreen', component: 'combo', auto: true })
+    // scored through its parts
+    expect(recipeElements(combo).filter(element => element.kind === 'treatment').map(element => element.key)).toEqual(['search-bar', 'greenscreen'])
+    // an older manifest keeps its curated combinations and makes none
+    m.schema_version = 14
+    expect(buildRecipes(m).some(recipe => recipe.treatment?.slug === 'search-bar-greenscreen')).toBe(false)
+    expect(buildRecipes(m).some(recipe => recipe.treatment?.slug === 'search-then-face-to-camera')).toBe(true)
   })
 
   it('re-lays the beats for a layout treatment, and skips one that would change nothing', () => {

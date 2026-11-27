@@ -67,14 +67,64 @@ export function isDrawable(treatment: TreatmentShape): boolean {
   return treatment.component in COMPONENT_INGREDIENTS
 }
 
-/** The roles a placement covers: hook, cta, or every take (video). */
+/** The roles a placement covers: hook, cta, vo (every VO beat), or every take (video). */
 export const scopeOf = (placement: string): TakeRole[] =>
-  placement === 'hook' ? ['hook'] : placement === 'cta' ? ['cta'] : [...TAKE_ROLES]
+  placement === 'hook' ? ['hook'] : placement === 'cta' ? ['cta'] : placement === 'vo' ? ['beat'] : [...TAKE_ROLES]
 
+/** components that play b-roll under every take they cover (a backdrop or the main picture) */
+export const BACKDROP_COMPONENTS = ['greenscreen', 'picture_in_picture']
+/**
+ * Where a treatment lands. Greenscreen and picture-in-picture are only ever on the VO (Joe,
+ * 2026-11-27), whatever an older manifest says (they used to be on the whole video).
+ */
+export const placementOf = (treatment: Pick<TreatmentShape, 'component' | 'placement'>) =>
+  BACKDROP_COMPONENTS.includes(treatment.component) ? 'vo' : treatment.placement
+/** Does a treatment (or any part of a combination) play b-roll under the takes it covers? Which roles, when it does. */
+export function backdropRoles(treatment: TreatmentShape): TakeRole[] {
+  const parts = treatment.parts?.length ? treatment.parts : [treatment]
+  return [...new Set(parts.filter(part => BACKDROP_COMPONENTS.includes(part.component)).flatMap(part => scopeOf(placementOf(part))))]
+}
+
+// --- combining treatments by section -------------------------------------------------------
+
+/** The part of a video a treatment lands on: the hook, the VO, the CTA, or all of it (video). */
+export type TreatmentSection = 'hook' | 'vo' | 'cta' | 'video'
+/** A layout re-lays the VO's beats, so it's on the VO; anything else on the whole video covers every section. */
+export function sectionOf(treatment: Pick<TreatmentShape, 'component' | 'placement'> & { kind: string }): TreatmentSection {
+  const placement = placementOf(treatment)
+  if (placement === 'hook' || placement === 'vo' || placement === 'cta') return placement
+  return treatment.kind === 'layout' ? 'vo' : 'video'
+}
+const SECTION_ORDER: TreatmentSection[] = ['hook', 'vo', 'cta']
+/**
+ * Every combination of single treatments on different sections (2026-11-27: replaces curated
+ * combinations): at most one on the hook, one on the VO and one on the CTA, two or more in all,
+ * in that order. A treatment on the whole video combines with nothing.
+ */
+export function combinationsOf<T extends Pick<TreatmentShape, 'component' | 'placement'> & { kind: string }>(singles: T[]): T[][] {
+  const bySection = SECTION_ORDER.map(section => singles.filter(treatment => treatment.component !== 'combo' && sectionOf(treatment) === section))
+  let combos: T[][] = [[]]
+  for (const options of bySection) combos = combos.flatMap(combo => [combo, ...options.map(option => [...combo, option])])
+  return combos.filter(combo => combo.length > 1)
+}
+/** A combination built from its parts: needs everything its parts need, and is a layout if one part is. */
+export function combinedTreatment<T extends { name: string, kind: string, needs: string[] }>(parts: T[]) {
+  const kind = parts.some(part => part.kind === 'layout') ? 'layout' : parts.some(part => part.kind === 'footage') ? 'footage' : 'overlay'
+  return {
+    name: parts.map(part => part.name).join(' + '),
+    kind,
+    placement: 'video',
+    needs: [...new Set(parts.flatMap(part => part.needs))],
+    component: 'combo',
+    settings: {},
+    parts,
+    auto: true as const
+  }
+}
 /** What a treatment needs, and on which takes: each part's ingredients over that part's scope. */
 export function treatmentIngredients(treatment: TreatmentShape): { ingredient: Ingredient, roles: TakeRole[] }[] {
   const parts = treatment.component === 'combo' ? treatment.parts ?? [] : [treatment]
-  return parts.flatMap(part => (COMPONENT_INGREDIENTS[part.component] ?? []).map(ingredient => ({ ingredient, roles: scopeOf(part.placement) })))
+  return parts.flatMap(part => (COMPONENT_INGREDIENTS[part.component] ?? []).map(ingredient => ({ ingredient, roles: scopeOf(placementOf(part)) })))
 }
 
 /** Everything a shoot's treatments need of one take, by its role. */

@@ -119,7 +119,7 @@ describe('buildManifest', () => {
       generatedAt: '2026-10-21T10:00:00Z',
       brollShots: new Map([['topdognix/b-roll/problem/img_1.mov', [{ shot: 'b1', channel: null }]]])
     })
-    expect(manifest).toMatchObject({ version: 1, schema_version: 14, plan_hash: planHash(b) })
+    expect(manifest).toMatchObject({ version: 1, schema_version: 15, plan_hash: planHash(b) })
     // the edited clip and the raw one it came from, each under its own extension
     expect(manifest.clips[0]).toMatchObject({ file: 'topdognix/hooks/joe/H01.mp4', raw_file: 'topdognix/hooks/joe/H01.mov', blocks: { captions: 'topdognix/hooks/joe/H01.captions.webm' } })
     expect(manifest.clips[4]).toMatchObject({ file: 'topdognix/b-roll/problem/IMG_1.mp4', raw_file: 'topdognix/b-roll/problem/IMG_1.MOV' })
@@ -210,12 +210,14 @@ describe('treatment ingredients', () => {
 
   it('follow from the component, over the takes the placement covers', () => {
     expect(treatmentIngredients(search)).toEqual([{ ingredient: 'search_query', roles: ['hook'] }])
-    expect(treatmentIngredients(greenscreen)).toEqual([{ ingredient: 'cutout', roles: ['hook', 'cta', 'beat'] }])
+    // greenscreen is on the VO only, whatever the plan says (2026-11-27)
+    expect(treatmentIngredients(greenscreen)).toEqual([{ ingredient: 'cutout', roles: ['beat'] }])
     expect(treatmentIngredients(face)).toEqual([])
     // a combination: each part's, over that part's takes
     expect(treatmentIngredients(treatment('Search, then face', 'combo', 'video', 'layout', [search, face]))).toEqual([{ ingredient: 'search_query', roles: ['hook'] }])
-    expect(ingredientsFor([search, retro, greenscreen], 'hook').sort()).toEqual(['captions-retro', 'cutout', 'search_query'])
-    expect(ingredientsFor([search, retro, greenscreen], 'cta').sort()).toEqual(['captions-retro', 'cutout'])
+    expect(ingredientsFor([search, retro, greenscreen], 'hook').sort()).toEqual(['captions-retro', 'search_query'])
+    expect(ingredientsFor([search, retro, greenscreen], 'cta').sort()).toEqual(['captions-retro'])
+    expect(ingredientsFor([search, retro, greenscreen], 'beat').sort()).toEqual(['captions-retro', 'cutout'])
   })
 
   it('only come from treatments the renderer can draw', () => {
@@ -233,7 +235,7 @@ describe('treatment ingredients', () => {
     const klip = index(b)
     expect(checkEdits(b, raw, editedOf(klip), klip).problems).toEqual([
       'Search bar: missing for 1 take (topdognix/hooks/joe/H01 (search_query))',
-      'Greenscreen: missing for 4 takes (topdognix/hooks/joe/H01 (cutout), topdognix/vo/joe/problem/V01 (cutout), topdognix/vo/joe/product/V01 (cutout), topdognix/ctas/joe/C01 (cutout))'
+      'Greenscreen: missing for 2 takes (topdognix/vo/joe/problem/V01 (cutout), topdognix/vo/joe/product/V01 (cutout))'
     ])
     const made = index(b, take => ({
       ...take,
@@ -251,8 +253,8 @@ describe('treatment ingredients', () => {
       ...(take.role === 'hook' ? { text: { search_query: 'why does my dog pull' } } : {})
     }))
     const manifest = buildManifest(b, made, { version: 1, generatedAt: '' })
-    expect(manifest.clips[0]).toMatchObject({ blocks: { captions: 'topdognix/hooks/joe/H01.captions.webm', cutout: 'topdognix/hooks/joe/H01.cutout.webm' }, text: { search_query: 'why does my dog pull' } })
-    expect(manifest.clips[3]).toMatchObject({ kind: 'cta', blocks: { cutout: 'topdognix/ctas/joe/C01.cutout.webm' } })
+    expect(manifest.clips[0]).toMatchObject({ blocks: { captions: 'topdognix/hooks/joe/H01.captions.webm' }, text: { search_query: 'why does my dog pull' } })
+    expect(manifest.clips[1]).toMatchObject({ kind: 'vo', blocks: { cutout: 'topdognix/vo/joe/problem/V01.cutout.webm' } })
     expect(manifest.clips[3]).not.toHaveProperty('text')
     expect(isClip('topdognix/hooks/joe/H01.cutout.webm')).toBe(false)
     expect(isClip('topdognix/hooks/joe/H01.captions-retro.webm')).toBe(false)

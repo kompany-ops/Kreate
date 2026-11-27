@@ -41,11 +41,15 @@ export const elementId = (element: Element) => `${element.kind}:${element.key}`
 
 /**
  * The elements a recipe is made of. A standalone VO's hook and CTA are its own beats, so they're
- * scored with the VO; an untreated recipe has no treatment to score.
+ * scored with the VO; an untreated recipe has no treatment to score, and a combination Kreate made
+ * scores each of its parts.
  */
 export function recipeElements(recipe: Recipe): Element[] {
   const elements: Element[] = []
-  if (recipe.treatment) elements.push({ kind: 'treatment', key: recipe.treatment.slug })
+  // a combination Kreate made is scored through its parts (a search bar wins wherever it's used)
+  if (recipe.treatment?.auto && recipe.treatment.parts?.length) {
+    for (const part of recipe.treatment.parts) elements.push({ kind: 'treatment', key: part.slug })
+  } else if (recipe.treatment) elements.push({ kind: 'treatment', key: recipe.treatment.slug })
   if (!recipe.standalone) elements.push({ kind: 'hook', key: recipe.hook.code })
   if (recipe.vo.format) elements.push({ kind: 'format', key: recipe.vo.format })
   if (recipe.hook.hook_type) elements.push({ kind: 'hook_type', key: recipe.hook.hook_type })
