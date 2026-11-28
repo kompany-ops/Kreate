@@ -10,13 +10,15 @@ import { sha256Hex } from './sha256'
 import { buildStaticPlan, staticPlanHashInput } from './kanvas'
 
 /** The contract version this code implements (docs/contract.md, top line). */
-export const KLIP_CONTRACT_VERSION = 3
+export const KLIP_CONTRACT_VERSION = 4
 /**
  * Index versions Kreate reads. Version 3 only added the spots of a hook's or CTA's other wordings
  * (§3): the index itself is unchanged, so a version 2 index still reads (a Klip that old leaves
- * those takes unedited, and Check edits says so).
+ * those takes unedited, and Check edits says so). Version 4 (2026-11-27) only changed what Klip
+ * makes (cut-outs of VO beats only: greenscreen and picture-in-picture are on the VO), so 2 and 3
+ * still read.
  */
-export const KLIP_INDEX_VERSIONS = [2, 3] as const
+export const KLIP_INDEX_VERSIONS = [2, 3, 4] as const
 
 // --- takes and their roles (§3) ----------------------------------------------------------
 
@@ -190,7 +192,7 @@ const KlipBrollSchema = z.object({
 })
 
 export const KlipIndexSchema = z.object({
-  schema_version: z.union([z.literal(2), z.literal(3)]),
+  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4)]),
   klip_version: z.string(),
   plan_hash: z.string(),
   shoot: z.string(),

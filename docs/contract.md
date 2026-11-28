@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 3
+contract_version: 4
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -80,16 +80,18 @@ Treatments are identified by their **`component`**, never by name (teams name th
 | `component` | What the renderer draws | Ingredients |
 |---|---|---|
 | `layout` | `settings.show`: `face` (every VO beat on camera) or `broll` (every VO beat over b-roll) | — |
-| `search_bar` | a search bar typing the query, then the take | `search_query` |
+| `search_bar` | a search bar typing the query over the hook as it plays | `search_query` |
 | `placed_text` | the hook line as large text at a chosen spot, instead of captions | `placed_text` |
 | `retro_look` | the throwback look over the whole joined video | `captions-retro` |
-| `greenscreen` | the cut-out speaker over a backdrop | `cutout` |
-| `picture_in_picture` | the `clip` in a corner box over b-roll | — |
+| `greenscreen` | on each VO beat, the cut-out speaker over a backdrop | `cutout` |
+| `picture_in_picture` | on each VO beat, the `clip` in a corner box over b-roll | — |
 | `combo` | its `parts`, each on its own section of the video | the union of its parts' |
 
 These are the **only** components the renderer supports. Kreate treats any other component (including the archived `text_thread`, `then_now_labels`, `offer_badge`) as "can't be drawn": it doesn't offer it and makes no versions for it. A new component comes with a contract version bump.
 
-A treatment's **scope** is the takes it covers, from its `placement`: `hook` = takes with role `hook`, `cta` = role `cta`, `video` = every take. A combination's ingredients are its parts' ingredients, each over its own part's scope.
+A treatment's **scope** is the takes it covers, from its `placement`: `hook` = takes with role `hook`, `cta` = role `cta`, `vo` = role `beat` (every VO beat), `video` = every take. A combination's ingredients are its parts' ingredients, each over its own part's scope.
+
+**Footage treatments are VO-only** (version 4): `greenscreen` and `picture_in_picture` have `placement: vo`, and both tools treat them as covering role `beat` only even where an older manifest says `video`. So a cut-out is made only for VO beat takes, never for hooks or CTAs; a standalone VO's `hook` and `cta` beats have those roles (§3), so they get none either. A cut-out made anyway is harmless.
 
 Klip makes the union over the shoot: for each treatment in `manifest.json` → `plan.treatments`, every ingredient for every take in its scope. A shoot with only the two built-in layouts gets `clip` and `captions` and nothing else.
 
@@ -190,6 +192,10 @@ Lengths come from `duration` in the index.
 - `hook.caption`, `cta.caption` and `vo_captions` (today the `.srt` paths) are replaced by each take's `blocks` and `text`, so the renderer reads them from the recipe.
 - A treated recipe keeps the untreated recipe's files (no swapping; `withSidecars` goes). It is made only when every take in the treatment's scope has the treatment's ingredients.
 - The recipe's `treatment` object drops `sidecar` and `applies_to`.
+- **B-roll under footage treatments** (version 4): a `greenscreen` or `picture_in_picture` version (on its own or as a part of a combination) lists b-roll for **every** VO beat in `vo.beats[i].broll`, `face` beats included; `hook.broll` and `cta.broll` are empty. Kreate picks the clips so none repeats until every clip on the channel has played.
+- `recipes.json` is rewritten each time Kreate makes a batch (same recipe IDs), not only at go-live, so the renderer always gets the current b-roll picks. Its `schema_version` stays 4.
+
+**Automatic combinations** (manifest `schema_version` 15): Kreate combines the treatments that are on when they sit on different sections: at most one on the hook, one on the VO (layouts count as VO) and one on the CTA. Whole-video ones (`retro_look`) combine with nothing. A recipe's `treatment` for one has the same shape as a curated combination: `component: 'combo'`, `placement: 'video'`, `settings: {}`, its `parts` (each with its own `slug`, `component`, `placement` and `settings`) and `auto: true`; its `name` and `slug` join the parts' (`Search bar + Greenscreen`, `search-bar-greenscreen`). The curated combination rows are archived; manifests before 15 keep theirs unchanged.
 
 **Uploads**: Kreate stops writing `<spot>.srt` beside raw clips (`useClipUpload.ts`).
 
@@ -197,16 +203,18 @@ Lengths come from `duration` in the index.
 
 Captions are always laid on last, over whatever picture plays, unless the treatment hides them.
 
+Under a footage treatment each VO beat plays over its own `broll`, in order, and the renderer never repeats a clip or borrows one from another beat: if a beat's clips run short, they play longer (up to their whole length) and the last one holds its last frame.
+
 | Version | Picture under each part | Captions |
 |---|---|---|
 | untreated / `layout` face | face beat: `clip`; b-roll beat: b-roll (sound from `clip`) | `captions` |
 | `layout` broll | every VO beat over b-roll | `captions` |
-| `picture_in_picture` | b-roll, with `clip` scaled into the corner box | `captions`, kept clear of the box |
-| `greenscreen` | backdrop (b-roll), with `cutout` placed by the design system | `captions` |
-| `search_bar` | the hook opens on the search bar typing `search_query`, then plays as usual | `captions` after the search bar |
+| `picture_in_picture` | VO beats (`face` ones too): the beat's own b-roll, with `clip` scaled into the corner box. Hook and CTA: as untreated | `captions` |
+| `greenscreen` | VO beats (`face` ones too): the beat's own b-roll as the backdrop, with `cutout` placed by the design system. Hook and CTA: as untreated | `captions` |
+| `search_bar` | the hook as usual, with the search bar typing `search_query` over it | `captions`, the bar over them |
 | `placed_text` | hook as usual | hook: none; `placed_text` drawn at its position. Rest: `captions` |
 | `retro_look` | as untreated, then the look over the whole joined video, b-roll included | `captions-retro` |
-| `combo` | each part on its own section: hook-placed parts on the hook, the layout on the body | as its parts |
+| `combo` (curated or automatic) | each part on its own section: the hook's part on the hook, the VO's on the VO beats, the CTA's on the CTA | as its parts |
 | `voice_note` beat | not drawn yet: the renderer fails the recipe with a clear message | — |
 
 ## 9. Changing this contract
@@ -219,7 +227,7 @@ Captions are always laid on last, over whatever picture plays, unless the treatm
 
 ## 10. Decisions
 
-- **Cut-out scope** (Joe, 2026-11-15): scope follows `placement` for every treatment, footage included. Greenscreen (`placement: video`) gets a cut-out of every take: hooks, CTAs and VO beats. Kreate's `sidecarClips()` rule limiting footage treatments to VO takes goes.
+- **Cut-out scope** (Joe, 2026-11-15; changed 2026-11-27, version 4): scope follows `placement` for every treatment. Greenscreen and picture-in-picture are VO-only (`placement: vo`), so cut-outs are made for VO beats only; the hook and CTA play untreated.
 - **Product-page backdrop** (Joe, 2026-11-15): greenscreen uses b-roll for now. `product_page` waits for a product image upload in Kreate.
 - **Retro captions**: a second captions block, which keeps Klip's emphasis and corrections.
 - **Master copy**: identical copies in both repos plus the shared example, with drift tests.

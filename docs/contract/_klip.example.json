@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "klip_version": "0.1.0",
   "plan_hash": "sha256:3f1c9a7e5b2d4c8f",
   "shoot": "S001",
@@ -13,8 +13,7 @@
       "status": "edited",
       "files": {
         "clip": "wellbymak/vo/makayla/hook/V01.mp4",
-        "captions": "wellbymak/vo/makayla/hook/V01.captions.webm",
-        "cutout": "wellbymak/vo/makayla/hook/V01.cutout.webm"
+        "captions": "wellbymak/vo/makayla/hook/V01.captions.webm"
       },
       "duration": 3.833,
       "frames": 230,
@@ -45,7 +44,7 @@
       "raw_file": "wellbymak/vo/makayla/cta/V01.mov",
       "role": "cta",
       "status": "failed",
-      "files": { "clip": null, "captions": null, "cutout": null },
+      "files": { "clip": null, "captions": null },
       "duration": null,
       "frames": null,
       "fps": null,
