@@ -6,7 +6,7 @@ import type { Beat, SlotContext } from './slots'
 import { beatWordings, buildSlotContext, channelSlotsIn, estimateSeconds, joinBeats, parseBeats, parseTakeKey, renderBeats, renderScript, slugify, takeKey } from './slots'
 import { parseSlotValues } from './orgProfile'
 import type { ItemKind } from './calculator'
-import { backdropRoles, isDrawable, planHash } from './klip'
+import { backdropRoles, isDrawable, needsBroll, planHash } from './klip'
 
 /**
  * 12: a shoot with static formats carries `static` (docs/contract-kanvas.md): its static formats,
@@ -604,6 +604,28 @@ export function brollChannelIds(
     && (!feature || item.feature_slug === feature)
     && (!shot.format_id || !!item.format?.beats.includes(shot.beat))
     && (channelId === null || item.channel_id === channelId)))
+}
+
+/**
+ * Why a shoot needs b-roll, in words: the treatments on it that play b-roll (greenscreen,
+ * picture-in-picture, the over-b-roll layout), the format beats its VOs show over b-roll, and CTAs
+ * said over b-roll. Empty when nothing does: the B-roll tab is greyed out, the checklist leaves
+ * b-roll out and the calculator doesn't count it (Joe, 2026-11-30).
+ */
+export function brollNeeds(bundle: { items: Pick<BundleItem, 'kind' | 'status' | 'code' | 'cta_mode' | 'format'>[], treatments?: BundleTreatment[] }): string[] {
+  const reasons = new Set<string>()
+  for (const treatment of bundle.treatments ?? []) {
+    if (isDrawable(treatment) && needsBroll(treatment)) reasons.add(treatment.name)
+  }
+  for (const item of bundle.items) {
+    if (item.status === 'skipped') continue
+    if (item.kind === 'cta' && item.cta_mode === 'vo') reasons.add(`${item.code} (said over b-roll)`)
+    if (item.kind !== 'body' || !item.format) continue
+    for (const beat of item.format.beats) {
+      if (beatShow(item.format, beat) === 'broll') reasons.add(`${item.format.code} ${beat}`)
+    }
+  }
+  return [...reasons]
 }
 
 /** About how long one b-roll clip runs, for planning (shots are asked for at under 2s). */

@@ -3,7 +3,7 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, brollShortfalls } from '#shared/utils/shootsheet'
+import { brollChannelIds, brollNeeds, brollShortfalls } from '#shared/utils/shootsheet'
 import type { Beat } from '#shared/utils/slots'
 import type { EditsCheck } from '#shared/utils/manifest'
 import { wordingMixesAvailable } from '#shared/utils/recipes'
@@ -60,8 +60,10 @@ const busy = ref(false)
 const TAB_VALUES = ['batches', 'general', 'formats', 'hooks', 'vos', 'ctas', 'broll', 'statics'] as const
 type ShootTab = typeof TAB_VALUES[number]
 const defaultTab = computed<ShootTab>(() => live.value ? 'batches' : 'general')
+/** why the shoot needs b-roll; with no reason, the B-roll tab is greyed out */
+const brollReasons = computed(() => brollNeeds(bundle.value))
 const tab = computed<ShootTab>({
-  get: () => TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') ? route.query.tab as ShootTab : defaultTab.value,
+  get: () => TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (brollReasons.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
   set: value => router.replace({ query: { ...route.query, tab: value === defaultTab.value ? undefined : value } })
 })
 const tabItems = computed(() => [
@@ -71,7 +73,7 @@ const tabItems = computed(() => [
   { label: 'Hooks', value: 'hooks', icon: 'i-lucide-anchor', badge: groupsOf('hook').length || undefined },
   { label: 'VOs', value: 'vos', icon: 'i-lucide-mic', badge: groupsOf('body').length || undefined },
   { label: 'CTAs', value: 'ctas', icon: 'i-lucide-megaphone', badge: groupsOf('cta').length || undefined },
-  { label: 'B-roll', value: 'broll', icon: 'i-lucide-film', badge: bundle.value.broll.length || undefined },
+  { label: 'B-roll', value: 'broll', icon: 'i-lucide-film', badge: brollReasons.value.length ? bundle.value.broll.length || undefined : undefined, disabled: !brollReasons.value.length },
   { label: 'Statics', value: 'statics', icon: 'i-lucide-image', badge: bundle.value.statics?.formats.length || undefined }
 ].map(item => ({ ...item, badge: item.badge === undefined ? undefined : { label: String(item.badge), color: 'neutral' as const, variant: 'subtle' as const } })))
 
@@ -994,9 +996,23 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
                 It's gone to editing, so these are the ones Klip was given.
               </template>
             </p>
+            <p class="mb-3 flex items-start gap-1.5 text-sm text-muted">
+              <UIcon name="i-lucide-film" class="mt-0.5 size-4 shrink-0" />
+              <span v-if="brollReasons.length">B-roll is needed for {{ brollReasons.join(', ') }}.</span>
+              <span v-else>Nothing on this shoot plays b-roll, so there's none to film: the B-roll tab is off and the checklist leaves it out.</span>
+            </p>
             <ul class="divide-y divide-default">
               <li v-for="choice in bundle.treatmentChoices" :key="choice.id" class="flex items-center justify-between gap-3 py-1.5 text-sm">
-                <span class="min-w-0" :class="choice.off ? 'text-muted' : 'text-highlighted'" :title="choice.description ?? undefined">{{ choice.name }}</span>
+                <span class="flex min-w-0 items-center gap-2">
+                  <span :class="choice.off ? 'text-muted' : 'text-highlighted'" :title="choice.description ?? undefined">{{ choice.name }}</span>
+                  <UBadge
+                    :label="choice.broll ? 'Needs b-roll' : 'No b-roll'"
+                    :icon="choice.broll ? 'i-lucide-film' : undefined"
+                    :color="choice.broll && !choice.off ? 'primary' : 'neutral'"
+                    variant="subtle"
+                    size="sm"
+                  />
+                </span>
                 <span class="ml-auto flex items-center gap-3">
                   <span v-if="choice.off" class="text-xs text-muted">Off for this shoot</span>
                   <span v-else-if="treatmentResult(choice.name)?.recipes" class="text-primary tabular-nums">+{{ formatNumber(treatmentResult(choice.name)!.recipes) }} recipes</span>

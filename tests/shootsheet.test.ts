@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ShootBundle } from '../shared/utils/shootsheet'
 import {
   brollChannelIds,
+  brollNeeds,
   brollShortfalls,
   clipSpotInfo,
   brollFolder,
@@ -469,5 +470,28 @@ describe('hook and CTA wordings', () => {
         raw_file: 'pawco/calming-chews/shoots/S014/raw/topdognix/hooks/joe/H01-2'
       }]
     })
+  })
+})
+
+describe('brollNeeds', () => {
+  const treatment = (name: string, component: string, settings: unknown = {}) => ({ name, kind: 'footage', placement: 'vo', needs: [], component, settings })
+  const vo = (display: Record<string, string>) => ({
+    kind: 'body' as const, status: 'planned', code: 'V01', cta_mode: null,
+    format: { code: 'F01', cta_modes: ['sync'], beats: Object.keys(display), kind: 'modular', beat_display: display }
+  })
+
+  it('says what needs b-roll: treatments that play it, beats over it, CTAs said over it', () => {
+    expect(brollNeeds({
+      items: [vo({ tip: 'face', why: 'broll' }), { kind: 'cta', status: 'planned', code: 'C02', cta_mode: 'vo', format: null }],
+      treatments: [treatment('Greenscreen', 'greenscreen'), treatment('Search bar', 'search_bar')]
+    })).toEqual(['Greenscreen', 'F01 why', 'C02 (said over b-roll)'])
+    expect(brollNeeds({ items: [], treatments: [treatment('Over b-roll', 'layout', { show: 'broll' })] })).toEqual(['Over b-roll'])
+  })
+
+  it('is empty when nothing plays b-roll', () => {
+    expect(brollNeeds({
+      items: [vo({ tip: 'face', nudge: 'face' }), { ...vo({ why: 'broll' }), status: 'skipped' }],
+      treatments: [treatment('Face to camera', 'layout', { show: 'face' }), treatment('Search bar', 'search_bar')]
+    })).toEqual([])
   })
 })

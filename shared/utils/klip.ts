@@ -88,6 +88,16 @@ export function backdropRoles(treatment: TreatmentShape): TakeRole[] {
 }
 
 // --- combining treatments by section -------------------------------------------------------
+/**
+ * Does a treatment (or a part of a combination) need b-roll filmed? Greenscreen and
+ * picture-in-picture play it under the VO, and the over-b-roll layout lays the VO over it.
+ */
+export function needsBroll(treatment: { component: string, settings?: unknown, parts?: { component: string, settings?: unknown }[] | null }): boolean {
+  const parts = treatment.parts?.length ? treatment.parts : [treatment]
+  return parts.some(part => BACKDROP_COMPONENTS.includes(part.component)
+    || (part.component === 'layout' && (part.settings as { show?: unknown } | null | undefined)?.show === 'broll'))
+}
+
 
 /** The part of a video a treatment lands on: the hook, the VO, the CTA, or all of it (video). */
 export type TreatmentSection = 'hook' | 'vo' | 'cta' | 'video'

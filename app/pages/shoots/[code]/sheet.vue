@@ -2,7 +2,7 @@
 import type { BrollShot } from '#shared/utils/loadShoot'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
+import { brollChannelIds, brollNeeds, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
 import type { Row } from '#shared/types/models'
 
 // On-set shot sheet (spec §10a): phone-first, big tap targets, saves on every tap.
@@ -55,7 +55,7 @@ const showOptions = computed(() => [
   { value: 'hook' as const, label: 'Hooks', count: shotListFor('hook') },
   { value: 'cta' as const, label: 'CTAs', count: shotListFor('cta') },
   { value: 'body' as const, label: 'VOs', count: shotListFor('body') },
-  { value: 'broll' as const, label: 'B-roll', count: visibleBroll.value.length },
+  ...(brollNeeded.value ? [{ value: 'broll' as const, label: 'B-roll', count: visibleBroll.value.length }] : []),
   // stills for static ads, when the shoot has any
   ...(visibleStills.value.length ? [{ value: 'stills' as const, label: 'Stills', count: visibleStills.value.length }] : [])
 ])
@@ -147,8 +147,10 @@ const brollChannels = (shot: Row<'broll_shots'>): { id: string | null, name: str
   allChannelIds(shot)
     .map(id => ({ id, name: bundle.value.channels.find(channel => channel.id === id)?.name ?? null }))
     .filter(channel => !person.value || !channel.id || bundle.value.channelPeople?.[channel.id]?.includes(person.value.id))
+/** b-roll is only on the checklist when something on the shoot plays it (brollNeeds) */
+const brollNeeded = computed(() => brollNeeds(bundle.value).length > 0)
 // one card per shot, a shot used for other beats too with them (the others are `same_as` it)
-const visibleBroll = computed(() => notOnShoot.value ? [] : bundle.value.broll.filter(shot => !shot.same_as && brollChannels(shot).length))
+const visibleBroll = computed(() => notOnShoot.value || !brollNeeded.value ? [] : bundle.value.broll.filter(shot => !shot.same_as && brollChannels(shot).length))
 
 // "Not done" hides what's finished. A shot worked on while it's on stays until it's switched
 // again, so a clip just added (or a skip) doesn't vanish before you've seen it.
@@ -208,7 +210,7 @@ function ownLine(item: BundleItem, take: string | null) {
 
 /** Everything on the shoot (all people) still to film or skip. */
 const remaining = computed(() =>
-  [...bundle.value.items, ...bundle.value.broll].filter(entry => entry.status === 'planned').length
+  [...bundle.value.items, ...(brollNeeded.value ? bundle.value.broll : [])].filter(entry => entry.status === 'planned').length
 )
 const controls = useTemplateRef<{ start: () => Promise<void>, end: () => void }>('controls')
 

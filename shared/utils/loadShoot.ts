@@ -5,8 +5,8 @@ import type { Database } from '../types/database.types'
 import type { Row } from '../types/models'
 import type { BundleItem, BundleTreatment, ShootBundle } from './shootsheet'
 import type { CalcInput, CalcSettings, CalcTreatment, ItemKind } from './calculator'
-import { beatShow, brollChannelIds, isFilmed, isStandalone, recordingKey } from './shootsheet'
-import { combinationsOf, combinedTreatment } from './klip'
+import { beatShow, brollChannelIds, brollNeeds, isFilmed, isStandalone, recordingKey } from './shootsheet'
+import { combinationsOf, combinedTreatment, needsBroll } from './klip'
 import { beatWordings, parseBeats } from './slots'
 import { parseChannelSlots } from './orgProfile'
 
@@ -23,7 +23,7 @@ export interface LoadedShoot extends ShootBundle {
   treatmentChoices: TreatmentChoice[]
 }
 
-export interface TreatmentChoice { id: string, name: string, description: string | null, off: boolean }
+export interface TreatmentChoice { id: string, name: string, description: string | null, off: boolean, /** it plays b-roll, so b-roll has to be filmed */ broll: boolean }
 
 /** A b-roll shot with the product feature it's for (null = generic b-roll). */
 export type BrollShot = Row<'broll_shots'> & { feature: { slug: string, name: string } | null }
@@ -146,7 +146,10 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     channelPeople: channelPeopleFor(peopleRows, channelRows, unwrap(links)),
     plannedFormats: unwrap(planned).map(row => row.format as unknown as PlannedFormat).filter(Boolean),
     treatments: treatmentsFrom(treatments, shoot.treatments_off),
-    treatmentChoices: treatments.filter(row => row.active).map(row => ({ id: row.id, name: row.name, description: row.description, off: shoot.treatments_off.includes(row.id) })),
+    treatmentChoices: treatments.filter(row => row.active).map(row => ({
+      id: row.id, name: row.name, description: row.description, off: shoot.treatments_off.includes(row.id),
+      broll: needsBroll({ ...row, parts: treatments.filter(part => row.parts.includes(part.id)) })
+    })),
     channelSlots: parseChannelSlots(unwrap(settings)?.channel_slots).map(slot => slot.name),
     statics: {
       formats: unwrap(staticFormats).map(row => row.format as unknown as Row<'static_formats'>).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code)),
@@ -225,8 +228,9 @@ export function bundleToCalcInput(
       recordingKey: recordingKey(item, bundle.channelSlots)
     })),
     // b-roll is only filmed on channels with a VO it can go under (its beat, its feature); a shot
-    // also used for other beats (`same_as` it) is filmed once, on any channel one of them needs
-    brollShots: bundle.broll.filter(shot => !shot.same_as).map((shot) => {
+    // also used for other beats (`same_as` it) is filmed once, on any channel one of them needs.
+    // None when nothing on the shoot plays b-roll (brollNeeds)
+    brollShots: (brollNeeds(bundle).length ? bundle.broll : []).filter(shot => !shot.same_as).map((shot) => {
       const group = [shot, ...bundle.broll.filter(entry => entry.same_as === shot.id)]
       const scoped = group.some(entry => entry.feature || entry.format_id)
       return {
