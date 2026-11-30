@@ -95,6 +95,12 @@ type BeatInput = z.infer<typeof beatInput>
 const wordingsArg = z.array(z.string().min(1).max(1000)).max(5).optional()
   .describe('Other wordings of the line, each filmed as its own take (H01-2, H01-3…) and mixed into extra versions up to the shoot’s wording mixes')
 
+/**
+ * When linking b-roll shots saves filming and when it costs b-roll: a clip never plays twice in
+ * one video, so one clip only fills places that are never in the same video.
+ */
+const BROLL_LINKING = 'Linking shots (same_as) saves filming: one clip fills each place it\'s linked to. Suggest it when shots in different formats\' sections, or for different features, ask for much the same thing: those are never in one video, so it costs nothing. Don\'t link shots under beats of the same format: a clip plays only once in a video, so one clip for two beats leaves one of them short, and the speaker shows on camera there instead. Check broll_warnings in get_shoot before and after. Linking is for drafts; ask before changing shots.'
+
 export function registerShootTools(kit: ShootToolKit) {
   const { server, guarded, text, failure, link, paths, pace, organisationArg } = kit
   const shootArg = z.string().min(2).max(10).describe('The shoot code, e.g. S008')
@@ -102,7 +108,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- reading ------------------------------------------------------------------------------------
   server.registerTool('get_shoot', {
     title: 'Get shoot',
-    description: 'Everything about one shoot: its setup, people, channels and custom slots, its formats, every hook, VO and CTA on its shot list (with scripts as they\'ll be filmed, locations and per-person wording), its b-roll shot list, its statics (static formats, copy and stills, with ids), and, for a draft, what still stops it being planned.',
+    description: 'Everything about one shoot: its setup, people, channels and custom slots, its formats, every hook, VO and CTA on its shot list (with scripts as they\'ll be filmed, locations and per-person wording), its b-roll shot list (with which shots are linked as the same shot) and, until filming ends, where its b-roll would run short (broll_warnings: there the speaker shows on camera instead), its statics (static formats, copy and stills, with ids), and, for a draft, what still stops it being planned.',
     inputSchema: z.object({ code: shootArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async ({ code }: { code: string, organisation?: string }, _org, db) => {
@@ -111,6 +117,10 @@ export function registerShootTools(kit: ShootToolKit) {
     const personName = (id: string | null) => bundle.people.find(person => person.id === id)?.name ?? null
     const channelName = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.name ?? null
     const formats = planFormats(bundle)
+    // where a VO's b-roll would run short (the planner's warnings), until filming ends
+    const pace = ['draft', 'planned', 'shooting'].includes(shoot.status)
+      ? Number(check(await db.from('settings').select('words_per_second').limit(1).maybeSingle())?.words_per_second) || DEFAULT_WORDS_PER_SECOND
+      : 0
     return text({
       code: shoot.code,
       link: link(paths.shoot(shoot.code)),
@@ -180,6 +190,7 @@ export function registerShootTools(kit: ShootToolKit) {
           same_as: shot.same_as ?? undefined
         }
       }),
+      broll_warnings: pace ? brollShortfalls(bundle, pace) : undefined,
       statics: shootStaticsSummary(bundle, link(`${paths.shoot(shoot.code)}?tab=statics`)),
       can_plan: shoot.status === 'draft' ? planBlockers(bundle).length === 0 : undefined,
       to_plan: shoot.status === 'draft' ? planBlockers(bundle) : undefined
@@ -629,14 +640,15 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('add_broll', {
     title: 'Add b-roll',
-    description: 'Add b-roll shots to a shoot\'s b-roll list (shared by every channel): in a format\'s section, under one of its beats that\'s shown over b-roll, or in "general" (product shots any VO can use, beat "product"). A shot can be for one product feature: it then only goes under VOs about it. Or add the team\'s suggested shots for a section or beat.',
+    description: 'Add b-roll shots to a shoot\'s b-roll list (shared by every channel): in a format\'s section, under one of its beats that\'s shown over b-roll, or in "general" (product shots any VO can use, beat "product"). A shot can be for one product feature: it then only goes under VOs about it. Or add the team\'s suggested shots for a section or beat. ' + BROLL_LINKING,
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
         section: z.string().max(20).describe('A format code on the plan, or "general"'),
         beat: z.string().max(60).optional().describe('The beat it goes under (general: "product", the default)'),
-        description: z.string().min(1).max(500).describe('What to film'),
-        feature: z.string().max(120).optional().describe('The product feature it shows, by name (draft only)')
+        description: z.string().min(1).max(500).optional().describe('What to film (left out with same_as: it takes that shot\'s)'),
+        feature: z.string().max(120).optional().describe('The product feature it shows, by name (draft only)'),
+        same_as: z.string().uuid().optional().describe('Draft only: the id of an existing shot this is the same as (filmed once with it, one clip for both)')
       })).max(50).optional(),
       suggested: z.array(z.object({
         section: z.string().max(20).describe('A format code on the plan, or "general"'),
@@ -646,14 +658,14 @@ export function registerShootTools(kit: ShootToolKit) {
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
   }, guarded(async ({ shoot: code, shots, suggested }: {
-    shoot: string, shots?: { section: string, beat?: string, description: string, feature?: string }[], suggested?: { section: string, beat?: string }[], organisation?: string
+    shoot: string, shots?: { section: string, beat?: string, description?: string, feature?: string, same_as?: string }[], suggested?: { section: string, beat?: string }[], organisation?: string
   }, org, db) => {
     const bundle = await loadShoot(db, code)
     requireNotLive(bundle)
     if (!shots?.length && !suggested?.length) return failure('Nothing to add: pass shots or suggested.')
     const features = list(await db.from('product_features').select('id, name').eq('product_id', bundle.shoot.product_id))
     let order = Math.max(0, ...bundle.broll.map(shot => shot.sort_order))
-    const rows: { shoot_id: string, channel_id: null, format_id: string | null, beat: string, description: string, feature_id: string | null, sort_order: number }[] = []
+    const rows: { shoot_id: string, channel_id: null, format_id: string | null, beat: string, description: string, feature_id: string | null, sort_order: number, same_as?: string }[] = []
     const has = (formatId: string | null, beat: string, description: string) =>
       [...bundle.broll, ...rows].some(shot => shot.format_id === formatId && shot.beat === beat && same(shot.description, description))
     const beatIn = (section: ReturnType<typeof sectionOf>, beat: string | undefined) => {
@@ -670,7 +682,23 @@ export function registerShootTools(kit: ShootToolKit) {
         requireDraft(bundle, 'a b-roll shot\'s feature')
         featureId = byNames(features, [shot.feature], `feature of ${bundle.product.name}`)[0]!.id
       }
-      rows.push({ shoot_id: bundle.shoot.id, channel_id: null, format_id: section.formatId, beat, description: shot.description.trim(), feature_id: featureId, sort_order: ++order })
+      let lead: (typeof bundle.broll)[number] | undefined
+      if (shot.same_as) {
+        requireDraft(bundle, 'which b-roll shots are the same')
+        const named = bundle.broll.find(entry => entry.id === shot.same_as)
+        if (!named) throw new Error(`There's no b-roll shot ${shot.same_as} on ${bundle.shoot.code}: get_shoot lists them.`)
+        // linked to the group's lead, whichever shot of it was named
+        lead = bundle.broll.find(entry => entry.id === (named.same_as ?? named.id)) ?? named
+        if (lead.format_id === section.formatId && same(lead.beat, beat) && lead.feature_id === featureId) {
+          throw new Error(`That shot is already under ${section.code} ${beat}${lead.feature ? ` (${lead.feature.name})` : ''}.`)
+        }
+      } else if (!shot.description?.trim()) {
+        throw new Error('Say what to film (description), or which shot it is the same as (same_as).')
+      }
+      rows.push({
+        shoot_id: bundle.shoot.id, channel_id: null, format_id: section.formatId, beat, description: (lead?.description ?? shot.description!).trim(),
+        feature_id: featureId, sort_order: ++order, ...(lead ? { same_as: lead.id } : {})
+      })
     }
     let general: { description: string }[] | null = null
     for (const ask of suggested ?? []) {
@@ -690,10 +718,10 @@ export function registerShootTools(kit: ShootToolKit) {
       }
     }
     if (!rows.length) return failure('Nothing new to add: those suggestions are already on the list (or there are none; they\'re written on the format\'s beats in Library → Formats, and in Settings → Defaults for general).')
-    const added = list(await db.from('broll_shots').insert(rows).select('id, format_id, beat, description'))
+    const added = list(await db.from('broll_shots').insert(rows).select('id, format_id, beat, description, same_as'))
     const codeOf = (formatId: string | null) => planFormats(bundle).find(format => format.id === formatId)?.code ?? 'general'
     return text({
-      added: added.map(shot => ({ id: shot.id, section: codeOf(shot.format_id), beat: shot.beat, description: shot.description })),
+      added: added.map(shot => ({ id: shot.id, section: codeOf(shot.format_id), beat: shot.beat, description: shot.description, same_as: shot.same_as ?? undefined })),
       organisation: org.name,
       shoot: bundle.shoot.code,
       link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
@@ -702,7 +730,7 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('update_broll', {
     title: 'Update b-roll',
-    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for, or make it the same shot as another (one description, filmed once, one clip for both: use it when one shot fits several beats or formats).',
+    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for, or make it the same shot as another (one description, filmed once, one clip for both). ' + BROLL_LINKING,
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
