@@ -2,7 +2,7 @@
 import type { Json } from '#shared/types/database.types'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleTreatment } from '#shared/utils/shootsheet'
-import type { BrollTick, EditsCheck, Manifest } from '#shared/utils/manifest'
+import type { BrollTick, EditsCheck, LibrarySidecar, Manifest } from '#shared/utils/manifest'
 import type { KlipIndex } from '#shared/utils/klip'
 
 // Filmed → Editing → Live (spec §14, docs/contract.md). Starting editing writes the plan's manifest
@@ -38,6 +38,17 @@ async function loadLibraryCount() {
   const { count } = await db.from('broll_library').select('id', { count: 'exact', head: true }).eq('source_shoot_id', shoot.value.id)
   inLibrary.value = count ?? 0
 }
+/** Copy each library clip's length, edit version and product suggestion from Klip's sidecar to its record. */
+async function recordLibraryEdits() {
+  for (const tick of props.bundle.libraryBroll ?? []) {
+    const sidecar = [...librarySidecars.entries()].find(([file]) => file.endsWith(`/${tick.clip.edited_path}`))?.[1]
+    if (!sidecar || sidecar.status !== 'edited') continue
+    await db.from('broll_library').update({
+      ...(sidecar.duration !== null ? { duration: sidecar.duration } : {}),
+      ...(sidecar.edit_version ? { edit_version: sidecar.edit_version } : {})
+    }).eq('id', tick.clip.id)
+  }
+}
 const hasBroll = computed(() => !!latest.value?.data.clips?.some(clip => clip.kind === 'broll'))
 const addingToLibrary = ref(false)
 async function addToLibrary(manifest: Pick<Manifest, 'clips'> | undefined = latest.value?.data) {
@@ -58,12 +69,19 @@ onMounted(async () => {
   if (shoot.value.status === 'edited') await loadLibraryCount()
 })
 
-/** The shoot as Klip was given it: the treatments it was told to make, even if the Library's changed since. */
+/** the Kreate Dropbox folder as a full path, once connected: library b-roll is given to Klip by full path */
+const dropboxRootPath = ref<string | undefined>()
+/**
+ * The shoot as Klip was given it: the treatments it was told to make, even if the Library's changed
+ * since. A manifest from before formats were footage-agnostic (schema < 16) loses the over-b-roll
+ * layout, retired then; from 16 it's the built-in Over b-roll and stays.
+ */
 const handedOff = computed(() => {
   const treatments = latest.value?.data.plan?.treatments as unknown as BundleTreatment[] | undefined
-  // less the over-b-roll layout: Klip makes nothing for it (the renderer lays the VO over b-roll)
   const overBroll = (treatment: BundleTreatment): boolean => (treatment.settings as { show?: string } | null)?.show === 'broll' || !!treatment.parts?.some(overBroll)
-  return treatments ? { ...props.bundle, treatments: treatments.filter(treatment => !overBroll(treatment)) } : props.bundle
+  const retired = (latest.value?.data.schema_version ?? 0) < 16
+  const bundle = { ...props.bundle, dropboxRoot: dropboxRootPath.value }
+  return treatments ? { ...bundle, treatments: retired ? treatments.filter(treatment => !overBroll(treatment)) : treatments } : bundle
 })
 /** the treatments Klip makes something for, as it was given them */
 const ingredients = computed(() => shootIngredients(handedOff.value))
@@ -71,6 +89,7 @@ const ingredients = computed(() => shootIngredients(handedOff.value))
 async function connected() {
   const status = await dropbox.refresh().catch(() => null)
   if (!status?.connected) toast.add({ title: 'Dropbox isn\'t connected', description: 'Someone on the team can connect it in Settings → Dropbox.', color: 'warning', icon: 'i-lucide-cloud-off' })
+  if (status?.connected) dropboxRootPath.value = status.root
   return status?.connected ? status : null
 }
 
@@ -82,12 +101,13 @@ async function startEditing() {
     description: 'Writes the manifest Klip works from (the plan and the treatments that are on) to the shoot\'s folder. Klip edits raw/ into edited/: each take\'s clip and captions, and whatever the treatments need.',
     confirmLabel: 'Send for editing'
   }))) return
-  if (!(await connected())) return
+  const status = await connected()
+  if (!status) return
   starting.value = true
   const version = (latest.value?.version ?? 0) + 1
   const ok = await run(async () => {
     // with signed links to static formats' example ads and the brand kit's files, for Kanvas
-    const manifest = await withStaticLinks(db, { ...planManifest(props.bundle), version, generated_at: new Date().toISOString() })
+    const manifest = await withStaticLinks(db, { ...planManifest({ ...props.bundle, dropboxRoot: status.root }), version, generated_at: new Date().toISOString() })
     await dropboxUploader.writeText(`${base.value}/manifest.json`, JSON.stringify(manifest, null, 2))
     must(await db.from('shoot_manifests').insert({ shoot_id: shoot.value.id, version, data: manifest as unknown as Json }))
     must(await db.from('shoots').update({ status: 'editing' }).eq('id', shoot.value.id).eq('status', 'filmed'))
@@ -112,6 +132,8 @@ let index: KlipIndex | null = null
 let brollShots = new Map<string, BrollTick[]>()
 /** each still's photos in raw/, for static recipes */
 let stills: ReturnType<typeof stillAssets> = { product: {}, avatar: {} }
+/** Klip's sidecar beside each library clip the shoot ticked (`<file>.klip.json`, contract v6), by full path */
+let librarySidecars = new Map<string, LibrarySidecar | null>()
 
 async function check() {
   const status = await connected()
@@ -153,10 +175,18 @@ async function check() {
       }
     }
     index = read && !('error' in read) ? read : null
+    // library b-roll: Klip keeps each clip's edit in a sidecar beside it
+    const rootPrefix = `${status.root}/`
+    const files = [...new Set(libraryPlan(handedOff.value).map(clip => clip.file))]
+    librarySidecars = new Map(await Promise.all(files.map(async file => [
+      file,
+      parseLibrarySidecar(await dropboxReadText(`${file.startsWith(rootPrefix) ? file.slice(rootPrefix.length) : file}.klip.json`).catch(() => null))
+    ] as const)))
     result.value = checkEdits(handedOff.value, raw.map(file => file.path), edited.map(file => file.path), read, {
       onPhones: rows.filter(row => row.state === 'saved').length,
       // the plan Klip was given
-      planHash: latest.value?.data.plan_hash ?? planHash(handedOff.value)
+      planHash: latest.value?.data.plan_hash ?? planHash(handedOff.value),
+      librarySidecars
     })
   } catch (error) {
     toast.add({ title: 'Couldn\'t read the shoot\'s folders', description: (error as Error).message, color: 'error', icon: 'i-lucide-cloud-alert' })
@@ -193,6 +223,7 @@ async function goLive(override = false) {
       generatedAt,
       brollShots,
       stills,
+      librarySidecars,
       overridden: result.value!.ok ? undefined : result.value!.problems
     }))
     built = manifest
@@ -205,6 +236,8 @@ async function goLive(override = false) {
   result.value = null
   await loadLatest()
   emit('changed')
+  // the library clips it used: their length and edit as Klip last made them
+  await recordLibraryEdits()
   // its b-roll goes in the library (the shoot is Live either way)
   if (built) await addToLibrary(built)
 }

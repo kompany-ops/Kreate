@@ -47,7 +47,7 @@ const props = withDefaults(defineProps<{
 
 // A saved clip is what ticks a deliverable off: `saved` when this target gains one,
 // `removed` when it loses it.
-const emit = defineEmits<{ saved: [target: string], removed: [], reuse: [target: string] }>()
+const emit = defineEmits<{ saved: [target: string], removed: [], reuse: [target: string], library: [] }>()
 
 const { clipFor, elsewhere, save, remove, duplicateOf, brollSpots, assignBroll, unassignBroll } = useClipUpload()
 const broll = computed(() => isBrollTarget(props.target))
@@ -64,6 +64,28 @@ const showActions = computed(() => props.part !== 'clip')
 const showClip = computed(() => props.part !== 'actions')
 
 const pickInput = useTemplateRef<HTMLInputElement>('pickInput')
+const db = useDb()
+
+/**
+ * B-roll libraries: is this file already in a library (its raw file, by Dropbox's content hash)?
+ * Hashing reads the whole file, so only when the library has any raw hashes to match.
+ */
+async function inLibrary(file: File) {
+  const { count } = await db.from('broll_library').select('id', { count: 'exact', head: true }).eq('archived', false).not('raw_content_hash', 'is', null)
+  if (!count) return null
+  const hash = await dropboxContentHash(file)
+  const { data } = await db.from('broll_library').select('id, description').eq('archived', false).eq('raw_content_hash', hash).limit(1).maybeSingle()
+  return data
+}
+/** Tick a library clip for this shot instead of uploading the file again. */
+async function tickLibraryClip(clipId: string) {
+  const shotId = props.target.split(':')[1]
+  const shoot = must(await db.from('shoots').select('id').eq('code', props.shoot).maybeSingle())
+  if (!shoot || !shotId) throw new Error('This shoot isn\'t found')
+  const { error } = await db.from('shoot_library_broll').insert({ shoot_id: shoot.id, shot_id: shotId, library_clip_id: clipId })
+  // ticked already: that's fine
+  if (error && error.code !== '23505') throw error
+}
 const checking = ref(false)
 
 /** Measure the clip and run the sanity checks: its picture, and a voiceover's length against its script. */
@@ -121,6 +143,27 @@ async function send(file: File) {
       description: `${file.name} is already the clip for ${duplicate.label}${duplicate.by ? ` (added on ${duplicate.by}'s phone)` : ''}. Use it here too, or cancel and pick another.`,
       confirmLabel: 'Use it here too'
     }))) return
+  }
+  // b-roll already in a library (the same file, filmed for an earlier shoot): use that, not a copy
+  if (broll.value && !props.photo) {
+    checking.value = true
+    const match = await inLibrary(file).catch(() => null).finally(() => (checking.value = false))
+    if (match) {
+      if (!(await confirmDialog({
+        title: 'Already in the b-roll library',
+        description: `${file.name} is already in the library${match.description ? ` as "${match.description}"` : ''}. Use the library's clip for this shot instead? It isn't uploaded again.`,
+        confirmLabel: 'Use the library clip'
+      }))) return
+      try {
+        await tickLibraryClip(match.id)
+      } catch (error) {
+        toast.add({ title: 'Couldn\'t use the library clip', description: error instanceof Error ? error.message : undefined, color: 'error', icon: 'i-lucide-triangle-alert' })
+        return
+      }
+      toast.add({ title: 'Using the library clip', description: 'This shot gets it from the library: nothing to upload.', color: 'success', icon: 'i-lucide-library' })
+      emit('library')
+      return
+    }
   }
   checking.value = true
   const checked = await check(file).finally(() => (checking.value = false))

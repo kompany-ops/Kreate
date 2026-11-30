@@ -508,6 +508,7 @@ export type Database = {
           org_id: string
           product_id: string | null
           product_visible: boolean
+          raw_content_hash: string | null
           raw_path: string | null
           sections: string[]
           source_shoot_id: string | null
@@ -530,6 +531,7 @@ export type Database = {
           org_id?: string
           product_id?: string | null
           product_visible?: boolean
+          raw_content_hash?: string | null
           raw_path?: string | null
           sections?: string[]
           source_shoot_id?: string | null
@@ -552,6 +554,7 @@ export type Database = {
           org_id?: string
           product_id?: string | null
           product_visible?: boolean
+          raw_content_hash?: string | null
           raw_path?: string | null
           sections?: string[]
           source_shoot_id?: string | null
@@ -2289,6 +2292,65 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "shoot_people"
             referencedColumns: ["shoot_id", "person_id"]
+          },
+        ]
+      }
+      shoot_library_broll: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          library_clip_id: string
+          org_id: string
+          shoot_id: string
+          shot_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          library_clip_id: string
+          org_id?: string
+          shoot_id: string
+          shot_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          library_clip_id?: string
+          org_id?: string
+          shoot_id?: string
+          shot_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shoot_library_broll_library_clip_id_fkey"
+            columns: ["library_clip_id"]
+            isOneToOne: false
+            referencedRelation: "broll_library"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shoot_library_broll_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "orgs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shoot_library_broll_org_id_shoot_id_fkey"
+            columns: ["org_id", "shoot_id"]
+            isOneToOne: false
+            referencedRelation: "shoots"
+            referencedColumns: ["org_id", "id"]
+          },
+          {
+            foreignKeyName: "shoot_library_broll_shot_id_fkey"
+            columns: ["shot_id"]
+            isOneToOne: false
+            referencedRelation: "broll_shots"
+            referencedColumns: ["id"]
           },
         ]
       }

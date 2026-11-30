@@ -187,7 +187,11 @@ export function registerShootTools(kit: ShootToolKit) {
           channel: channelName(shot.channel_id),
           status: shot.status,
           // the same shot as another (one description, filmed once with it)
-          same_as: shot.same_as ?? undefined
+          same_as: shot.same_as ?? undefined,
+          // library clips ticked for it instead of filming (B-roll libraries)
+          from_library: (bundle.libraryBroll ?? []).some(tick => tick.shot_id === shot.id)
+            ? (bundle.libraryBroll ?? []).filter(tick => tick.shot_id === shot.id).map(tick => ({ clip_id: tick.clip.id, description: tick.clip.description }))
+            : undefined
         }
       }),
       broll_warnings: pace ? brollShortfalls(bundle, pace) : undefined,
@@ -814,6 +818,79 @@ export function registerShootTools(kit: ShootToolKit) {
     if (!targets.length) return failure('Nothing to remove.')
     for (let i = 0; i < targets.length; i += 200) check(await db.from('broll_shots').delete().in('id', targets.slice(i, i + 200).map(shot => shot.id)))
     return text({ removed: targets.length, organisation: org.name, shoot: bundle.shoot.code, link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`) })
+  }))
+
+  // --- the b-roll libraries -----------------------------------------------------------------------------
+  server.registerTool('get_broll_library', {
+    title: 'Get b-roll library',
+    description: 'B-roll earlier shoots filmed that this shoot can use instead of filming it again (B-roll libraries: the product\'s library, and the general one for clips without the product in them). For each of the shoot\'s b-roll shots, the library clips that fit it, best first: same beat, then the most alike description; `good` ones are worth suggesting. Tick them with use_library_broll.',
+    inputSchema: z.object({ shoot: shootArg, organisation: organisationArg }),
+    annotations: { readOnlyHint: true }
+  }, guarded(async ({ shoot: code }: { shoot: string, organisation?: string }, org, db) => {
+    const bundle = await loadShoot(db, code)
+    const clips = list(await db.from('broll_library').select('*').eq('archived', false).or(`product_id.eq.${bundle.product.id},product_id.is.null`))
+    const fit = { productId: bundle.product.id, channelIds: bundle.channels.map(channel => channel.id) }
+    const channelName = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.name ?? null
+    return text({
+      organisation: org.name,
+      shoot: bundle.shoot.code,
+      library_clips: clips.length,
+      shots: bundle.broll.filter(shot => !shot.same_as && shot.status !== 'skipped').map(shot => ({
+        id: shot.id,
+        beat: shot.beat,
+        description: shot.description,
+        ticked: (bundle.libraryBroll ?? []).filter(tick => tick.shot_id === shot.id).map(tick => tick.clip.id),
+        fits: libraryMatches(clips, shot, fit, slugify).slice(0, 8).map(match => ({
+          clip_id: match.clip.id,
+          description: match.clip.description,
+          library: match.clip.product_id ? 'product' : 'general',
+          channel: match.clip.any_channel ? 'any' : channelName(match.clip.channel_id),
+          sections: match.clip.sections,
+          same_beat: match.sameSection,
+          likeness: Math.round(match.likeness * 100) / 100,
+          good: match.good
+        }))
+      })),
+      link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
+    })
+  }))
+
+  server.registerTool('use_library_broll', {
+    title: 'Use library b-roll',
+    description: 'Tick library clips for a shoot\'s b-roll shots instead of filming them again, or untick them (until the shoot goes to editing). A ticked clip fills the shot on the channel that filmed it, or every channel when it\'s marked for any channel; channels it covers don\'t film the shot. Use clip ids from get_broll_library, and say what you ticked.',
+    inputSchema: z.object({
+      shoot: shootArg,
+      ticks: z.array(z.object({
+        shot_id: z.string().uuid(),
+        clip_id: z.string().uuid(),
+        use: z.boolean().describe('true ticks it, false unticks it')
+      })).min(1).max(100),
+      organisation: organisationArg
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false }
+  }, guarded(async ({ shoot: code, ticks }: { shoot: string, ticks: { shot_id: string, clip_id: string, use: boolean }[], organisation?: string }, org, db) => {
+    const bundle = await loadShoot(db, code)
+    if (['editing', 'edited'].includes(bundle.shoot.status)) return failure(`${bundle.shoot.code} has gone to editing: its library b-roll is set.`)
+    const clips = list(await db.from('broll_library').select('*').in('id', [...new Set(ticks.map(tick => tick.clip_id))]))
+    const fit = { productId: bundle.product.id, channelIds: bundle.channels.map(channel => channel.id) }
+    let ticked = 0
+    let unticked = 0
+    for (const tick of ticks) {
+      const shot = bundle.broll.find(entry => entry.id === tick.shot_id)
+      if (!shot) throw new Error(`There's no b-roll shot ${tick.shot_id} on ${bundle.shoot.code}.`)
+      if (!tick.use) {
+        check(await db.from('shoot_library_broll').delete().eq('shot_id', shot.id).eq('library_clip_id', tick.clip_id))
+        unticked++
+        continue
+      }
+      const clip = clips.find(entry => entry.id === tick.clip_id)
+      if (!clip) throw new Error(`There's no library clip ${tick.clip_id}: get_broll_library lists them.`)
+      if (!libraryFits(clip, shot, fit)) throw new Error(`Library clip "${clip.description}" doesn't fit "${shot.description}": it has to be this product's or general, on one of the shoot's channels (or for any channel), and for the shot's feature or generic.`)
+      const { error } = await db.from('shoot_library_broll').insert({ shoot_id: bundle.shoot.id, shot_id: shot.id, library_clip_id: clip.id })
+      if (error && error.code !== '23505') throw new Error(error.message)
+      ticked++
+    }
+    return text({ organisation: org.name, shoot: bundle.shoot.code, ticked, unticked, link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`) })
   }))
 
   // --- status ---------------------------------------------------------------------------------------

@@ -7,7 +7,7 @@ import { dropboxCopyFile, dropboxRoot } from './dropboxUploader'
 /**
  * Put a Live shoot's b-roll in the libraries (shared/utils/brollLibrary.ts): copy each edited file
  * and its raw file into the library in Dropbox (nothing is downloaded), then record it. Safe to run
- * again: files already copied are kept, and clips already in the library keep their tags. Returns
+ * again: files already copied are kept, and clips already in the library keep their channel and archiving. Returns
  * how many clips the shoot has in the libraries.
  */
 export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundle: LoadedShoot, manifest: Pick<Manifest, 'clips'>): Promise<number> {
@@ -38,12 +38,14 @@ export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundl
       product_visible: entry.product_visible,
       duration: entry.duration,
       content_hash: edited.contentHash,
+      raw_content_hash: raw?.contentHash ?? null,
       source_shoot_id: entry.source_shoot_id,
       source_shot_id: entry.source_shot_id
     })
   }
   if (rows.length) {
-    const { error } = await db.from('broll_library').upsert(rows, { onConflict: 'org_id,edited_path', ignoreDuplicates: true })
+    // a clip already there gets its details and hashes refreshed; its channel and archiving stay as set
+    const { error } = await db.from('broll_library').upsert(rows, { onConflict: 'org_id,edited_path' })
     if (error) throw error
   }
   return rows.length

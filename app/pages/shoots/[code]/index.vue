@@ -1316,6 +1316,9 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             :draft="isDraft"
             :filmed-on="(shot) => brollChannelIds(bundle, shot).map(id => bundle.channels.find(channel => channel.id === id)?.name ?? 'the shoot')"
             :channel-count="bundle.channels.length"
+            :channel-ids="bundle.channels.map(channel => channel.id)"
+            :library-ticks="bundle.libraryBroll ?? []"
+            :library-open="!['editing', 'edited'].includes(shoot.status)"
             @changed="refresh"
           />
         </UCard>

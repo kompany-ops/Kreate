@@ -11,7 +11,7 @@
 
 import type { BundleItem, ShootBundle } from './shootsheet'
 import type { BeatShow } from './shootsheet'
-import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot } from './shootsheet'
+import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, libraryPlan, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot } from './shootsheet'
 import type { Ingredient, KlipIndex, KlipTake, TakeBlocks, TakeRole, TakeText } from './klip'
 import { BLOCKS, ingredientsFor, isDrawable, isTextIngredient, planHash, takeRole, treatmentIngredients } from './klip'
 import { DEFAULT_WORDS_PER_SECOND, beatWordings, estimateSeconds, parseBeats, parseTakeKey, slugify } from './slots'
@@ -67,12 +67,34 @@ export interface EditsCheck {
  * ingredients for the takes it covers; every raw media file is accounted for; and nothing is still
  * waiting on a phone. `index` is edited/_klip.json, parsed (null: not there), or an error reading it.
  */
+/** Klip's sidecar beside an edited library clip, `<file>.klip.json` (contract v6): the KlipBroll fields and its edit version. */
+export interface LibrarySidecar {
+  status: 'edited' | 'failed'
+  file: string | null
+  duration: number | null
+  edit_version?: string | null
+  /** Klip's suggestion: is the product in it? */
+  product_visible?: boolean | null
+}
+
+/** A sidecar's text, read leniently: null when it isn't one. */
+export function parseLibrarySidecar(text: string | null): LibrarySidecar | null {
+  if (!text) return null
+  try {
+    const value = JSON.parse(text) as Partial<LibrarySidecar>
+    if (value.status !== 'edited' && value.status !== 'failed') return null
+    return { status: value.status, file: typeof value.file === 'string' ? value.file : null, duration: typeof value.duration === 'number' ? value.duration : null, edit_version: typeof value.edit_version === 'string' ? value.edit_version : null, product_visible: typeof value.product_visible === 'boolean' ? value.product_visible : null }
+  } catch {
+    return null
+  }
+}
+
 export function checkEdits(
   bundle: ShootBundle,
   raw: string[],
   edited: string[],
   index: KlipIndex | null | { error: string },
-  options: { onPhones?: number, planHash?: string } = {}
+  options: { onPhones?: number, planHash?: string, librarySidecars?: Map<string, LibrarySidecar | null> } = {}
 ): EditsCheck {
   const problems: string[] = []
   const warnings: string[] = []
@@ -98,6 +120,19 @@ export function checkEdits(
   const bySpot = new Map(index.takes.map(take => [take.spot.toLowerCase(), take]))
   const treatments = shootIngredients(bundle)
   const missing = new Map(treatments.map(treatment => [treatment.name, [] as string[]]))
+
+  // library b-roll the shoot ticked (contract v6): Klip brings each up to date as it edits the shoot
+  if (options.librarySidecars) {
+    const seen = new Set<string>()
+    for (const clip of libraryPlan(bundle)) {
+      if (seen.has(clip.file)) continue
+      seen.add(clip.file)
+      const name = clip.file.split('/').pop()
+      const sidecar = options.librarySidecars.get(clip.file)
+      if (!sidecar) problems.push(`Library b-roll ${name}: not edited for this shoot yet (no ${name}.klip.json beside it)`)
+      else if (sidecar.status !== 'edited' || !sidecar.file) problems.push(`Library b-roll ${name}: Klip couldn't edit it`)
+    }
+  }
 
   for (const { item, beat, spot, role } of expectedSpots(bundle)) {
     const label = `${item.code}${beat ? ` ${takeLabel(beat)}` : ''} (${person(item.person_id)}, ${channel(item.channel_id)})`
@@ -243,7 +278,7 @@ export interface Manifest {
 export function buildManifest(
   bundle: ShootBundle,
   index: KlipIndex,
-  options: { version: number, generatedAt: string, brollShots?: Map<string, BrollTick[]>, overridden?: string[], wordsPerSecond?: number, stills?: Manifest['static_assets'] }
+  options: { version: number, generatedAt: string, brollShots?: Map<string, BrollTick[]>, overridden?: string[], wordsPerSecond?: number, stills?: Manifest['static_assets'], librarySidecars?: Map<string, LibrarySidecar | null> }
 ): Manifest {
   const clips: ManifestClip[] = []
   const personSlug = (id: string) => bundle.people.find(p => p.id === id)?.slug ?? 'unknown'
@@ -372,6 +407,27 @@ export function buildManifest(
         raw_file: clip.raw_file,
         duration: clip.duration ?? null,
         shot: place.shot
+      })
+    }
+  }
+
+  // library b-roll (contract v6): each ticked clip Klip has edited, by full Dropbox path, under the
+  // shot's beat and feature on each channel it fills, so recipes there pool it with that beat's clips
+  for (const clip of libraryPlan(bundle)) {
+    const sidecar = options.librarySidecars?.get(clip.file)
+    const shot = shots.get(clip.shot)
+    if (!sidecar || sidecar.status !== 'edited' || !sidecar.file || !shot) continue
+    const tick = bundle.libraryBroll?.find(entry => entry.shot_id === clip.shot && clip.file.endsWith(`/${entry.clip.edited_path}`))
+    for (const channel of clip.channels) {
+      clips.push({
+        kind: 'broll',
+        channel,
+        section: shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
+        feature: shot.feature?.slug ?? null,
+        file: clip.file,
+        raw_file: clip.raw_file,
+        duration: sidecar.duration ?? (tick?.clip.duration === null || tick?.clip.duration === undefined ? null : Number(tick.clip.duration)),
+        shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: !shot.format_id }
       })
     }
   }

@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 5
+contract_version: 6
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -11,8 +11,8 @@ This is the agreement between the two tools about the files they share in a shoo
 | Tool | Reads | Writes | Decides |
 |---|---|---|---|
 | **Kreate** | `edited/_klip.json` | `manifest.json`, `recipes.json`, `batches/*.json`, `raw/` (uploads) | what was filmed, which treatments are on, which recipes exist and which treatments apply to each |
-| **Klip, edit** (`klip shoot`) | `manifest.json` (the plan), `raw/` | `edited/` (building blocks), `edited/_klip.json`, `edited/_review.md` | how each take is cut, captioned and cut out; the text a treatment needs |
-| **Klip, render** (ex-Showdog) | `recipes.json`, `batches/*.json`, `edited/`, `edited/_klip.json`, the design system | `renders/<batch>/…` | nothing: it composes exactly what the recipe and its treatment say |
+| **Klip, edit** (`klip shoot`) | `manifest.json` (the plan), `raw/`, the raw b-roll of library clips the plan uses (§6b) | `edited/` (building blocks), `edited/_klip.json`, `edited/_review.md`; library clips' edits and their sidecars (§6b) | how each take is cut, captioned and cut out; the text a treatment needs; whether a library clip's edit is current |
+| **Klip, render** (ex-Showdog) | `recipes.json`, `batches/*.json`, `edited/`, `edited/_klip.json`, library clips' edits (§8), the design system | `renders/<batch>/…` | nothing: it composes exactly what the recipe and its treatment say |
 
 Klip never decides which recipes or treated versions exist. Kreate never inspects `edited/` media: everything it needs about an edit comes from `_klip.json`. (It still measures raw clips on the phone at upload.)
 
@@ -111,7 +111,7 @@ Klip's index of everything it made. Written after every take, atomically (write 
 ```ts
 interface KlipIndex {
   /** always this document's contract_version */
-  schema_version: 5
+  schema_version: 6
   /** Klip's own version, for support */
   klip_version: string
   /** the manifest's `plan_hash` Klip worked from (§7) */
@@ -171,6 +171,52 @@ interface KlipBroll {
 
 `edited/_review.md` stays, for people. `_klip.json` is for tools.
 
+`complete` (version 6) is also false until every library clip in `plan.library_broll` has a sidecar with `status` `edited` (§6b). The index lists no library clips: their sidecars are the record.
+
+## 6b. Library b-roll (version 6)
+
+B-roll outlives the shoot that filmed it. When a shoot goes Live, Kreate copies its raw and edited b-roll into a library with a Dropbox server copy: the product's (`/UGC/<brand>/<product>/b-roll/raw|edited/<channel or any>/<shoot code>_<file>`) or the general one (`/UGC/_b-roll/raw|edited/...`, clips tagged "no product visible"). The raw and edited copies keep the same stem (`S008_IMG_1.mov` ↔ `S008_IMG_1.mp4`), so Klip sees the copied edit as its own. Library clips are archived, never deleted: a recipe written earlier may still use one.
+
+**The plan names the library clips a shoot uses** (manifest `schema_version` 17): `plan.library_broll`, present only when the shoot ticked any.
+
+```ts
+interface LibraryBroll {
+  /** absolute Dropbox path of the edited clip, in Dropbox's case */
+  file: string                        // "/UGC/vitalpaws/daily-multivitamin-chews/b-roll/edited/topdogarlo/S008_IMG_1.mp4"
+  /** absolute path of its raw copy; null when there is none (then Klip can't re-edit it) */
+  raw_file: string | null
+  /** the b-roll shot it fills */
+  shot: string
+  /** the shoot channels it fills: its own, or every channel the shot is filmed for when it's marked "any channel" */
+  channels: string[]
+}
+```
+
+When `library_broll` is present, `plan_hash` also covers the sorted list of its `file`s, so ticking or unticking a clip after Klip ran is a different plan. Shoots without library clips keep their hash.
+
+**Klip keeps each one current** while it edits the shoot, never at render:
+
+- if the edited file is missing, or its sidecar's `edit_version` isn't the one Klip would edit with now, Klip edits it again from `raw_file`, writing over the library's edit;
+- with no `raw_file`, a missing edit is `failed`, and a stale one is kept as it is with a note in `review`;
+- either way Klip writes or refreshes the sidecar.
+
+**The sidecar** sits beside the edited clip, named for it in full plus `.klip.json` (`S008_IMG_1.mp4.klip.json`). One per edited file, whichever shoots use it, so no file is shared between Klip runs: two shoots refreshing the same clip at once write the same edit and the last sidecar stands. Written as `<name>.partial` then renamed.
+
+```ts
+interface LibrarySidecar extends KlipBroll {
+  /** KlipBroll's `file` and `raw_file` here are absolute Dropbox paths */
+  /** what the edit was made with: opaque, only Klip compares it (a change to Klip's b-roll edit, or to the parts of
+   *  the organisation's design system a b-roll edit uses, makes a new one) */
+  edit_version: string
+  /** Klip's suggestion from the frames it looked at; Kreate uses it when the shot didn't say. Absent when unsure */
+  product_visible?: boolean
+  updated_at: string                  // ISO 8601
+  review: { needed: boolean; reasons: string[]; notes: string[] }
+}
+```
+
+A library's design system is its organisation's: a library never serves another organisation's shoots.
+
 ## 7. What Kreate does with it
 
 **Plan hash.** Every manifest Kreate writes carries `plan_hash`: a hash of `plan`, which is frozen once the shoot is planned. (`version` doesn't work for this: the plan manifest Klip reads is always `version: 0`, and real versions only exist once the shoot is Live.) Klip copies `plan_hash` into `_klip.json`.
@@ -186,6 +232,8 @@ interface KlipBroll {
 `review.needed` is a warning shown beside the take. It never blocks going Live.
 
 Lengths come from `duration` in the index.
+
+**Library clips** (version 6): Check edits also reads the sidecar of each `plan.library_broll` clip and reports a problem when it's missing, its `status` isn't `edited`, or its `file` is null. It takes the clip's `duration` from the sidecar and copies `duration`, `edit_version` and `product_visible` onto Kreate's library record. In the Live manifest each library clip is a `BrollClip` in `manifest.clips`, once per channel it fills: `file` and `raw_file` absolute, `channel` that channel, the shot's `section` and `feature` (so it pools with that beat's own clips), `duration` from the sidecar, and `shot`. Recipes carry the absolute `file` in their `broll` lists; no clip repeats in a recipe, as in version 5.
 
 **Other wordings** (version 3): a hook or CTA in the plan can carry `alternates`, its other wordings, each a take of its own at `<code>-<option>` (§3) with the hook's or CTA's role. In the manifest each is a take clip with `option` 2, 3…; in `recipes.json` (version 4) `hook.option` and `cta.option` say which wording a recipe uses, and recipe IDs name it `<code>-<option>`. The index is unchanged, so Kreate still reads a version 2 index: a Klip that old leaves those takes unedited, and Check edits reports them (at no spot).
 
@@ -215,6 +263,8 @@ Lengths come from `duration` in the index.
 ## 8. What the renderer composes
 
 Captions are always laid on last, over whatever picture plays, unless the treatment hides them.
+
+A path in a recipe that starts with `/` (version 6) is an absolute Dropbox path, a library clip, read from there; every other path is relative to the shoot's `edited/`. The leading `/` is the only marker.
 
 Wherever b-roll plays, it plays the part's own `broll`, in order, and the renderer never loops, repeats or borrows a clip from another part. If the clips run short of where the part needs them to, they play longer (up to their whole length) and the last one holds its last frame (a gap under 0.5 s, §7).
 
@@ -248,5 +298,6 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 - **Master copy**: identical copies in both repos plus the shared example, with drift tests.
 - **Hook and CTA wordings** (Joe, 2026-11-20, version 3): a hook or CTA can have more than one wording on a shoot, each filmed as its own take at `<code>-<option>`, mixed into recipes up to the shoot's wording mixes and scored as one hook or CTA.
 - **B-roll never repeats** (Joe, 2026-11-30, version 5): b-roll never repeats in a video; the speaker shows full frame, untreated, where it runs out.
+- **B-roll libraries** (Joe, 2026-11-30, version 6): b-roll outlives its shoot. Recipes play library clips from the library (no copy into the shoot); library clips are archived, never deleted; Klip re-edits a stale one when it edits a shoot that uses it, never at render.
 
 No open questions.

@@ -3,6 +3,7 @@ import type { BrollShot } from '#shared/utils/loadShoot'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
 import { brollChannelIds, brollNeeds, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
+import { libraryCoveredChannels } from '#shared/utils/brollLibrary'
 import type { Row } from '#shared/types/models'
 
 // On-set shot sheet (spec §10a): phone-first, big tap targets, saves on every tap.
@@ -210,7 +211,7 @@ function ownLine(item: BundleItem, take: string | null) {
 
 /** Everything on the shoot (all people) still to film or skip. */
 const remaining = computed(() =>
-  [...bundle.value.items, ...(brollNeeded.value ? bundle.value.broll : [])].filter(entry => entry.status === 'planned').length
+  [...bundle.value.items, ...(brollNeeded.value ? bundle.value.broll.filter(shot => !coveredByLibrary(shot)) : [])].filter(entry => entry.status === 'planned').length
 )
 const controls = useTemplateRef<{ start: () => Promise<void>, end: () => void }>('controls')
 
@@ -302,8 +303,22 @@ const alsoOn = (shot: Row<'broll_shots'>, channelId: string | null) => othersOn(
   const slot = nextBrollSlot(entry, channelId)
   return slot === null ? [] : [{ target: clipTarget.broll(entry.id, channelId, slot), path: brollClipFolder(entry, channelId) }]
 })
-/** every channel a card's shots are filmed on */
-const allChannelIds = (shot: Row<'broll_shots'>): (string | null)[] => [...new Set(groupOf(shot).flatMap(rowChannelIds))]
+/**
+ * every channel a card's shots are filmed on, less those where library clips ticked for them in
+ * planning give them what they need (B-roll libraries: they aren't filmed again)
+ */
+const allChannelIds = (shot: Row<'broll_shots'>): (string | null)[] => {
+  const channels = [...new Set(groupOf(shot).flatMap(rowChannelIds))]
+  const covered = libraryCoveredChannels(groupOf(shot).map(entry => entry.id), channels, bundle.value.libraryBroll ?? [], clipsNeeded.value)
+  return channels.filter(channel => !covered.has(channel))
+}
+/** library clips ticked for a card's shots, for the line under it */
+const libraryClipsFor = (shot: Row<'broll_shots'>) => (bundle.value.libraryBroll ?? []).filter(tick => groupOf(shot).some(entry => entry.id === tick.shot_id)).length
+/** a shot the library covers on every channel it's filmed for: nothing to film */
+const coveredByLibrary = (shot: Row<'broll_shots'>) => {
+  const lead = shot.same_as ? bundle.value.broll.find(entry => entry.id === shot.same_as) ?? shot : shot
+  return libraryClipsFor(lead) > 0 && !allChannelIds(lead).length
+}
 /** a card's clips on a channel */
 const brollSlots = (shot: Row<'broll_shots'>, channelId: string | null) => rowSlots(primaryOn(shot, channelId), channelId)
 const brollDone = (shot: Row<'broll_shots'>) => allChannelIds(shot).every(channelId => brollSlots(shot, channelId).length >= clipsNeeded.value)
@@ -958,6 +973,9 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                 <p v-if="followersOf(shot).length" class="text-xs text-muted">
                   Also for {{ alsoForLabel(shot) }}: one clip covers them all
                 </p>
+                <p v-if="libraryClipsFor(shot)" class="text-xs text-primary">
+                  {{ libraryClipsFor(shot) }} clip{{ libraryClipsFor(shot) === 1 ? '' : 's' }} from the library: only the channels listed still film it
+                </p>
                 <p class="text-xs text-muted">
                   <template v-if="allChannelIds(shot).length > 1">
                     {{ allChannelIds(shot).length - brollChannelsShort(shot).length }}/{{ allChannelIds(shot).length }} channels filmed<template v-if="clipsNeeded > 1">
@@ -1001,6 +1019,7 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                   :spot-info="(target: string) => clipSpotInfo(bundle, target)"
                   @saved="(target: string) => brollSaved(shot, target)"
                   @removed="brollClipChanged(shot)"
+                  @library="reloadSoon"
                 />
               </div>
               <ClipCapture

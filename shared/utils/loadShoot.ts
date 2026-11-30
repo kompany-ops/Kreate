@@ -7,6 +7,8 @@ import type { BundleItem, BundleTreatment, ShootBundle } from './shootsheet'
 import type { CalcInput, CalcSettings, CalcTreatment, ItemKind } from './calculator'
 import { beatShow, brollChannelIds, brollNeeds, isFilmed, isStandalone, recordingKey } from './shootsheet'
 import { combinationsOf, combinedTreatment, needsBroll } from './klip'
+import type { LibraryTick } from './brollLibrary'
+import { libraryCoveredChannels } from './brollLibrary'
 import { beatWordings, parseBeats } from './slots'
 import { parseChannelSlots } from './orgProfile'
 
@@ -116,7 +118,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
   const { product: productWithBrand, ...shoot } = found
   const { brand, ...product } = productWithBrand
 
-  const [people, channels, items, broll, links, planned, treatments, settings, staticFormats, staticCopies, stills, kit, features] = await Promise.all([
+  const [people, channels, items, broll, links, planned, treatments, settings, staticFormats, staticCopies, stills, kit, features, libraryBroll] = await Promise.all([
     db.from('shoot_people').select('person:people(*)').eq('shoot_id', shoot.id),
     db.from('shoot_channels').select('channel:channels(*)').eq('shoot_id', shoot.id),
     db.from('shoot_items').select(ITEM_SELECT).eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
@@ -129,7 +131,8 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     db.from('static_copies').select('*').eq('shoot_id', shoot.id).order('code'),
     db.from('still_shots').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
     db.from('brand_kits').select('*').eq('brand_id', brand.id).maybeSingle(),
-    db.from('product_features').select('id, slug, name').eq('product_id', product.id).order('sort_order')
+    db.from('product_features').select('id, slug, name').eq('product_id', product.id).order('sort_order'),
+    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration)').eq('shoot_id', shoot.id)
   ])
 
   const peopleRows = unwrap(people).map(row => row.person as Row<'people'>).sort((a, b) => a.name.localeCompare(b.name))
@@ -143,6 +146,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     channels: channelRows,
     items: (unwrap(items) as unknown as ItemRow[]).map(toBundleItem),
     broll: unwrap(broll) as BrollShot[],
+    libraryBroll: (unwrap(libraryBroll) as unknown as LibraryTick[]).filter(tick => !!tick.clip),
     channelPeople: channelPeopleFor(peopleRows, channelRows, unwrap(links)),
     plannedFormats: unwrap(planned).map(row => row.format as unknown as PlannedFormat).filter(Boolean),
     treatments: treatmentsFrom(treatments, shoot.treatments_off),
@@ -202,7 +206,7 @@ export function treatmentsFrom(rows: TreatmentRow[], off: string[] = []): Bundle
  * estimates always match (variations, cast and wording mixes, standalone VOs, links, treatments).
  */
 export function bundleToCalcInput(
-  bundle: Pick<ShootBundle, 'shoot' | 'items' | 'broll' | 'treatments' | 'channelSlots'> & { people: { id: string, name: string }[], channels: { id: string, name: string }[] },
+  bundle: Pick<ShootBundle, 'shoot' | 'items' | 'broll' | 'treatments' | 'channelSlots' | 'libraryBroll'> & { people: { id: string, name: string }[], channels: { id: string, name: string }[] },
   settings: CalcSettings
 ): CalcInput {
   return {
@@ -229,14 +233,18 @@ export function bundleToCalcInput(
     })),
     // b-roll is only filmed on channels with a VO it can go under (its beat, its feature); a shot
     // also used for other beats (`same_as` it) is filmed once, on any channel one of them needs.
-    // None when nothing on the shoot plays b-roll (brollNeeds)
+    // None when nothing on the shoot plays b-roll (brollNeeds). Channels where library clips ticked
+    // for it cover it don't film it
     brollShots: (brollNeeds(bundle).length ? bundle.broll : []).filter(shot => !shot.same_as).map((shot) => {
       const group = [shot, ...bundle.broll.filter(entry => entry.same_as === shot.id)]
       const scoped = group.some(entry => entry.feature || entry.format_id)
+      const channels = [...new Set(group.flatMap(entry => brollChannelIds(bundle, entry)))]
+      const covered = libraryCoveredChannels(group.map(entry => entry.id).filter((id): id is string => !!id), channels, bundle.libraryBroll ?? [], bundle.shoot.broll_variations)
+      const left = channels.filter(channel => !covered.has(channel))
       return {
         channelId: shot.channel_id ?? null,
-        status: shot.status,
-        ...(scoped ? { channels: [...new Set(group.flatMap(entry => brollChannelIds(bundle, entry)))] } : {})
+        status: covered.size && !left.length ? 'skipped' : shot.status,
+        ...(scoped || covered.size ? { channels: left } : {})
       }
     }),
     submissionRate: Number(bundle.shoot.submission_rate),

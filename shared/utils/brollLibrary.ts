@@ -84,3 +84,115 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
   }
   return entries
 }
+
+// --- planning from the libraries (step 2) --------------------------------------------------------
+
+/** A library clip, as planning needs it. */
+export interface LibraryClipLike {
+  id: string
+  product_id: string | null
+  channel_id: string | null
+  any_channel: boolean
+  description: string
+  sections: string[]
+  feature_ids: string[]
+  archived: boolean
+}
+
+/** A b-roll shot, as planning needs it. */
+export interface LibraryShotLike {
+  id: string
+  description: string
+  beat: string
+  format_id: string | null
+  feature_id: string | null
+}
+
+const STOP_WORDS = new Set(['the', 'and', 'with', 'your', 'you', 'for', 'into', 'onto', 'over', 'from', 'its', 'it', 'a', 'an', 'of', 'on', 'in', 'to', 'up', 'out', 'at', 'as', 'is', 'are', 'their', 'them', 'they', 'this', 'that', 'shot', 'close', 'clip'])
+const words = (text: string) => new Set(text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(word => word.length > 2 && !STOP_WORDS.has(word)).map(word => word.replace(/(ing|ed|es|s)$/, '')))
+
+/** How alike two shot descriptions are, 0 to 1: the words they share (Jaccard). */
+export function descriptionLikeness(a: string, b: string): number {
+  const [left, right] = [words(a), words(b)]
+  if (!left.size || !right.size) return 0
+  let shared = 0
+  for (const word of left) if (right.has(word)) shared++
+  return shared / (left.size + right.size - shared)
+}
+
+/** The folder name a shot's clips sit under: its beat (slug), or "general" for product shots. */
+export const shotSection = (shot: Pick<LibraryShotLike, 'format_id' | 'beat'>, slug: (text: string) => string) =>
+  shot.format_id ? slug(shot.beat) || 'misc' : 'general'
+
+/**
+ * Can a library clip go in this shot on this shoot? It's this product's or general, not archived,
+ * on a channel of the shoot (or marked for any channel), and about the right feature: a shot for a
+ * feature takes that feature's clips or generic ones; a generic shot goes under every VO, so only
+ * generic clips.
+ */
+export function libraryFits(clip: LibraryClipLike, shot: LibraryShotLike, shoot: { productId: string, channelIds: string[] }): boolean {
+  if (clip.archived) return false
+  if (clip.product_id && clip.product_id !== shoot.productId) return false
+  if (!clip.any_channel && !(clip.channel_id && shoot.channelIds.includes(clip.channel_id))) return false
+  return shot.feature_id ? !clip.feature_ids.length || clip.feature_ids.includes(shot.feature_id) : !clip.feature_ids.length
+}
+
+export interface LibraryMatch<C> {
+  clip: C
+  /** filmed for this beat (or as a product shot, for a product shot) */
+  sameSection: boolean
+  /** 0 to 1, how alike the descriptions are */
+  likeness: number
+  /** worth suggesting: the same beat, or a description much like the shot's */
+  good: boolean
+}
+
+/**
+ * The library clips that fit a shot (libraryFits), best first: filmed for the same beat, then the
+ * most alike description, then this product's before general ones.
+ */
+export function libraryMatches<C extends LibraryClipLike>(
+  clips: C[],
+  shot: LibraryShotLike,
+  shoot: { productId: string, channelIds: string[] },
+  slug: (text: string) => string
+): LibraryMatch<C>[] {
+  const section = shotSection(shot, slug)
+  return clips
+    .filter(clip => libraryFits(clip, shot, shoot))
+    .map((clip) => {
+      const likeness = descriptionLikeness(clip.description, shot.description)
+      const sameSection = clip.sections.includes(section)
+      return { clip, sameSection, likeness, good: sameSection || likeness >= 0.34 }
+    })
+    .sort((a, b) => Number(b.sameSection) - Number(a.sameSection) || b.likeness - a.likeness
+      || Number(!!b.clip.product_id) - Number(!!a.clip.product_id))
+}
+
+/**
+ * The channels a ticked library clip fills a shot on: the channel that filmed it, or every channel
+ * the shot is filmed for when it's marked for any channel. Only the shot's own channels count.
+ */
+export const libraryChannels = (clip: Pick<LibraryClipLike, 'channel_id' | 'any_channel'>, shotChannels: (string | null)[]) =>
+  clip.any_channel ? shotChannels : shotChannels.filter(channel => channel === clip.channel_id || channel === null)
+
+/** A library clip a shoot ticked for one of its b-roll shots. */
+export interface LibraryTick {
+  id: string
+  shot_id: string
+  clip: LibraryClipLike & { edited_path: string, raw_path: string | null, duration: number | null }
+}
+
+/**
+ * The channels where a shot (with the shots linked to it, `groupIds`) has the clips it needs from
+ * the library already: `needed` ticked clips there (the shoot's b-roll variations). Those channels
+ * don't film it.
+ */
+export function libraryCoveredChannels(groupIds: string[], channels: (string | null)[], ticks: LibraryTick[], needed: number): Set<string | null> {
+  const count = new Map<string | null, number>()
+  for (const tick of ticks) {
+    if (!groupIds.includes(tick.shot_id)) continue
+    for (const channel of libraryChannels(tick.clip, channels)) count.set(channel, (count.get(channel) ?? 0) + 1)
+  }
+  return new Set(channels.filter(channel => (count.get(channel) ?? 0) >= Math.max(1, needed)))
+}

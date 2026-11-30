@@ -4,22 +4,24 @@
 
 import { z } from 'zod'
 import type { BundleItem, BundleTreatment, ShootBundle } from './shootsheet'
-import { STANDALONE_CTA_BEAT, STANDALONE_HOOK_BEAT, isStandalone, itemBeats, takeSpot } from './shootsheet'
+import { STANDALONE_CTA_BEAT, STANDALONE_HOOK_BEAT, isStandalone, itemBeats, libraryPlan, takeSpot } from './shootsheet'
 import { parseTakeKey, slugify } from './slots'
 import { sha256Hex } from './sha256'
 import { buildStaticPlan, staticPlanHashInput } from './kanvas'
 
 /** The contract version this code implements (docs/contract.md, top line). */
-export const KLIP_CONTRACT_VERSION = 5
+export const KLIP_CONTRACT_VERSION = 6
 /**
  * Index versions Kreate reads. Version 3 only added the spots of a hook's or CTA's other wordings
  * (§3): the index itself is unchanged, so a version 2 index still reads (a Klip that old leaves
  * those takes unedited, and Check edits says so). Version 4 (2026-11-27) only changed what Klip
  * makes (cut-outs of VO beats only: greenscreen and picture-in-picture are on the VO), so 2 and 3
  * still read. Version 5 (2026-11-30) adds `audio_only` on a take sent as sound only (optional; the
- * rest is unchanged): Kreate never cuts to the speaker on one, since it has none to show.
+ * rest is unchanged): Kreate never cuts to the speaker on one, since it has none to show. Version 6
+ * (2026-11-30) only adds library b-roll: `complete` also waits for the shoot's library clips, which
+ * are in sidecars beside them (`<file>.klip.json`), not in the index.
  */
-export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5] as const
+export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5, 6] as const
 
 // --- takes and their roles (§3) ----------------------------------------------------------
 
@@ -165,7 +167,9 @@ export function planHash(bundle: ShootBundle): string {
   })).sort((a, b) => a.slug.localeCompare(b.slug))
   // static ads (Kanvas): only when the shoot has them, so other shoots' hashes don't change
   const statics = staticPlanHashInput(buildStaticPlan(bundle))
-  return `sha256:${sha256Hex(JSON.stringify(statics ? { takes, treatments, statics } : { takes, treatments }))}`
+  // library b-roll (contract v6): only when the shoot ticked any, so other shoots' hashes don't change
+  const library = [...new Set(libraryPlan(bundle).map(clip => clip.file))].sort()
+  return `sha256:${sha256Hex(JSON.stringify({ takes, treatments, ...(statics ? { statics } : {}), ...(library.length ? { library } : {}) }))}`
 }
 
 // --- Klip's index: edited/_klip.json (§6) ------------------------------------------------
@@ -205,7 +209,7 @@ const KlipBrollSchema = z.object({
 })
 
 export const KlipIndexSchema = z.object({
-  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
   klip_version: z.string(),
   plan_hash: z.string(),
   shoot: z.string(),

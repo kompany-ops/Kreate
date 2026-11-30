@@ -119,7 +119,7 @@ describe('buildManifest', () => {
       generatedAt: '2026-10-21T10:00:00Z',
       brollShots: new Map([['topdognix/b-roll/problem/img_1.mov', [{ shot: 'b1', channel: null }]]])
     })
-    expect(manifest).toMatchObject({ version: 1, schema_version: 16, plan_hash: planHash(b) })
+    expect(manifest).toMatchObject({ version: 1, schema_version: 17, plan_hash: planHash(b) })
     // the edited clip and the raw one it came from, each under its own extension
     expect(manifest.clips[0]).toMatchObject({ file: 'topdognix/hooks/joe/H01.mp4', raw_file: 'topdognix/hooks/joe/H01.mov', blocks: { captions: 'topdognix/hooks/joe/H01.captions.webm' } })
     expect(manifest.clips[4]).toMatchObject({ file: 'topdognix/b-roll/problem/IMG_1.mp4', raw_file: 'topdognix/b-roll/problem/IMG_1.MOV' })
@@ -276,5 +276,32 @@ describe('the plan hash', () => {
     const b = bundle()
     expect(planHash(bundle([{ name: 'Retro look', kind: 'overlay', placement: 'video', needs: [], component: 'retro_look', settings: {} }]))).not.toBe(planHash(b))
     expect(planHash({ ...b, items: [...b.items, item('c2', 'C02', 'cta', 'c1')] })).not.toBe(planHash(b))
+  })
+})
+
+describe('library b-roll (contract v6)', () => {
+  const libraryClip = { id: 'l1', product_id: null, channel_id: 'c9', any_channel: true, description: 'Hands only', sections: ['problem'], feature_ids: [], archived: false, edited_path: '_b-roll/edited/x/S008_IMG_7.mp4', raw_path: '_b-roll/raw/x/S008_IMG_7.mov', duration: 3 }
+  const withLibrary = (root?: string): ShootBundle => ({ ...bundle(), dropboxRoot: root, libraryBroll: [{ id: 't1', shot_id: 'b1', clip: libraryClip }] })
+  const file = '/UGC/_b-roll/edited/x/S008_IMG_7.mp4'
+
+  it('gives Klip the ticked clips by full path in the plan, and changes the plan hash only then', () => {
+    expect(buildShootsheet(withLibrary('/UGC')).library_broll).toEqual([{ file, raw_file: '/UGC/_b-roll/raw/x/S008_IMG_7.mov', shot: 'b1', channels: ['topdognix'] }])
+    // no root (or no ticks): no library in the plan, and the hash as it always was
+    expect(buildShootsheet(withLibrary()).library_broll).toBeUndefined()
+    expect(planHash(withLibrary())).toBe(planHash(bundle()))
+    expect(planHash(withLibrary('/UGC'))).not.toBe(planHash(bundle()))
+  })
+
+  it('wants each library clip edited (its sidecar), and lists it in the manifest by full path', () => {
+    const b = withLibrary('/UGC')
+    const klip = index(b)
+    expect(checkEdits(b, raw, editedOf(klip), klip, { librarySidecars: new Map() }).problems).toEqual(['Library b-roll S008_IMG_7.mp4: not edited for this shoot yet (no S008_IMG_7.mp4.klip.json beside it)'])
+    const sidecars = new Map([[file, { status: 'edited' as const, file, duration: 2.75, edit_version: 'a1' }]])
+    expect(checkEdits(b, raw, editedOf(klip), klip, { librarySidecars: sidecars }).ok).toBe(true)
+    const manifest = buildManifest(b, klip, { version: 1, generatedAt: 'now', librarySidecars: sidecars })
+    expect(manifest.clips.filter(clip => clip.file === file)).toEqual([{
+      kind: 'broll', channel: 'topdognix', section: 'problem', feature: null, file, raw_file: '/UGC/_b-roll/raw/x/S008_IMG_7.mov', duration: 2.75,
+      shot: { id: 'b1', description: 'pacing', beat: 'problem', general: false }
+    }])
   })
 })

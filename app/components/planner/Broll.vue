@@ -2,7 +2,10 @@
 import type { AccordionItem, DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { BrollShot } from '#shared/utils/loadShoot'
+import type { LibraryTick } from '#shared/utils/brollLibrary'
 import { brollBeats, linkFits } from '#shared/utils/shootsheet'
+import { libraryMatches } from '#shared/utils/brollLibrary'
+import { slugify } from '#shared/utils/slots'
 
 // B-roll shot list: one collapsible panel per format on the plan (managed in the Formats section), with its
 // description), a section per beat (with what the beat is for), then general product
@@ -43,6 +46,12 @@ const props = defineProps<{
   filmedOn: (shot: BrollShot) => string[]
   /** the shoot's channel count: a shot filmed on all of them says nothing */
   channelCount: number
+  /** the shoot's channels: library clips filmed on them (or for any channel) can be ticked */
+  channelIds: string[]
+  /** library clips ticked for its shots (B-roll libraries) */
+  libraryTicks: LibraryTick[]
+  /** library clips can be ticked until the shoot goes to editing (Klip is given them then) */
+  libraryOpen: boolean
 }>()
 const emit = defineEmits<{ changed: [] }>()
 
@@ -52,7 +61,7 @@ const toast = useToast()
 // where a shot's clips go when the shoot goes Live: its product's b-roll library, or the general one
 const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
 const noProductTitle = 'No product in this shot: its clips go to the general b-roll library, for any product. Click if the product is in it.'
-const { settings, featureOptions } = useRefData()
+const { settings, featureOptions, channels } = useRefData()
 const features = computed(() => featureOptions(props.productId))
 export interface BrollSection extends AccordionItem {
   value: string
@@ -229,6 +238,52 @@ function setFeature(shot: Row<'broll_shots'>, featureId: string | null) {
     return
   }
   update(shot, { feature_id: featureId })
+}
+
+// --- from the libraries ----------------------------------------------------------------------
+// B-roll libraries, step 2: clips earlier shoots filmed (this product's, or general ones without the
+// product in them) can be ticked for a shot instead of filming it again. A ticked clip fills the
+// shot on the channel that filmed it, or on every channel when it's marked for any channel; the
+// checklist and the calculator leave out what the library covers.
+const libraryClips = ref<Row<'broll_library'>[]>([])
+async function loadLibrary() {
+  const { data } = await db.from('broll_library').select('*').eq('archived', false)
+    .or(`product_id.eq.${props.productId},product_id.is.null`)
+  libraryClips.value = data ?? []
+}
+onMounted(loadLibrary)
+const fitFor = { get productId() { return props.productId }, get channelIds() { return props.channelIds } }
+const matchesFor = (shot: Row<'broll_shots'>) => libraryMatches(libraryClips.value, shot, fitFor, slugify)
+const tickedFor = (shot: Row<'broll_shots'>) => props.libraryTicks.filter(tick => tick.shot_id === shot.id)
+const isTicked = (shot: Row<'broll_shots'>, clipId: string) => tickedFor(shot).some(tick => tick.clip.id === clipId)
+/** good library matches not ticked yet: worth a look before filming it */
+const suggestedFor = (shot: Row<'broll_shots'>) => matchesFor(shot).filter(match => match.good && !isTicked(shot, match.clip.id)).length
+const libraryLabel = (shot: Row<'broll_shots'>) => {
+  const ticked = tickedFor(shot).length
+  if (ticked) return `${ticked} from the library`
+  const suggested = suggestedFor(shot)
+  return suggested ? `${suggested} in the library` : 'Library'
+}
+const picking = ref<Row<'broll_shots'> | null>(null)
+const pickingOpen = computed({ get: () => !!picking.value, set: (open: boolean) => { if (!open) picking.value = null } })
+async function setTicked(shot: Row<'broll_shots'>, clipId: string, on: boolean) {
+  await run(async () => {
+    if (on) must(await db.from('shoot_library_broll').insert({ shoot_id: props.shootId, shot_id: shot.id, library_clip_id: clipId }))
+    else must(await db.from('shoot_library_broll').delete().eq('shot_id', shot.id).eq('library_clip_id', clipId))
+    emit('changed')
+  })
+}
+const channelNameOf = (id: string | null) => channels.value.find(entry => entry.id === id)?.name ?? null
+const viewing = ref<string | null>(null)
+async function viewClip(clip: Row<'broll_library'>) {
+  viewing.value = clip.id
+  try {
+    window.open(await dropboxViewLink(`${await dropboxRoot()}/${clip.edited_path}`), '_blank', 'noopener')
+  } catch {
+    toast.add({ title: 'Couldn\'t open it in Dropbox', color: 'warning' })
+  } finally {
+    viewing.value = null
+  }
 }
 
 async function update(shot: Row<'broll_shots'>, patch: Update<'broll_shots'>) {
@@ -418,6 +473,17 @@ async function remove(shot: Row<'broll_shots'>) {
                 size="sm"
               />
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
+              <!-- clips earlier shoots filmed that fit: tick them instead of filming it again -->
+              <UButton
+                v-if="!leadOf(shot) && (tickedFor(shot).length || matchesFor(shot).length)"
+                :label="libraryLabel(shot)"
+                icon="i-lucide-library"
+                size="xs"
+                :color="tickedFor(shot).length || suggestedFor(shot) ? 'primary' : 'neutral'"
+                variant="subtle"
+                title="B-roll earlier shoots filmed that fits this shot: tick it instead of filming it again"
+                @click="picking = shot"
+              />
               <!-- the same shot for other beats: filmed once, one clip for all of them -->
               <UDropdownMenu
                 v-if="props.draft && !leadOf(shot) && alsoForMenu(shot).length"
@@ -454,5 +520,39 @@ async function remove(shot: Row<'broll_shots'>) {
       </template>
     </UAccordion>
 
+    <UModal v-model:open="pickingOpen" :title="picking ? `From the library: ${picking.description || 'this shot'}` : 'From the library'" description="Clips earlier shoots filmed that fit this shot, best first. Each one ticked fills it on the channel that filmed it (or every channel, for one marked for any channel), so those channels don't film it again." :ui="{ content: 'sm:max-w-2xl' }">
+      <template #body>
+        <ul v-if="picking" class="divide-y divide-default">
+          <li v-for="match in matchesFor(picking)" :key="match.clip.id" class="flex items-start gap-3 py-2">
+            <UCheckbox
+              :model-value="isTicked(picking, match.clip.id)"
+              :disabled="!props.libraryOpen"
+              :aria-label="`Use ${match.clip.description || 'this clip'}`"
+              class="mt-0.5"
+              @update:model-value="setTicked(picking!, match.clip.id, !!$event)"
+            />
+            <div class="min-w-0 flex-1 space-y-1">
+              <p class="text-sm text-highlighted">
+                {{ match.clip.description || 'No description' }}
+              </p>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UBadge v-if="match.sameSection" label="Same beat" color="primary" variant="subtle" size="sm" />
+                <UBadge v-else-if="match.likeness >= 0.34" label="Similar" color="primary" variant="subtle" size="sm" />
+                <UBadge :label="match.clip.product_id ? 'This product' : 'General'" color="neutral" variant="subtle" size="sm" />
+                <UBadge :label="match.clip.any_channel ? 'Any channel' : channelNameOf(match.clip.channel_id) ?? 'Its channel'" color="neutral" variant="outline" size="sm" />
+                <span class="text-xs text-muted">{{ match.clip.sections.join(', ') }}<template v-if="match.clip.duration"> · {{ Math.round(Number(match.clip.duration) * 10) / 10 }}s</template></span>
+              </div>
+            </div>
+            <UButton icon="i-lucide-play" size="xs" color="neutral" variant="ghost" aria-label="View in Dropbox" :loading="viewing === match.clip.id" @click="viewClip(match.clip)" />
+          </li>
+        </ul>
+        <p v-if="picking && !matchesFor(picking).length" class="text-sm text-muted">
+          Nothing in the library fits this shot.
+        </p>
+        <p v-if="!props.libraryOpen" class="mt-3 text-xs text-muted">
+          The shoot has gone to editing, so its library clips are set.
+        </p>
+      </template>
+    </UModal>
   </div>
 </template>
