@@ -128,7 +128,8 @@ export interface Pick {
 /**
  * Pick the next batch: leave out recipes with a dropped element, then spread (Best in Show) across
  * people, formats, hook types and treatments, every hook + VO pair before any comes back. Where the spread can't
- * choose between recipes, the one with the most (weighted) winning elements goes first.
+ * choose between recipes, the one with the most (weighted) winning elements goes first. Each channel
+ * gets its share of the batch, in proportion to its share of all the shoot's recipes.
  */
 export function pickBatch(recipes: Recipe[], options: PickOptions): Pick {
   const records = options.records ?? new Map<string, ElementRecord>()
@@ -138,6 +139,6 @@ export function pickBatch(recipes: Recipe[], options: PickOptions): Pick {
   const available = open.filter(recipe => !recipeElements(recipe).some(element => stateOf(element) === 'dropped'))
   const won = (recipe: Recipe) =>
     recipeElements(recipe).filter(element => stateOf(element) === 'winner').reduce((sum, element) => sum + WEIGHT[element.kind], 0)
-  const chosen = chooseBatch(available, { size: options.size, favour: recipe => -won(recipe) })
+  const chosen = chooseBatch(available, { size: options.size, favour: recipe => -won(recipe), shareOf: recipes })
   return { recipes: chosen, dropped: open.length - available.length }
 }

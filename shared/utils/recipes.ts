@@ -556,6 +556,8 @@ export interface BatchOptions {
   favour?: (recipe: Recipe) => number
   /** recipes already picked for this batch: counted in the spread */
   after?: Recipe[]
+  /** what each channel's share of the batch is taken from (default: the recipes passed in) */
+  shareOf?: Recipe[]
 }
 
 /** How many recipes a batch takes: the shoot's share of the valid ones (at least one if there are any). */
@@ -577,6 +579,8 @@ export function availableRecipes(recipes: Recipe[], options: Pick<BatchOptions, 
  * person (mixed VOs count as one more "person"), then format, then hook type, then treatment has
  * been used least so far (so every person, mixed VOs and every format appear before any repeats);
  * CTAs and b-roll only break ties. Ties after that break on a stable hash.
+ *
+ * All of that happens within each channel's share of the batch (`channelQuotas`).
  */
 /** A hook + VO pair: a standalone VO's hook wordings count as different hooks. */
 export const pairKey = (recipe: Recipe) => `${recipe.hook.item_id}|${recipe.hook.take ?? ''}|${recipe.vo.item_id}`
@@ -627,6 +631,32 @@ function likeness(a: Parts, b: Parts) {
   for (const part of a.parts) if (b.parts.has(part)) shared++
   for (const file of a.broll) if (b.broll.has(file)) shared++
   return shared
+}
+
+/**
+ * How many of a batch's videos each channel gets: in proportion to its share of `weighted`'s recipes,
+ * rounded so they add up to the size. A channel with fewer recipes left than its share gives the rest
+ * to the others.
+ */
+export function channelQuotas(candidates: Recipe[], size: number, weighted: Recipe[] = candidates) {
+  const tally = (recipes: Recipe[]) => {
+    const counts = new Map<string, number>()
+    for (const recipe of recipes) counts.set(recipe.channel, (counts.get(recipe.channel) ?? 0) + 1)
+    return counts
+  }
+  const left = tally(candidates)
+  const weight = tally(weighted)
+  const quotas = new Map([...left.keys()].sort((a, b) => a.localeCompare(b)).map(channel => [channel, 0]))
+  for (let given = 0; given < size; given++) {
+    const open = [...quotas.keys()].filter(channel => quotas.get(channel)! < left.get(channel)!)
+    if (!open.length) break
+    const total = open.reduce((sum, channel) => sum + (weight.get(channel) ?? 0), 0)
+    // the channel furthest behind its share of what's been given out
+    const behind = (channel: string) => (weight.get(channel) ?? 0) * (given + 1) / (total || 1) - quotas.get(channel)!
+    const next = open.reduce((best, channel) => behind(channel) > behind(best) ? channel : best)
+    quotas.set(next, quotas.get(next)! + 1)
+  }
+  return quotas
 }
 
 export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] {
@@ -688,12 +718,13 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
   }
   const taken = new Set((options.after ?? []).map(recipe => recipe.id))
   for (const recipe of options.after ?? []) take(recipe)
+  const quotas = channelQuotas(candidates.filter(recipe => !taken.has(recipe.id)), options.size, options.shareOf)
 
   while (chosen.length < options.size) {
     let best: Recipe | null = null
     let bestScore: number[] = []
     for (const recipe of candidates) {
-      if (taken.has(recipe.id)) continue
+      if (taken.has(recipe.id) || !quotas.get(recipe.channel)) continue
       const s = score(recipe)
       if (!best || better(s, bestScore)) {
         best = recipe
@@ -703,6 +734,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     if (!best) break
     chosen.push(best)
     taken.add(best.id)
+    quotas.set(best.channel, quotas.get(best.channel)! - 1)
     take(best)
   }
   return chosen

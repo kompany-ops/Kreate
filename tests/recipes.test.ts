@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrollClip, Manifest, TakeClip } from '../shared/utils/manifest'
 import type { Recipe } from '../shared/utils/recipes'
 import { elementId, elementRecords, elementState, pickBatch, recipeElements } from '../shared/utils/batchLoop'
-import { batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
+import { batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
 
 /** every block and text Klip could make for a take, so any treatment has what it needs */
 const everything = (file: string) => ({
@@ -612,6 +612,26 @@ describe('the batch loop', () => {
     expect(first.recipes).toHaveLength(3)
     const second = pickBatch(recipes, { size: 8, exclude: new Set(first.recipes.map(recipe => recipe.id)) })
     expect(second.recipes.some(recipe => first.recipes.includes(recipe))).toBe(false)
+  })
+})
+
+describe('channel shares of a batch', () => {
+  const many = (channel: string, n: number) => Array.from({ length: n }, (_, i) => ({
+    id: `${channel}-${i}`, channel, person: 'joe', broll: [],
+    hook: { item_id: `${channel}-H${i}`, broll: [] }, vo: { item_id: `${channel}-V`, format: 'F01', beats: [] }, cta: { item_id: `${channel}-C`, broll: [] }
+  }) as unknown as Recipe)
+  const all = [...many('arlo', 30), ...many('nix', 5), ...many('siblings', 30), ...many('whiskey', 15)]
+  const count = (batch: Recipe[]) => Object.fromEntries(['arlo', 'nix', 'siblings', 'whiskey'].map(channel => [channel, batch.filter(recipe => recipe.channel === channel).length]))
+
+  it('gives each channel its share of the recipes', () => {
+    expect(count(chooseBatch(all, { size: 16 }))).toEqual({ arlo: 6, nix: 1, siblings: 6, whiskey: 3 })
+    expect([...channelQuotas(all, 7).values()].reduce((a, b) => a + b)).toBe(7)
+  })
+
+  it('takes the share from all the recipes, and passes on what a channel cannot fill', () => {
+    const left = all.filter(recipe => recipe.channel !== 'arlo' || recipe.id === 'arlo-0')
+    expect(Object.fromEntries(channelQuotas(left, 16, all))).toEqual({ arlo: 1, nix: 1, siblings: 9, whiskey: 5 })
+    expect(chooseBatch(all, { size: 500 })).toHaveLength(all.length)
   })
 })
 
