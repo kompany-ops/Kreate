@@ -99,7 +99,7 @@ const wordingsArg = z.array(z.string().min(1).max(1000)).max(5).optional()
  * When linking b-roll shots saves filming and when it costs b-roll: a clip never plays twice in
  * one video, so one clip only fills places that are never in the same video.
  */
-const BROLL_LINKING = 'Linking shots (same_as) saves filming: one clip fills each place it\'s linked to. Suggest it when shots in different formats\' sections, or for different features, ask for much the same thing: those are never in one video, so it costs nothing. Don\'t link shots under beats of the same format: a clip plays only once in a video, so one clip for two beats leaves one of them short, and the speaker shows on camera there instead. Check broll_warnings in get_shoot before and after. Linking is for drafts; ask before changing shots.'
+const BROLL_LINKING = 'Linking shots (same_as) saves filming: one clip fills each place it\'s linked to. Suggest it when shots in different formats\' sections, or for different features, ask for much the same thing: those are never in one video, so it costs nothing. Within one format, only link shots for different features (a VO is about one feature, so they never meet; generic b-roll goes under every VO), never the same feature twice: a clip plays only once in a video, so one clip for two places in a VO leaves one short. Check broll_warnings in get_shoot before and after. Linking is for drafts; ask before changing shots.'
 
 export function registerShootTools(kit: ShootToolKit) {
   const { server, guarded, text, failure, link, paths, pace, organisationArg } = kit
@@ -689,8 +689,10 @@ export function registerShootTools(kit: ShootToolKit) {
         if (!named) throw new Error(`There's no b-roll shot ${shot.same_as} on ${bundle.shoot.code}: get_shoot lists them.`)
         // linked to the group's lead, whichever shot of it was named
         lead = bundle.broll.find(entry => entry.id === (named.same_as ?? named.id)) ?? named
-        if (lead.format_id === section.formatId && same(lead.beat, beat) && lead.feature_id === featureId) {
-          throw new Error(`That shot is already under ${section.code} ${beat}${lead.feature ? ` (${lead.feature.name})` : ''}.`)
+        // with the group (and anything linked to it in this call): in one format, only different features
+        const group = [...bundle.broll.filter(entry => entry.id === lead!.id || entry.same_as === lead!.id), ...rows.filter(row => row.same_as === lead!.id).map((row, i) => ({ ...row, id: `new-${i}` }))]
+        if (!linkFits(group, { format_id: section.formatId, feature_id: featureId })) {
+          throw new Error(`That shot is linked under ${section.code} already. Shots filmed as one can only share a format when they're for different features (one clip plays once in a video), and generic b-roll goes under every VO.`)
         }
       } else if (!shot.description?.trim()) {
         throw new Error('Say what to film (description), or which shot it is the same as (same_as).')
@@ -767,6 +769,14 @@ export function registerShootTools(kit: ShootToolKit) {
         requireDraft(bundle, 'which b-roll shots are the same')
         if (change.same_as && !bundle.broll.some(entry => entry.id === change.same_as && entry.id !== shot.id)) throw new Error(`There's no other b-roll shot ${change.same_as} on ${bundle.shoot.code}.`)
         patch.same_as = change.same_as
+      }
+      // the group it's in (or joins) after the change: in one format, only different features
+      const leadId = patch.same_as !== undefined ? patch.same_as : shot.same_as
+      const lead = leadId ? bundle.broll.find(entry => entry.id === leadId) : null
+      const rootId = lead ? lead.same_as ?? lead.id : shot.id
+      const group = bundle.broll.filter(entry => entry.id !== shot.id && (entry.id === rootId || entry.same_as === rootId))
+      if ((patch.same_as || patch.feature_id !== undefined) && !linkFits(group, { format_id: shot.format_id, feature_id: patch.feature_id !== undefined ? patch.feature_id : shot.feature_id })) {
+        throw new Error('Shots filmed as one can only share a format when they\'re for different features (one clip plays once in a video), and generic b-roll goes under every VO.')
       }
       if (!Object.keys(patch).length) continue
       check(await db.from('broll_shots').update(patch).eq('id', shot.id))

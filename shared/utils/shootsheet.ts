@@ -626,6 +626,23 @@ export function brollNeeds(bundle: { treatments?: BundleTreatment[] }): string[]
   return [...new Set((bundle.treatments ?? []).filter(treatment => isDrawable(treatment) && needsBroll(treatment)).map(treatment => treatment.name))]
 }
 
+/**
+ * Can a shot of a linked group (`same_as`: filmed once, one clip for all of them) go under this
+ * format (null: general product shots) with this feature (null: generic)? A clip plays once in a
+ * video, so two shots of a group never go where one VO could use both: in different formats
+ * anything goes, and in the same format only for two different features (a VO is about one
+ * feature; generic b-roll goes under every VO, whatever it's about). `except` is the shot being
+ * moved, left out of the check (Joe, 2026-11-30).
+ */
+export function linkFits(
+  group: { id: string, format_id: string | null, feature_id: string | null }[],
+  place: { format_id: string | null, feature_id: string | null },
+  except?: string
+): boolean {
+  return group.every(shot => shot.id === except || shot.format_id !== place.format_id
+    || (!!shot.feature_id && !!place.feature_id && shot.feature_id !== place.feature_id))
+}
+
 /** About how long one b-roll clip runs, for planning (shots are asked for at under 2s). */
 export const BROLL_CLIP_SECONDS = 1.8
 

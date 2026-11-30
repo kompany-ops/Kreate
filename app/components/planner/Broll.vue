@@ -2,16 +2,17 @@
 import type { AccordionItem, DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { BrollShot } from '#shared/utils/loadShoot'
-import { brollBeats } from '#shared/utils/shootsheet'
+import { brollBeats, linkFits } from '#shared/utils/shootsheet'
 
 // B-roll shot list: one collapsible panel per format on the plan (managed in the Formats section), with its
 // description), a section per beat (with what the beat is for), then general product
 // shots. Shared by every channel. Panels start collapsed. A shot can be for one product feature:
 // its clips go in b-roll/<beat>/<feature>/ and only under VOs about that feature; otherwise it's
 // generic b-roll for its beat. The feature is set while the shoot is a draft (it names the folder).
-// A shot can be used for other beats too (Also for…): each use is its own row, the same as the
-// first (`same_as`), with its description kept in sync by the database. They're filmed once on the
-// checklist, one clip filling them all.
+// A shot can be used for other beats and features too (Also for…): each use is its own row, the
+// same as the first (`same_as`), with its description kept in sync by the database. They're filmed
+// once on the checklist, one clip filling them all. In one format they have to be for different
+// features (linkFits): a clip plays once in a video.
 export interface BrollFormat {
   id: string
   code: string
@@ -47,6 +48,7 @@ const emit = defineEmits<{ changed: [] }>()
 
 const db = useDb()
 const run = useAction()
+const toast = useToast()
 const { settings, featureOptions } = useRefData()
 const features = computed(() => featureOptions(props.productId))
 export interface BrollSection extends AccordionItem {
@@ -170,23 +172,39 @@ function suggestionMenu(section: BrollSection, beat: string): DropdownMenuItem[]
 
 // --- one shot, several beats ------------------------------------------------------------------
 const sectionOf = (shot: Row<'broll_shots'>) => sections.value.find(section => section.formatId ? shot.format_id === section.formatId : isGeneral(shot))
-/** where a shot is used, e.g. "F02 · problem" or "General · product" */
-const placeLabel = (shot: Row<'broll_shots'>) => `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'General'} · ${shot.beat}`
+const featureName = (id: string | null) => features.value.find(feature => feature.value === id)?.label ?? null
+/** where a shot is used, e.g. "F02 · problem", "F02 · problem (Joint care)" or "General · product" */
+const placeLabel = (shot: Row<'broll_shots'>) =>
+  `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'General'} · ${shot.beat}${shot.feature_id ? ` (${featureName(shot.feature_id)})` : ''}`
+/** the whole linked group a shot is in, lead first */
+const groupOf = (shot: Row<'broll_shots'>) => {
+  const lead = leadOf(shot) ?? shot
+  return [lead, ...followersOf(lead)]
+}
 const leadOf = (shot: Row<'broll_shots'>) => shot.same_as ? props.shots.find(entry => entry.id === shot.same_as) ?? null : null
 const followersOf = (shot: Row<'broll_shots'>) => props.shots.filter(entry => entry.same_as === shot.id)
-/** The other beats a shot can also be used for (not already in its group), as a menu. */
+/**
+ * The other places a shot can also be used for, as a menu: each beat of each format (and general
+ * product shots), generic or for one of the product's features, where the group can go (linkFits).
+ */
 function alsoForMenu(shot: Row<'broll_shots'>): DropdownMenuItem[][] {
-  const group = [shot, ...followersOf(shot)]
-  const taken = new Set(group.map(entry => `${sectionOf(entry)?.value}|${entry.beat}`))
-  return sections.value.map(section => section.beats
-    .filter(beat => !taken.has(`${section.value}|${beat}`))
-    .map(beat => ({
-      label: `${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}`,
+  const group = groupOf(shot)
+  const choices = [{ label: 'Generic', value: null as string | null }, ...features.value.map(feature => ({ label: feature.label, value: feature.value as string | null }))]
+  return sections.value.map(section => section.beats.flatMap((beat): DropdownMenuItem[] => {
+    const where = `${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}`
+    const open = choices.filter(choice => linkFits(group, { format_id: section.formatId, feature_id: choice.value }))
+    if (!open.length) return []
+    // no product features: just the beat
+    if (!features.value.length) return [{ label: where, icon: 'i-lucide-plus', onSelect: () => alsoFor(shot, section, beat, null) }]
+    return [{
+      label: where,
       icon: 'i-lucide-plus',
-      onSelect: () => alsoFor(shot, section, beat)
-    }))).filter(items => items.length)
+      children: open.map(choice => ({ label: choice.label, icon: choice.value ? 'i-lucide-sparkles' : undefined, onSelect: () => alsoFor(shot, section, beat, choice.value) }))
+    }]
+  })).filter(items => items.length)
 }
-async function alsoFor(shot: Row<'broll_shots'>, section: BrollSection, beat: string) {
+async function alsoFor(shot: Row<'broll_shots'>, section: BrollSection, beat: string, featureId: string | null) {
+  const where = `${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}${featureId ? ` (${featureName(featureId)})` : ''}`
   await run(async () => {
     must(await db.from('broll_shots').insert({
       shoot_id: props.shootId,
@@ -194,12 +212,20 @@ async function alsoFor(shot: Row<'broll_shots'>, section: BrollSection, beat: st
       format_id: section.formatId,
       beat,
       description: shot.description,
-      feature_id: shot.feature_id,
+      feature_id: featureId,
       same_as: shot.id,
       sort_order: nextOrder()
     }))
     emit('changed')
-  }, `Also used for ${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}`)
+  }, `Also used for ${where}`)
+}
+/** a linked shot's feature can only change to one its group can take there */
+function setFeature(shot: Row<'broll_shots'>, featureId: string | null) {
+  if (!linkFits(groupOf(shot), { format_id: shot.format_id, feature_id: featureId }, shot.id)) {
+    toast.add({ title: 'It\'s linked to a shot in this format already', description: 'Shots filmed as one have to be for different features within a format: one clip plays once in a video.', color: 'warning', icon: 'i-lucide-link' })
+    return
+  }
+  update(shot, { feature_id: featureId })
 }
 
 async function update(shot: Row<'broll_shots'>, patch: Update<'broll_shots'>) {
@@ -357,7 +383,7 @@ async function remove(shot: Row<'broll_shots'>) {
                 :clear="!!shot.feature_id"
                 :disabled="!props.draft"
                 :title="props.draft ? 'Only goes under VOs about this feature; Generic goes under any VO' : 'Set while the shoot is a draft: it names the clips\' folder'"
-                @update:model-value="update(shot, { feature_id: ($event as string | undefined) ?? null })"
+                @update:model-value="setFeature(shot, ($event as string | undefined) ?? null)"
               />
               <UBadge
                 v-if="!props.filmedOn(shot).length"
