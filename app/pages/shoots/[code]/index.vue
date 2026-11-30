@@ -897,7 +897,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
         </section>
 
         <!-- filmed → editing (Klip) → Live: run from the top bar; while editing, Klip's progress and the check -->
-        <PlannerEditing v-if="isAdmin && (shoot.status === 'filmed' || shoot.status === 'editing')" ref="editing" :bundle="bundle" @changed="refresh" />
+        <PlannerEditing v-if="isAdmin && (shoot.status === 'filmed' || shoot.status === 'editing' || shoot.status === 'edited')" ref="editing" :bundle="bundle" @changed="refresh" />
 
         <UTabs
           v-model="tab"

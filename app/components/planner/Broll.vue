@@ -49,6 +49,9 @@ const emit = defineEmits<{ changed: [] }>()
 const db = useDb()
 const run = useAction()
 const toast = useToast()
+// where a shot's clips go when the shoot goes Live: its product's b-roll library, or the general one
+const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
+const noProductTitle = 'No product in this shot: its clips go to the general b-roll library, for any product. Click if the product is in it.'
 const { settings, featureOptions } = useRefData()
 const features = computed(() => featureOptions(props.productId))
 export interface BrollSection extends AccordionItem {
@@ -370,6 +373,17 @@ async function remove(shot: Row<'broll_shots'>) {
                 color="primary"
                 variant="subtle"
                 size="sm"
+              />
+              <!-- no product in it: its clips go to the general b-roll library, for any product -->
+              <UButton
+                :icon="shot.product_visible === false ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                :label="shot.product_visible === false ? 'No product' : undefined"
+                size="xs"
+                :color="shot.product_visible === false ? 'primary' : 'neutral'"
+                variant="ghost"
+                :title="shot.product_visible === false ? noProductTitle : productTitle"
+                :aria-label="shot.product_visible === false ? 'Mark the product as in this shot' : 'Mark this shot as having no product in it'"
+                @click="update(shot, { product_visible: shot.product_visible === false })"
               />
               <USelectMenu
                 v-if="features.length"

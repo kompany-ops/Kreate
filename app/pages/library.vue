@@ -17,7 +17,7 @@ const allTabs = [
     label: 'CTAs',
     value: 'ctas',
     icon: 'i-lucide-megaphone',
-    help: 'The closing call to action. Sync CTAs are said on camera; VO CTAs are recorded as voiceover and laid over b-roll.'
+    help: 'The closing call to action, said on camera with sync audio. Any CTA can follow any VO.'
   },
   {
     label: 'Formats',
@@ -32,6 +32,12 @@ const allTabs = [
     help: 'Static ad formats: reusable structures for image ads (a Notes app screenshot, an offer-first banner…), each with its copy slots, the variants it can be made in (text, with the product, with a person), rules and example ads. Copy is written in each shoot, for its product, and Kanvas makes the ads.'
   },
   {
+    label: 'B-roll',
+    value: 'broll',
+    icon: 'i-lucide-film',
+    help: 'B-roll that outlives its shoot: every Live shoot\'s b-roll goes into its product\'s library, or the general one when the product isn\'t in it, so later shoots can use it instead of filming it again.'
+  },
+  {
     label: 'Treatments',
     value: 'treatments',
     icon: 'i-lucide-wand-sparkles',
@@ -40,7 +46,7 @@ const allTabs = [
 ]
 // treatments are how a creator's videos are cut, and static formats aren't shared with partners
 // yet: a brand account has neither
-const tabs = isPublisher.value ? allTabs.filter(t => t.value !== 'treatments' && t.value !== 'statics') : allTabs
+const tabs = isPublisher.value ? allTabs.filter(t => t.value !== 'treatments' && t.value !== 'statics' && t.value !== 'broll') : allTabs
 
 // Hooks has two views: the hook scripts, and the types they're tagged with
 const hookViews = [
@@ -118,6 +124,7 @@ const hookView = computed({
       <LibraryCtas v-else-if="tab === 'ctas'" />
       <LibraryFormats v-else-if="tab === 'formats'" />
       <LibraryStatics v-else-if="tab === 'statics'" />
+      <LibraryBroll v-else-if="tab === 'broll'" />
       <LibraryTreatments v-else />
     </template>
   </UDashboardPanel>

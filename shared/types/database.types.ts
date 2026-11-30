@@ -491,6 +491,104 @@ export type Database = {
           },
         ]
       }
+      broll_library: {
+        Row: {
+          any_channel: boolean
+          archived: boolean
+          channel_id: string | null
+          content_hash: string | null
+          created_at: string
+          created_by: string | null
+          description: string
+          duration: number | null
+          edit_version: string | null
+          edited_path: string
+          feature_ids: string[]
+          id: string
+          org_id: string
+          product_id: string | null
+          product_visible: boolean
+          raw_path: string | null
+          sections: string[]
+          source_shoot_id: string | null
+          source_shot_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          any_channel?: boolean
+          archived?: boolean
+          channel_id?: string | null
+          content_hash?: string | null
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          duration?: number | null
+          edit_version?: string | null
+          edited_path: string
+          feature_ids?: string[]
+          id?: string
+          org_id?: string
+          product_id?: string | null
+          product_visible?: boolean
+          raw_path?: string | null
+          sections?: string[]
+          source_shoot_id?: string | null
+          source_shot_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          any_channel?: boolean
+          archived?: boolean
+          channel_id?: string | null
+          content_hash?: string | null
+          created_at?: string
+          created_by?: string | null
+          description?: string
+          duration?: number | null
+          edit_version?: string | null
+          edited_path?: string
+          feature_ids?: string[]
+          id?: string
+          org_id?: string
+          product_id?: string | null
+          product_visible?: boolean
+          raw_path?: string | null
+          sections?: string[]
+          source_shoot_id?: string | null
+          source_shot_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "broll_library_channel_id_fkey"
+            columns: ["org_id", "channel_id"]
+            isOneToOne: false
+            referencedRelation: "channels"
+            referencedColumns: ["org_id", "id"]
+          },
+          {
+            foreignKeyName: "broll_library_org_id_fkey"
+            columns: ["org_id"]
+            isOneToOne: false
+            referencedRelation: "orgs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "broll_library_product_id_fkey"
+            columns: ["org_id", "product_id"]
+            isOneToOne: false
+            referencedRelation: "products"
+            referencedColumns: ["org_id", "id"]
+          },
+          {
+            foreignKeyName: "broll_library_source_shoot_id_fkey"
+            columns: ["org_id", "source_shoot_id"]
+            isOneToOne: false
+            referencedRelation: "shoots"
+            referencedColumns: ["org_id", "id"]
+          },
+        ]
+      }
       broll_shots: {
         Row: {
           beat: string
@@ -503,6 +601,7 @@ export type Database = {
           format_id: string | null
           id: string
           org_id: string
+          product_visible: boolean
           shoot_id: string
           same_as: string | null
           sort_order: number
@@ -520,6 +619,7 @@ export type Database = {
           format_id?: string | null
           id?: string
           org_id?: string
+          product_visible?: boolean
           shoot_id: string
           same_as?: string | null
           sort_order?: number
@@ -537,6 +637,7 @@ export type Database = {
           format_id?: string | null
           id?: string
           org_id?: string
+          product_visible?: boolean
           shoot_id?: string
           same_as?: string | null
           sort_order?: number

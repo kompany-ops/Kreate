@@ -222,3 +222,32 @@ export async function dropboxEnsureFolder(folder: string) {
     if (!JSON.stringify((error as { data?: unknown }).data ?? '').includes('conflict')) throw error
   })
 }
+
+/** The Kreate Dropbox folder, as a full path (what relative paths are under). */
+export async function dropboxRoot(): Promise<string> {
+  return (await getAccess()).root
+}
+
+/**
+ * Copy a file to another spot (both relative to the root), inside Dropbox: nothing is downloaded.
+ * When something's already there (an earlier run) it's kept. Gives the path in Dropbox's case and
+ * the file's content hash.
+ */
+export async function dropboxCopyFile(from: string, to: string): Promise<{ path: string, contentHash: string | null }> {
+  const { root } = await getAccess()
+  type Meta = { path_display?: string, content_hash?: string }
+  const call = <T>(route: string, body: object) => withRetries(token => $fetch<T>(`https://api.dropboxapi.com/2/files/${route}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body
+  }))
+  const target = `${root}/${to}`
+  try {
+    const { metadata } = await call<{ metadata: Meta }>('copy_v2', { from_path: `${root}/${from}`, to_path: target, autorename: false })
+    return { path: metadata.path_display ?? target, contentHash: metadata.content_hash ?? null }
+  } catch (error) {
+    if (!JSON.stringify((error as { data?: unknown }).data ?? '').includes('conflict')) throw error
+    const metadata = await call<Meta>('get_metadata', { path: target })
+    return { path: metadata.path_display ?? target, contentHash: metadata.content_hash ?? null }
+  }
+}

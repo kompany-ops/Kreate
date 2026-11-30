@@ -28,7 +28,35 @@ async function loadLatest() {
   const { data } = await db.from('shoot_manifests').select('version, created_at, data').eq('shoot_id', shoot.value.id).order('version', { ascending: false }).limit(1).maybeSingle()
   latest.value = data ? { ...data, data: data.data as unknown as Manifest } : null
 }
-onMounted(loadLatest)
+
+// --- the b-roll libraries -----------------------------------------------------------------------
+// A Live shoot's b-roll goes into its product's library (or the general one), so later shoots can
+// use it (shared/utils/brollLibrary.ts). It's done as the shoot goes Live; a shoot that went Live
+// before the libraries (or whose copying failed) gets a button.
+const inLibrary = ref<number | null>(null)
+async function loadLibraryCount() {
+  const { count } = await db.from('broll_library').select('id', { count: 'exact', head: true }).eq('source_shoot_id', shoot.value.id)
+  inLibrary.value = count ?? 0
+}
+const hasBroll = computed(() => !!latest.value?.data.clips?.some(clip => clip.kind === 'broll'))
+const addingToLibrary = ref(false)
+async function addToLibrary(manifest: Pick<Manifest, 'clips'> | undefined = latest.value?.data) {
+  if (!manifest || !manifest.clips.some(clip => clip.kind === 'broll')) return
+  addingToLibrary.value = true
+  try {
+    const added = await addShootBrollToLibrary(db, props.bundle, manifest)
+    inLibrary.value = added
+    toast.add({ title: `${added} b-roll clip${added === 1 ? '' : 's'} in the library`, description: 'Later shoots of this product can use them (the general library for clips without the product in them).', color: 'success', icon: 'i-lucide-library' })
+  } catch (error) {
+    toast.add({ title: 'Couldn\'t add the b-roll to the library', description: `${(error as Error).message || 'Dropbox didn\'t answer'}. Try again from the shoot page.`, color: 'warning', icon: 'i-lucide-library' })
+  } finally {
+    addingToLibrary.value = false
+  }
+}
+onMounted(async () => {
+  await loadLatest()
+  if (shoot.value.status === 'edited') await loadLibraryCount()
+})
 
 /** The shoot as Klip was given it: the treatments it was told to make, even if the Library's changed since. */
 const handedOff = computed(() => {
@@ -157,6 +185,7 @@ async function goLive(override = false) {
   }))) return
   saving.value = true
   const version = (latest.value?.version ?? 0) + 1
+  let built = null as Manifest | null
   const ok = await run(async () => {
     const generatedAt = new Date().toISOString()
     const manifest = await withStaticLinks(db, buildManifest(handedOff.value, klip, {
@@ -166,6 +195,7 @@ async function goLive(override = false) {
       stills,
       overridden: result.value!.ok ? undefined : result.value!.problems
     }))
+    built = manifest
     await writeLiveFiles(base.value, shoot.value.code, manifest)
     must(await db.from('shoot_manifests').insert({ shoot_id: shoot.value.id, version, data: manifest as unknown as Json }))
     must(await db.from('shoots').update({ status: 'edited' }).eq('id', shoot.value.id).eq('status', 'editing'))
@@ -175,6 +205,8 @@ async function goLive(override = false) {
   result.value = null
   await loadLatest()
   emit('changed')
+  // its b-roll goes in the library (the shoot is Live either way)
+  if (built) await addToLibrary(built)
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -264,4 +296,13 @@ defineExpose({ startEditing, backToFilmed, check, goLive, starting, checking, sa
       </UAlert>
     </template>
   </UCard>
+  <UAlert
+    v-else-if="shoot.status === 'edited' && inLibrary === 0 && hasBroll"
+    color="neutral"
+    variant="subtle"
+    icon="i-lucide-library"
+    title="This shoot's b-roll isn't in the library yet"
+    description="Add it so later shoots of this product can use it instead of filming it again. Clips without the product in them go to the general library."
+    :actions="[{ label: 'Add to the library', icon: 'i-lucide-plus', loading: addingToLibrary, onClick: () => addToLibrary() }]"
+  />
 </template>
