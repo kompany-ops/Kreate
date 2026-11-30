@@ -366,14 +366,14 @@ export function registerShootTools(kit: ShootToolKit) {
         hook_type: z.string().max(80).optional().describe('A hook type name from get_workspace'),
         other_wordings: wordingsArg
       })).max(20).optional().describe('Hooks written just for this shoot'),
-      new_ctas: z.array(z.object({ script: z.string().min(1).max(500), mode: z.enum(['sync', 'vo']).describe('sync: said on camera; vo: voiceover over footage'), other_wordings: wordingsArg })).max(20).optional()
+      new_ctas: z.array(z.object({ script: z.string().min(1).max(500), mode: z.literal('sync').optional().describe('Always sync: a CTA is said on camera'), other_wordings: wordingsArg })).max(20).optional()
         .describe('CTAs written just for this shoot'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
   }, guarded(async (input: {
     shoot: string, hook_ids?: string[], vo_ids?: string[], cta_ids?: string[],
-    new_hooks?: { script: string, caption?: string, filming_notes?: string, hook_type?: string, other_wordings?: string[] }[], new_ctas?: { script: string, mode: 'sync' | 'vo', other_wordings?: string[] }[], organisation?: string
+    new_hooks?: { script: string, caption?: string, filming_notes?: string, hook_type?: string, other_wordings?: string[] }[], new_ctas?: { script: string, mode?: 'sync', other_wordings?: string[] }[], organisation?: string
   }, org, db) => {
     const bundle = await loadShoot(db, input.shoot)
     requireDraft(bundle, 'its shot list')
@@ -405,7 +405,7 @@ export function registerShootTools(kit: ShootToolKit) {
     if (input.new_ctas?.length) {
       ctas.push(...list(await db.from('cta_templates').insert(input.new_ctas.map(cta => ({
         script: cta.script.trim(),
-        mode: cta.mode,
+        mode: 'sync',
         est_seconds: estimateSeconds(cta.script, wps) || null,
         shoot_id: bundle.shoot.id
       }))).select('*')))
@@ -633,7 +633,7 @@ export function registerShootTools(kit: ShootToolKit) {
     return {
       formatId: format.id,
       code: format.code,
-      beats: format.beats.filter(beat => beatShow(format, beat) === 'broll'),
+      beats: brollBeats(format),
       suggestions: parseBeatSuggestions(format.beat_broll)
     }
   }

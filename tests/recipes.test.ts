@@ -72,34 +72,36 @@ describe('buildRecipes', () => {
     expect(recipe!.vo.beats[0]!.broll.at(-1)).toBe('nix/b-roll/general/g1.mp4')
   })
 
-  it('repeats a clip only as a last resort, later in the video and never back to back', () => {
+  it('never plays a clip twice in a video: when the clips run out, the speaker takes over', () => {
     const [recipe] = buildRecipes(manifest([
       take('hook', 'H01', 'joe', 'nix'),
       ...vo('V01', 'joe', 'nix', [['problem', 9], ['product', 3]]),
       take('cta', 'C01', 'joe', 'nix'),
       clip('nix', 'problem', 'p1', 2), clip('nix', 'problem', 'p2', 2), clip('nix', 'general', 'g1', 3)
     ]))
-    expect(recipe).toBeDefined()
-    const all = recipe!.vo.beats.flatMap(beat => beat.broll)
-    // every clip (the beat's own, then the product shot) once before any comes back
-    expect(new Set(all.slice(0, 3)).size).toBe(3)
-    expect(all[2]).toBe('nix/b-roll/general/g1.mp4')
-    // never the same clip twice in a row, across beats too
-    all.slice(1).forEach((file, index) => expect(file).not.toBe(all[index]))
+    const [problem, product] = recipe!.vo.beats
+    // the beat's own clips, then the product shot, each once; the speaker from 7s to the end
+    expect(problem!.broll).toHaveLength(3)
+    expect(problem!.broll[2]).toBe('nix/b-roll/general/g1.mp4')
+    expect(problem!.speaker_from).toBe(7)
+    // nothing left for the next beat: the speaker throughout
+    expect(product!.broll).toEqual([])
+    expect(product!.speaker_from).toBe(0)
+    const all = recipeBroll(recipe!)
+    expect(new Set(all).size).toBe(all.length)
   })
 
-  it('brings back the clip played longest ago when one has to repeat', () => {
-    const [recipe] = buildRecipes(manifest([
+  it('shows the speaker throughout a beat its clips cover less than half of, and holds the last frame over a tiny gap', () => {
+    const recipeFor = (seconds: number) => buildRecipes(manifest([
       take('hook', 'H01', 'joe', 'nix'),
-      ...vo('V01', 'joe', 'nix', [['problem', 13]]),
+      ...vo('V01', 'joe', 'nix', [['problem', seconds]]),
       take('cta', 'C01', 'joe', 'nix'),
       clip('nix', 'problem', 'p1', 2), clip('nix', 'problem', 'p2', 2), clip('nix', 'problem', 'p3', 2)
-    ]))
-    const all = recipe!.vo.beats[0]!.broll
-    // three clips, then the same three in the same order: each repeat as far from itself as it can be
-    expect(all).toHaveLength(7)
-    expect(all.slice(3, 6)).toEqual(all.slice(0, 3))
-    expect(all[6]).toBe(all[0])
+    ]))[0]!.vo.beats[0]!
+    expect(recipeFor(13)).toMatchObject({ broll: [], speaker_from: 0 })
+    expect(recipeFor(6.3).broll).toHaveLength(3)
+    expect(recipeFor(6.3).speaker_from).toBeNull()
+    expect(recipeFor(5).speaker_from).toBeNull()
   })
 
   it('says how the b-roll of a batch repeats', () => {
@@ -111,17 +113,30 @@ describe('buildRecipes', () => {
     ]))
     const repeats = brollRepeats(recipes)
     expect(repeats.videos).toBe(recipes.length)
-    expect(repeats.within).toBe(0)
+    expect(repeats.speaker).toBe(0)
     expect(repeats.clips).toBe(2)
     expect(repeats.most).toBeGreaterThan(1)
-    expect(brollRepeats([])).toEqual({ videos: 0, clips: 0, within: 0, shared: 0, most: 0 })
+    expect(brollRepeats([])).toEqual({ videos: 0, clips: 0, speaker: 0, shared: 0, most: 0 })
   })
 
-  it('drops a recipe whose beat could only be covered by a clip back to back', () => {
-    expect(buildRecipes(manifest([
-      take('hook', 'H01', 'joe', 'nix'), ...vo('V01', 'joe', 'nix', [['problem', 5]]), take('cta', 'C01', 'joe', 'nix'),
+  it('never cuts to the speaker on a take sent as sound only', () => {
+    const [recipe] = buildRecipes(manifest([
+      take('hook', 'H01', 'joe', 'nix'),
+      ...vo('V01', 'joe', 'nix', [['problem', 9]]).map(t => ({ ...t, audio_only: true as const })),
+      take('cta', 'C01', 'joe', 'nix'),
+      clip('nix', 'problem', 'p1', 2), clip('nix', 'problem', 'p2', 2)
+    ]))
+    expect(recipe!.vo.beats[0]).toMatchObject({ speaker_from: null })
+    expect(recipe!.vo.beats[0]!.broll).toHaveLength(2)
+  })
+
+  it('keeps a recipe its b-roll can only part cover, with the speaker for the rest', () => {
+    const recipes = buildRecipes(manifest([
+      take('hook', 'H01', 'joe', 'nix'), ...vo('V01', 'joe', 'nix', [['problem', 3.5]]), take('cta', 'C01', 'joe', 'nix'),
       clip('nix', 'problem', 'p1', 2)
-    ]))).toEqual([])
+    ]))
+    expect(recipes).toHaveLength(1)
+    expect(recipes[0]!.vo.beats[0]).toMatchObject({ broll: ['nix/b-roll/problem/p1.mp4'], speaker_from: 2 })
   })
 
   it('uses feature b-roll only under VOs about that feature, and generic b-roll under any', () => {
@@ -297,6 +312,24 @@ describe('wordings and standalone VOs', () => {
     expect(chooseBatch(recipes, { size: 2 })).toHaveLength(2)
   })
 
+  it('lays only the VO over b-roll for Over b-roll: a standalone VO’s own hook and CTA play their take (manifest 16)', () => {
+    const standalone = { standalone: true, format: 'F13', show: 'face' as const }
+    const m = withShoot([
+      wording('V02', 'joe', 'hook', 1, standalone), wording('V02', 'joe', 'problem', 1, standalone), wording('V02', 'joe', 'cta', 1, standalone),
+      ...nixBroll
+    ], { wording_variations: 0 })
+    m.plan = { ...m.plan, treatments: [{ name: 'Over b-roll', slug: 'over-b-roll', kind: 'layout', placement: 'vo', needs: [], component: 'layout', settings: { show: 'broll' }, parts: [] }] } as unknown as Manifest['plan']
+    m.schema_version = 16
+    const recipes = buildRecipes(m)
+    // the untreated version is face to camera throughout
+    expect(recipes.find(recipe => !recipe.treatment)!.vo.beats[0]).toMatchObject({ show: 'face', broll: [] })
+    const over = recipes.find(recipe => recipe.treatment?.slug === 'over-b-roll')!
+    expect(over.vo.beats[0]!.show).toBe('broll')
+    expect(over.vo.beats[0]!.broll.length).toBeGreaterThan(0)
+    expect(over.hook).toMatchObject({ show: 'face', broll: [] })
+    expect(over.cta).toMatchObject({ mode: 'sync', broll: [] })
+  })
+
   it('gives a beat shown face to camera no b-roll', () => {
     const [recipe] = buildRecipes(manifest([
       take('hook', 'H01', 'joe', 'nix'), take('cta', 'C01', 'joe', 'nix'),
@@ -361,15 +394,19 @@ describe('treatments', () => {
     expect(green.id).toBe(`${plain.id}_greenscreen`)
   })
 
-  it('leaves out a greenscreen version the channel’s b-roll can’t cover', () => {
-    // one 4s clip: enough for the b-roll beat, but not for the face beat before it as well
+  it('shows the speaker full frame where greenscreen runs out of b-roll, and leaves out a version with none', () => {
+    // one 4s clip: it covers the face beat, then nothing is left for the b-roll beat
     const little = [
       take('hook', 'H01', 'joe', 'nix'),
       ...vo('V01', 'joe', 'nix', [['intro', 3], ['problem', 3]]).map(t => t.beat === 'intro' ? { ...t, show: 'face' as const } : t),
       take('cta', 'C01', 'joe', 'nix'), clip('nix', 'problem', 'p1', 4)
     ]
     const recipes = buildRecipes(withTreatments(little, [treatment('Greenscreen', 'footage', ['speaker_video'])]))
-    expect(recipes.map(recipe => recipe.treatment?.slug ?? null)).toEqual([null])
+    const green = recipes.find(recipe => recipe.treatment?.slug === 'greenscreen')!
+    expect(green.vo.beats[0]).toMatchObject({ broll: ['nix/b-roll/problem/p1.mp4'], speaker_from: null })
+    expect(green.vo.beats[1]).toMatchObject({ broll: [], speaker_from: 0 })
+    const none = little.filter(entry => entry.kind !== 'broll')
+    expect(buildRecipes(withTreatments(none, [treatment('Greenscreen', 'footage', ['speaker_video'])])).map(recipe => recipe.treatment?.slug ?? null)).toEqual([null])
   })
 
   it('combines treatments on different sections by itself (manifest 15), one per section, never the whole-video ones', () => {

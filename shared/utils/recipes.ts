@@ -24,7 +24,7 @@
 // Treatments (the Library's, the ones that are on): every recipe also gets one version per
 // treatment that applies to it, alongside the untreated one (one treatment per version). A layout
 // treatment (face to camera, over b-roll) re-lays the VO's beats (and a standalone VO's own hook
-// and CTA) and is skipped where it changes nothing or the b-roll can't cover it; Library hooks
+// and CTA) and is skipped where it changes nothing (the speaker shows where b-roll runs out); Library hooks
 // and CTAs keep their own mode. Other treatments apply when the recipe has what they need: the
 // speaker's video (every take filmed), the shoot's {{offer}}, and the ingredients Klip makes for
 // the treatment's component (a cut-out, retro captions, a search query, placed text) on every take
@@ -53,6 +53,10 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
 
 /**
  * recipes.json's version.
+ * 5 (2026-11-30): b-roll never repeats in a video. Each part played over b-roll (`hook`, every beat,
+ * `cta`) carries `speaker_from`: the second into the part where its b-roll runs out and the speaker's
+ * take shows full frame, no treatment on it, to the end of the part (0: the whole part; null: the
+ * b-roll covers it).
  * 4: `hook` and `cta` carry `option`, which wording of a Library hook or CTA it is (1 = the line;
  * 2, 3… its other wordings, a take each: `<code>-<option>`); IDs name it the same way.
  * (4, 2026-11-27, same shape: a greenscreen or picture-in-picture version carries b-roll under every
@@ -63,10 +67,12 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
  * version's files, and its `treatment` drops `sidecar` and `applies_to` (docs/contract.md §7).
  * 2: treated versions, with files swapped for Klip's treated copies.
  */
-export const RECIPES_SCHEMA_VERSION = 4
+export const RECIPES_SCHEMA_VERSION = 5
 
 /** the manifest schema from which treatments on different sections are combined automatically */
 export const AUTO_COMBINATIONS_FROM = 15
+/** the manifest schema from which a layout re-lays only the VO's beats, never a standalone VO's own hook and CTA */
+export const FOOTAGE_AGNOSTIC_FROM = 16
 
 export interface RecipeBeat {
   beat: string
@@ -87,6 +93,8 @@ export interface RecipeBeat {
   duration: number
   /** b-roll under it, in order: their combined length covers the beat (none for a face beat) */
   broll: string[]
+  /** where the b-roll runs out: the speaker's take, full frame, from this second to the end (null: covered) */
+  speaker_from: number | null
 }
 
 export interface Recipe {
@@ -103,11 +111,11 @@ export interface Recipe {
    * The opening. A standalone VO's is its hook beat (`take` says which wording), shown face or over
    * b-roll; a Library hook is always on camera.
    */
-  hook: { code: string, option: number, person: string, item_id: string, take: string | null, file: string, blocks: TakeBlocks | null, klip_text: TakeText | null, duration: number, hook_type: string | null, show: BeatShow, broll: string[], text: string | null }
+  hook: { code: string, option: number, person: string, item_id: string, take: string | null, file: string, blocks: TakeBlocks | null, klip_text: TakeText | null, duration: number, hook_type: string | null, show: BeatShow, broll: string[], speaker_from: number | null, text: string | null }
   /** item_id: the VO's item (a mixed VO's items joined with +); item_ids: each one. A standalone VO's beats are its middle ones. */
   vo: { code: string, item_id: string, item_ids: string[], format: string | null, beats: RecipeBeat[] }
   /** The close. A standalone VO's is its CTA beat (mode sync when shown face, vo over b-roll, or screen / voice_note). */
-  cta: { code: string, option: number, person: string, item_id: string, take: string | null, mode: string | null, file: string, blocks: TakeBlocks | null, klip_text: TakeText | null, duration: number, broll: string[], text: string | null }
+  cta: { code: string, option: number, person: string, item_id: string, take: string | null, mode: string | null, file: string, blocks: TakeBlocks | null, klip_text: TakeText | null, duration: number, broll: string[], speaker_from: number | null, text: string | null }
   /** the treatment this version carries (null = untreated): the renderer composes it from the takes' blocks */
   treatment: RecipeTreatment | null
 }
@@ -155,57 +163,44 @@ export function hash(text: string): number {
 }
 const shortHash = (text: string) => hash(text).toString(16).padStart(8, '0')
 
-/**
- * The b-roll one video has played so far: how often each clip, when each was last played (the
- * count of clips played before it), and the clip just before (null after a beat with none).
- */
+/** The b-roll one video has played so far: a clip is never played twice in a video. */
 export interface BrollState {
   uses: Map<string, number>
-  last: string | null
-  playedAt?: Map<string, number>
-  clock?: number
+}
+
+/** a shortfall shorter than this is covered by the last clip holding its last frame, not a cut to the speaker */
+export const SPEAKER_MIN_SECONDS = 0.5
+
+/** What plays under a part: its clips, and where the speaker takes over when they run out (null: they cover it). */
+export interface BrollCover {
+  files: string[]
+  speakerFrom: number | null
 }
 
 /**
  * Fill `duration` seconds from `own` (the beat's clips), then `extra` (product shots), then `rest`
- * (the channel's other b-roll), clip by clip. Each pick is the clip used least in the video so far
- * (fresh clips first, so a clip from another beat comes before any repeat), the beat's own before
- * product shots before the rest, then a fixed order for this recipe. A clip comes back only when every clip there
- * has been played (the last resort), never straight after itself, and then the one played longest
- * ago, so repeats sit as far apart as they can. Null when it can't be covered (no clip but the one
- * just played).
+ * (the channel's other b-roll), clip by clip, in a fixed order for this recipe, from clips the video
+ * hasn't played yet: a clip never plays twice in one video (Joe, 2026-11-30). When they run out the
+ * speaker's take shows, full frame, for the rest of the part (`speakerFrom`, the second it starts);
+ * when they'd cover less than half of it, the whole part is the speaker and its clips stay unused.
+ * A take sent as sound only (`speaker` false) has no speaker to cut to: it plays what clips there are.
  */
-function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = []): string[] | null {
+function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = [], speaker = true): BrollCover {
   const order = (clips: BrollClip[]) => [...clips].sort((a, b) => hash(`${seed}|${a.file}`) - hash(`${seed}|${b.file}`))
   const files = new Set<string>()
-  const pool = [...order(own), ...order(extra), ...order(rest)].filter(clip => (clip.duration ?? 0) > 0 && !files.has(clip.file) && !!files.add(clip.file))
-  const uses = new Map(state.uses)
-  const playedAt = new Map(state.playedAt)
-  let clock = state.clock ?? 0
+  const pool = [...order(own), ...order(extra), ...order(rest)]
+    .filter(clip => (clip.duration ?? 0) > 0 && !state.uses.has(clip.file) && !files.has(clip.file) && !!files.add(clip.file))
   const picks: BrollClip[] = []
   let covered = 0
-  let previous = state.last
-  const ago = (clip: BrollClip) => playedAt.get(clip.file) ?? -1
-  while (covered < duration) {
-    let best: BrollClip | null = null
-    for (const clip of pool) {
-      if (clip.file === previous) continue
-      const used = uses.get(clip.file) ?? 0
-      const bestUsed = best ? uses.get(best.file) ?? 0 : 0
-      if (!best || used < bestUsed || (used === bestUsed && used > 0 && ago(clip) < ago(best))) best = clip
-    }
-    if (!best) return null
-    picks.push(best)
-    covered += best.duration!
-    uses.set(best.file, (uses.get(best.file) ?? 0) + 1)
-    playedAt.set(best.file, clock++)
-    previous = best.file
+  for (const clip of pool) {
+    if (covered >= duration) break
+    picks.push(clip)
+    covered += clip.duration!
   }
-  state.uses = uses
-  state.playedAt = playedAt
-  state.clock = clock
-  state.last = previous
-  return picks.map(clip => clip.file)
+  if (speaker && covered < duration / 2) return { files: [], speakerFrom: 0 }
+  for (const clip of picks) state.uses.set(clip.file, 1)
+  const short = speaker ? duration - covered : 0
+  return { files: picks.map(clip => clip.file), speakerFrom: short >= SPEAKER_MIN_SECONDS ? Math.round(covered * 1000) / 1000 : null }
 }
 
 /** The most combinations worked out for one VO, before picking the shoot's number of them. */
@@ -351,9 +346,11 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
       const ctaChoices = standalone ? [ownCta!] : ctas.filter(cta => !first.ctas || first.ctas.includes(cta.code))
       // how each take is shown as filmed (older manifests: face or b-roll)
       const shownAs = (take: TakeClip): BeatShow => take.show ?? 'broll'
-      // the takes a layout treatment re-lays: the VO's face and b-roll beats, and a standalone VO's
-      // own hook and CTA when they're face or b-roll (messages on screen and voice notes stay as they are)
-      const laidOut = (standalone ? [ownHook!, ...body, ownCta!] : body).filter(take => shownAs(take) === 'face' || shownAs(take) === 'broll')
+      // the takes a layout treatment re-lays: the VO's face and b-roll beats (messages on screen and
+      // voice notes stay as they are). Older manifests: a standalone VO's own hook and CTA too; from
+      // FOOTAGE_AGNOSTIC_FROM they always play their own take
+      const laidOut = (standalone && (manifest.schema_version ?? 0) < FOOTAGE_AGNOSTIC_FROM ? [ownHook!, ...body, ownCta!] : body)
+        .filter(take => shownAs(take) === 'face' || shownAs(take) === 'broll')
       const speakerVideo = laidOut.length > 0 && laidOut.every(take => isVideoFile(take.file))
       /** does a treatment (other than a layout; a combination: every part) apply to this version? */
       const meets = (treatment: RecipeTreatment) => treatment.needs.every(need =>
@@ -393,49 +390,29 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
           for (let variation = 0; variation < brollVariations; variation++) {
             // the first selection keeps the seed recipes always had, so their IDs don't change
             const seed = variation ? `${base}|v${variation}` : base
-            const played: BrollState = { uses: new Map(), last: null }
-            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, channelBroll)
+            const played: BrollState = { uses: new Map() }
+            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, channelBroll, !take.audio_only)
+            const none: BrollCover = { files: [], speakerFrom: null }
             const sectionOf = (name: string) => channelBroll.filter(clip => clip.section === slugify(name))
 
             // a standalone hook shown over b-roll is covered like a beat
-            let hookBroll: string[] = []
-            if (standalone && showOf(hook) === 'broll') {
-              const files = cover(hook, sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
-              if (!files) break
-              hookBroll = files
-            }
+            const hookCover = standalone && showOf(hook) === 'broll' ? cover(hook, sectionOf(HOOK_BEAT), productShots, HOOK_BEAT) : none
+            const hookBroll = hookCover.files
             const filled: RecipeBeat[] = []
-            let valid = true
             for (const beat of body) {
-              let files: string[] = []
-              // a beat without b-roll sits between: what came before it isn't back to back with what follows
-              if (showOf(beat) !== 'broll') played.last = null
-              if (showOf(beat) === 'broll') {
-                // general product shots top a beat up only when its own clips run short
-                const picked = cover(beat, sectionOf(beat.beat ?? ''), productShots, beat.beat ?? '')
-                if (!picked) {
-                  valid = false
-                  break
-                }
-                files = picked
-              }
+              // general product shots top a beat up only when its own clips run short
+              const beatCover = showOf(beat) === 'broll' ? cover(beat, sectionOf(beat.beat ?? ''), productShots, beat.beat ?? '') : none
               filled.push({
                 beat: beat.beat ?? '', option: beat.option ?? 1, person: beat.person, show: showOf(beat), vo: beat.file,
                 blocks: beat.blocks ?? null, klip_text: beat.text ?? null,
-                text: showOf(beat) === 'screen' ? beat.script : null, duration: beat.duration!, broll: files
+                text: showOf(beat) === 'screen' ? beat.script : null, duration: beat.duration!, broll: beatCover.files, speaker_from: beatCover.speakerFrom
               })
             }
-            if (!valid) break
             // a VO CTA (or a standalone CTA shown over b-roll) plays over b-roll, product shots first
             const ctaShow = showOf(cta)
             const ctaMode = standalone ? (ctaShow === 'face' ? 'sync' : ctaShow === 'broll' ? 'vo' : ctaShow) : cta.mode
-            let ctaBroll: string[] = []
-            if (ctaMode === 'vo') {
-              const others = channelBroll.filter(clip => clip.section !== 'general')
-              const files = cover(cta, productShots, others, 'cta')
-              if (!files) break
-              ctaBroll = files
-            }
+            const ctaCover = ctaMode === 'vo' ? cover(cta, productShots, channelBroll.filter(clip => clip.section !== 'general'), 'cta') : none
+            const ctaBroll = ctaCover.files
             const picks = [...hookBroll, '|', ...filled.flatMap(beat => beat.broll), '|', ...ctaBroll].join(',')
             // the first selection's picks keep the shape they always had, so its ID doesn't change
             const idPicks = hookBroll.length ? picks : [...filled.flatMap(beat => beat.broll), '|', ...ctaBroll].join(',')
@@ -452,13 +429,13 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
               hook: {
                 code: hook.code, option: hook.option ?? 1, person: hook.person, item_id: hook.item_id, take: standalone ? takeKeyOf(hook) : null,
                 file: hook.file, blocks: hook.blocks ?? null, klip_text: hook.text ?? null, duration: hook.duration!, hook_type: hook.hook_type,
-                show: standalone ? showOf(hook) : 'face', broll: hookBroll,
+                show: standalone ? showOf(hook) : 'face', broll: hookBroll, speaker_from: hookCover.speakerFrom,
                 text: standalone && showOf(hook) === 'screen' ? hook.script : null
               },
               vo: { code: first.code, item_id: itemIds.join('+'), item_ids: itemIds, format: first.format, beats: filled },
               cta: {
                 code: cta.code, option: cta.option ?? 1, person: cta.person, item_id: cta.item_id, take: standalone ? takeKeyOf(cta) : null,
-                mode: ctaMode, file: cta.file, blocks: cta.blocks ?? null, klip_text: cta.text ?? null, duration: cta.duration!, broll: ctaBroll,
+                mode: ctaMode, file: cta.file, blocks: cta.blocks ?? null, klip_text: cta.text ?? null, duration: cta.duration!, broll: ctaBroll, speaker_from: ctaCover.speakerFrom,
                 text: standalone && ctaShow === 'screen' ? cta.script : null
               },
               treatment: layoutTreatment
@@ -467,8 +444,8 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
             // the other treatments: a version of the untreated recipe for each that applies, with
             // the same takes (the renderer composes the treatment from the takes' blocks). One that
             // plays b-roll under every take it covers (greenscreen's backdrop, picture-in-picture)
-            // gets b-roll for each of them, picked over the whole video so no clip repeats until
-            // every clip on the channel has played; left out when the channel's b-roll can't cover it.
+            // gets b-roll for each of them, picked over the whole video so no clip plays twice; where
+            // it runs out the speaker shows full frame, untreated. Left out when no take gets any.
             if (!layoutTreatment) {
               for (const treatment of others.filter(treatment => applies(treatment, hook, cta))) {
                 const roles = backdropRoles(treatment)
@@ -476,25 +453,23 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
                   recipes.push({ ...recipe, id: `${recipe.id}_${treatment.slug}`, treatment })
                   continue
                 }
-                const under: BrollState = { uses: new Map(), last: null }
-                const back = (take: TakeClip, role: TakeRole, own: BrollClip[], extra: BrollClip[], key: string): string[] | null => {
-                  if (!roles.includes(roleOf(take, role)) || !take.duration || showOf(take) === 'screen' || showOf(take) === 'voice_note') {
-                    under.last = null
-                    return []
-                  }
-                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, channelBroll)
+                const under: BrollState = { uses: new Map() }
+                const back = (take: TakeClip, role: TakeRole, own: BrollClip[], extra: BrollClip[], key: string): BrollCover => {
+                  if (!roles.includes(roleOf(take, role)) || !take.duration || showOf(take) === 'screen' || showOf(take) === 'voice_note') return none
+                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, channelBroll, !take.audio_only)
                 }
-                const hookFiles = back(hook, 'hook', sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
-                const beatFiles = hookFiles && body.map(beat => back(beat, 'beat', sectionOf(beat.beat ?? ''), productShots, beat.beat ?? ''))
-                const ctaFiles = beatFiles && !beatFiles.includes(null) && back(cta, 'cta', productShots, channelBroll.filter(clip => clip.section !== 'general'), 'cta')
-                if (!hookFiles || !beatFiles || !ctaFiles) continue
+                const hookBack = back(hook, 'hook', sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
+                const beatBacks = body.map(beat => back(beat, 'beat', sectionOf(beat.beat ?? ''), productShots, beat.beat ?? ''))
+                const ctaBack = back(cta, 'cta', productShots, channelBroll.filter(clip => clip.section !== 'general'), 'cta')
+                // nothing to put the speaker over: the version would be the untreated one
+                if (![hookBack, ...beatBacks, ctaBack].some(entry => entry.files.length)) continue
                 recipes.push({
                   ...recipe,
                   id: `${recipe.id}_${treatment.slug}`,
                   treatment,
-                  hook: { ...recipe.hook, broll: hookFiles },
-                  vo: { ...recipe.vo, beats: recipe.vo.beats.map((beat, index) => ({ ...beat, broll: beatFiles[index] ?? [] })) },
-                  cta: { ...recipe.cta, broll: ctaFiles }
+                  hook: { ...recipe.hook, broll: hookBack.files, speaker_from: hookBack.speakerFrom },
+                  vo: { ...recipe.vo, beats: recipe.vo.beats.map((beat, index) => ({ ...beat, broll: beatBacks[index]!.files, speaker_from: beatBacks[index]!.speakerFrom })) },
+                  cta: { ...recipe.cta, broll: ctaBack.files, speaker_from: ctaBack.speakerFrom }
                 })
               }
             }
@@ -589,24 +564,24 @@ export const pairKey = (recipe: Recipe) => `${recipe.hook.item_id}|${recipe.hook
 export const recipeBroll = (recipe: Recipe) => [...recipe.hook.broll, ...recipe.vo.beats.flatMap(beat => beat.broll), ...recipe.cta.broll]
 
 /**
- * How a batch's b-roll repeats: `within`, the videos that play a clip twice (their beats run longer
- * than the clips there: the last resort); `shared`, the clips in more than one video, and `most`,
- * the most videos one clip is in. `videos` play b-roll, `clips` is how many different clips they use.
+ * How a batch's b-roll is shared: `speaker`, the videos whose b-roll runs out somewhere, so the
+ * speaker shows full frame there instead (a clip never plays twice in a video); `shared`, the clips in
+ * more than one video, and `most`, the most videos one clip is in. `videos` play b-roll, `clips` is how
+ * many different clips they use.
  */
 export function brollRepeats(recipes: Recipe[]) {
   const inVideos = new Map<string, number>()
-  let within = 0
+  let speaker = 0
   let videos = 0
   for (const recipe of recipes) {
+    if ([recipe.hook, ...recipe.vo.beats, recipe.cta].some(part => part.speaker_from !== null)) speaker++
     const files = recipeBroll(recipe)
     if (!files.length) continue
     videos++
-    const distinct = new Set(files)
-    if (distinct.size < files.length) within++
-    for (const file of distinct) inVideos.set(file, (inVideos.get(file) ?? 0) + 1)
+    for (const file of new Set(files)) inVideos.set(file, (inVideos.get(file) ?? 0) + 1)
   }
   const counts = [...inVideos.values()]
-  return { videos, clips: counts.length, within, shared: counts.filter(n => n > 1).length, most: Math.max(0, ...counts) }
+  return { videos, clips: counts.length, speaker, shared: counts.filter(n => n > 1).length, most: Math.max(0, ...counts) }
 }
 
 /** What a video is made of, to tell how alike two are. */

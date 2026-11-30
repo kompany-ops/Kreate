@@ -195,6 +195,8 @@ export interface TakeClip extends ClipBase {
   blocks: TakeBlocks | null
   /** text Klip wrote for treatments (a search query, placed text), when they need it */
   text?: TakeText
+  /** sent as sound only (Klip's index): no speaker to cut to where b-roll runs out */
+  audio_only?: true
 }
 
 export interface BrollClip extends ClipBase {
@@ -290,6 +292,7 @@ export function buildManifest(
       raw_file: indexed.raw_file,
       blocks,
       ...(Object.keys(text).length ? { text } : {}),
+      ...(indexed.audio_only ? { audio_only: true as const } : {}),
       duration: indexed.duration ?? null
     })
   }

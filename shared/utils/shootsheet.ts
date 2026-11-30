@@ -123,20 +123,30 @@ export function usedByRecipes(item: Pick<BundleItem, 'kind' | 'channel_id'>, ite
 
 /**
  * How a VO beat is shown:
- * - face: the speaker on camera; broll: their voice over b-roll (layout treatments can switch these);
+ * - face: filmed, the speaker on camera (treatments decide how its footage is used: Over b-roll,
+ *   greenscreen, picture-in-picture);
+ * - broll: their voice over b-roll. Only in manifests from before formats were footage-agnostic
+ *   (Joe, 2026-11-30): a format no longer puts a beat over b-roll, the Over b-roll treatment does;
  * - screen: its text as a message bubble on a phone screen, not filmed (its length is its reading time);
  * - voice_note: a voice-note bubble on that screen, playing the take's sound (filmed like any beat).
- * Set per beat on the format; a standalone format's hook and CTA beats default to face and are
- * never over b-roll, everything else defaults to b-roll.
+ * Set per beat on the format: filmed (face), screen or voice_note.
  */
 export type BeatShow = 'face' | 'broll' | 'screen' | 'voice_note'
 export const BEAT_SHOWS: BeatShow[] = ['face', 'broll', 'screen', 'voice_note']
 export function beatShow(format: Pick<NonNullable<BundleItem['format']>, 'kind' | 'beat_display'> | null | undefined, beat: string): BeatShow {
   const set = format?.beat_display?.[beat]
-  const ends = format?.kind === 'standalone' && (beat === STANDALONE_HOOK_BEAT || beat === STANDALONE_CTA_BEAT)
-  // a hook or CTA is never over b-roll
-  if (BEAT_SHOWS.includes(set as BeatShow) && !(ends && set === 'broll')) return set as BeatShow
-  return ends ? 'face' : 'broll'
+  // formats are footage-agnostic: a filmed beat is on camera, and treatments decide the rest
+  return set === 'screen' || set === 'voice_note' ? set : 'face'
+}
+
+/**
+ * The beats of a format b-roll can go under (the Over b-roll treatment, greenscreen,
+ * picture-in-picture): its filmed VO beats. Never a standalone format's own hook and CTA, which
+ * always play their own take, and never a beat on screen or a voice note.
+ */
+export function brollBeats(format: Pick<NonNullable<BundleItem['format']>, 'kind' | 'beat_display' | 'beats'>): string[] {
+  const ends = format.kind === 'standalone' ? [STANDALONE_HOOK_BEAT, STANDALONE_CTA_BEAT] : []
+  return format.beats.filter(beat => !ends.includes(beat) && beatShow(format, beat) === 'face')
 }
 /** a beat shown on screen is text, not filmed: it has no take */
 export const isFilmed = (show: BeatShow) => show !== 'screen'
@@ -607,106 +617,55 @@ export function brollChannelIds(
 }
 
 /**
- * Why a shoot needs b-roll, in words: the treatments on it that play b-roll (greenscreen,
- * picture-in-picture, the over-b-roll layout), the format beats its VOs show over b-roll, and CTAs
- * said over b-roll. Empty when nothing does: the B-roll tab is greyed out, the checklist leaves
- * b-roll out and the calculator doesn't count it (Joe, 2026-11-30).
+ * Why a shoot needs b-roll: the treatments on it that play b-roll (Over b-roll, greenscreen,
+ * picture-in-picture), by name. Formats are footage-agnostic and hooks and CTAs always play their
+ * own take, so treatments alone decide it (Joe, 2026-11-30). Empty when none does: the B-roll tab
+ * is greyed out, the checklist leaves b-roll out and the calculator doesn't count it.
  */
-export function brollNeeds(bundle: { items: Pick<BundleItem, 'kind' | 'status' | 'code' | 'cta_mode' | 'format'>[], treatments?: BundleTreatment[] }): string[] {
-  const reasons = new Set<string>()
-  for (const treatment of bundle.treatments ?? []) {
-    if (isDrawable(treatment) && needsBroll(treatment)) reasons.add(treatment.name)
-  }
-  for (const item of bundle.items) {
-    if (item.status === 'skipped') continue
-    if (item.kind === 'cta' && item.cta_mode === 'vo') reasons.add(`${item.code} (said over b-roll)`)
-    if (item.kind !== 'body' || !item.format) continue
-    for (const beat of item.format.beats) {
-      if (beatShow(item.format, beat) === 'broll') reasons.add(`${item.format.code} ${beat}`)
-    }
-  }
-  return [...reasons]
+export function brollNeeds(bundle: { treatments?: BundleTreatment[] }): string[] {
+  return [...new Set((bundle.treatments ?? []).filter(treatment => isDrawable(treatment) && needsBroll(treatment)).map(treatment => treatment.name))]
 }
 
 /** About how long one b-roll clip runs, for planning (shots are asked for at under 2s). */
 export const BROLL_CLIP_SECONDS = 1.8
 
 /**
- * Planner warnings: VOs whose b-roll would have to repeat clips. Each VO beat shown over b-roll is
- * covered by its own shots (that beat, on that channel, generic or for the VO's feature) and then
- * the general product shots, a clip about BROLL_CLIP_SECONDS long (each shot filmed `broll_variations`
- * times per channel), then the channel's other b-roll. Repeating a clip is the last resort; this says
- * where a beat would run past its own shots and the product shots, from each beat's script length at
- * the speech pace. With greenscreen or picture-in-picture on, b-roll plays under every VO beat (face
- * beats too; never the hook or CTA): it also says where the channel's b-roll can't cover them all.
+ * Planner warnings: VOs whose b-roll would run out. The treatments that play b-roll (Over b-roll,
+ * greenscreen, picture-in-picture) play it under every VO beat that's filmed (never the hook or
+ * CTA), from the channel's b-roll that can go under the VO (generic, or for its feature): a clip
+ * about BROLL_CLIP_SECONDS long, each shot filmed `broll_variations` times per channel. A clip never
+ * plays twice in a video, so where the VO runs longer than that the speaker shows full frame
+ * instead. This says where, from each beat's script length at the speech pace.
  */
 export function brollShortfalls(
   bundle: Pick<ShootBundle, 'shoot' | 'items' | 'broll' | 'channels'> & Partial<Pick<ShootBundle, 'treatments'>>,
   wordsPerSecond: number
 ): string[] {
-  // the treatments on that play b-roll under the whole video (or part of it), by name
-  const backdrops = (bundle.treatments ?? []).filter(treatment => isDrawable(treatment) && backdropRoles(treatment).length)
-  const backdropNames = [...new Set(backdrops.flatMap(treatment => treatment.parts?.length
-    ? treatment.parts.filter(part => backdropRoles(part).length).map(part => part.name)
-    : [treatment.name]))]
+  const names = brollNeeds(bundle)
+  if (!names.length) return []
+  const named = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
   const scriptOf = (item: ShootBundle['items'][number]) => item.script_override ?? item.script_snapshot ?? ''
   const clipsPerShot = Math.max(1, Number(bundle.shoot.broll_variations) || 1)
   const seconds = (shots: number) => shots * clipsPerShot * BROLL_CLIP_SECONDS
   const round = (value: number) => Math.round(value)
   const warnings: string[] = []
-  const seen = new Set<string>()
+  const checked = new Set<string>()
   for (const item of bundle.items) {
-    if (item.kind !== 'body' || item.status === 'skipped' || !item.channel_id) continue
+    if (item.kind !== 'body' || item.status === 'skipped' || !item.channel_id || !item.format) continue
     const key = `${item.code}|${item.channel_id}`
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (checked.has(key)) continue
+    checked.add(key)
     const shots = bundle.broll.filter(shot => shot.status !== 'skipped'
       && (!shot.feature || shot.feature.slug === (item.feature_slug ?? null))
       && brollChannelIds(bundle, shot).includes(item.channel_id))
-    const general = shots.filter(shot => !shot.format_id).length
-    const short: { beat: string, need: number }[] = []
-    let overBroll = 0
-    for (const beat of parseBeats(item.script_override ?? item.script_snapshot)) {
-      if (beatShow(item.format, beat.beat) !== 'broll') continue
-      const length = estimateSeconds(beat.script, wordsPerSecond)
-      overBroll += length
-      const own = seconds(shots.filter(shot => shot.format_id && slugify(shot.beat) === slugify(beat.beat)).length)
-      if (length > own) short.push({ beat: beat.beat, need: length - own })
-    }
-    const need = short.reduce((total, entry) => total + entry.need, 0)
-    const have = seconds(general)
-    if (!short.length || need <= have) continue
+    const under = brollBeats(item.format)
+    const length = parseBeats(scriptOf(item))
+      .filter(beat => under.includes(beat.beat))
+      .reduce((total, beat) => total + estimateSeconds(beat.script, wordsPerSecond), 0)
+    const have = seconds(shots.length)
+    if (!length || length <= have) continue
     const channel = bundle.channels.find(entry => entry.id === item.channel_id)?.name ?? ''
-    const beats = short.map(entry => entry.beat)
-    const everything = seconds(shots.length)
-    // the channel's other b-roll (other beats' shots) fills in before any clip repeats
-    const beyond = everything >= overBroll ? 'clips filmed for other beats fill in (clips repeat only if those run out too)' : 'clips will repeat'
-    const named = beats.length > 1 ? `${beats.slice(0, -1).join(', ')} and ${beats.at(-1)}` : beats[0]
-    warnings.push(`${item.code}${channel ? ` (${channel})` : ''}: its ${named} beat${beats.length > 1 ? 's need' : ' needs'} about ${round(need)}s of b-roll beyond their own shots, but ${general ? `the ${general} product shot${general === 1 ? '' : 's'} give about ${round(have)}s` : 'there are no product shots'}, so ${beyond}. Plan more shots for ${beats.length > 1 ? 'those beats' : 'that beat'}, or more product shots.`)
-  }
-  // greenscreen and picture-in-picture: b-roll under every VO beat, from every clip on the channel
-  if (backdrops.length) {
-    const checked = new Set<string>()
-    for (const item of bundle.items) {
-      if (item.kind !== 'body' || item.status === 'skipped' || !item.channel_id) continue
-      const key = `${item.code}|${item.channel_id}`
-      if (checked.has(key)) continue
-      checked.add(key)
-      const shots = bundle.broll.filter(shot => shot.status !== 'skipped'
-        && (!shot.feature || shot.feature.slug === (item.feature_slug ?? null))
-        && brollChannelIds(bundle, shot).includes(item.channel_id))
-      // a standalone VO's own hook and CTA beats are a hook and a CTA: no b-roll under them
-      const standalone = item.format?.kind === 'standalone'
-      const length = parseBeats(scriptOf(item))
-        .filter(beat => !(standalone && (beat.beat === STANDALONE_HOOK_BEAT || beat.beat === STANDALONE_CTA_BEAT)))
-        .filter(beat => !['screen', 'voice_note'].includes(beatShow(item.format, beat.beat)))
-        .reduce((total, beat) => total + estimateSeconds(beat.script, wordsPerSecond), 0)
-      const have = seconds(shots.length)
-      if (length <= have) continue
-      const channel = bundle.channels.find(entry => entry.id === item.channel_id)?.name ?? ''
-      const named = backdropNames.length > 1 ? `${backdropNames.slice(0, -1).join(', ')} and ${backdropNames.at(-1)}` : backdropNames[0]
-      warnings.push(`${item.code}${channel ? ` (${channel})` : ''}: ${named} play${backdropNames.length > 1 ? '' : 's'} b-roll under every VO beat, about ${round(length)}s, but its b-roll gives about ${round(have)}s (${shots.length} shot${shots.length === 1 ? '' : 's'}), so clips will repeat in those versions. Plan more b-roll shots, or turn ${backdropNames.length > 1 ? 'them' : 'it'} off for this shoot.`)
-    }
+    warnings.push(`${item.code}${channel ? ` (${channel})` : ''}: ${named} play${names.length > 1 ? '' : 's'} b-roll under every VO beat, about ${round(length)}s, but its b-roll gives about ${round(have)}s (${shots.length} shot${shots.length === 1 ? '' : 's'}), so those versions show the speaker full frame where the b-roll runs out. Plan more b-roll shots, or turn ${names.length > 1 ? 'them' : 'it'} off for this shoot.`)
   }
   return warnings
 }
@@ -984,13 +943,16 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * 8: the plan carries the treatments that are on (shoot sheet 7).
  * 7: VO clips are takes: `option` (which wording of the beat), `show` (face or broll) and, for a
  * standalone hook beat, `hook_type`; the plan follows shoot sheet 6.
+ * 16 (2026-11-30): formats are footage-agnostic: every filmed VO beat is `face`, a CTA is always
+ * `sync`, and the Over b-roll treatment (on the VO only) puts the VO over b-roll; hooks and CTAs,
+ * a standalone VO's own too, always play their own take.
  * 6: hook clips carry `hook_type` (was `angle`); VO clips no longer carry one. 5: VO clips carry
  * `hooks` / `ctas`, the codes they only go with (null = any); the plan carries the shoot's
  * `vo_variations`. 4: b-roll clips no
  * longer carry product_visible. 3: clips carry `feature` (VOs the feature they're about, b-roll its
  * feature folder or null).
  */
-export const MANIFEST_SCHEMA_VERSION = 15
+export const MANIFEST_SCHEMA_VERSION = 16
 
 /**
  * The manifest before the edits are in (spec §14): just the plan, version 0, no clips. Written

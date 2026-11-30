@@ -7,23 +7,20 @@ const { context } = usePreviewContext()
 const { productOptions, productOf, scopeOptions, brandOf } = useRefData()
 const library = useLibrary('cta_templates', { usageKind: 'cta', text: row => row.script })
 
-const mode = ref('all')
 const tag = ref('all')
 /** 'all', 'general' (every product) or a product id: CTAs kept for one product */
 const product = ref('all')
 const productFilter = computed(() => [{ label: 'All products', value: 'all' }, { label: 'General', value: 'general' }, ...productOptions.value])
-const modes = [{ label: 'Sync (on camera)', value: 'sync' }, { label: 'VO over b-roll', value: 'vo' }]
-const modeFilter = [{ label: 'All modes', value: 'all' }, ...modes]
+// a CTA is always said on camera (Joe, 2026-11-30): the VO over b-roll mode is gone
 
 // CTAs written in a shoot stay with that shoot until someone saves them to the product
 const visible = computed(() => library.visible(row =>
   !row.shoot_id
-  && (mode.value === 'all' || row.mode === mode.value)
   && (tag.value === 'all' || row.tags.includes(tag.value))
   && (product.value === 'all' || (product.value === 'general' ? !row.product_id && !row.brand_id : row.product_id === product.value))
 ))
 const pageRows = computed(() => library.paginate(visible.value))
-watch([mode, tag, product], library.resetPage)
+watch([tag, product], library.resetPage)
 
 const open = ref(false)
 const saving = ref(false)
@@ -51,7 +48,7 @@ function edit(row?: Partial<Row<'cta_templates'>>, duplicate = false) {
   Object.assign(form, {
     id: duplicate ? '' : row?.id ?? '',
     script: row?.script ?? '',
-    mode: row?.mode ?? 'sync',
+    mode: 'sync',
     est_seconds: row?.est_seconds ?? undefined,
     tags: [...(row?.tags ?? [])],
     notes: row?.notes ?? '',
@@ -93,7 +90,6 @@ async function save() {
       @create="edit()"
     >
       <USelect v-model="product" :items="productFilter" class="w-44" />
-      <USelect v-model="mode" :items="modeFilter" class="w-44" />
       <USelect v-model="tag" :items="tagOptions(library.rows.value)" class="w-32" />
     </LibraryToolbar>
 
@@ -109,7 +105,6 @@ async function save() {
             <ScriptPreview :text="row.script" />
           </p>
           <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-            <UBadge :label="row.mode === 'sync' ? 'Sync' : 'VO'" :color="row.mode === 'sync' ? 'info' : 'secondary'" variant="subtle" size="sm" />
             <UBadge v-if="row.product_id" :label="`${productOf(row.product_id)?.name ?? 'One product'} only`" icon="i-lucide-package" color="primary" variant="subtle" size="sm" />
             <UBadge v-else-if="row.brand_id" :label="`${brandOf(row.brand_id)?.name ?? 'One brand'} only`" icon="i-lucide-store" color="primary" variant="subtle" size="sm" />
             <UBadge v-for="t in row.tags" :key="t" :label="t" color="neutral" variant="outline" size="sm" />
@@ -119,7 +114,7 @@ async function save() {
             <CreatedBy :by="row.created_by" :at="row.created_at" />          </div>
         </div>
         <LibraryRowActions
-          :share="{ type: 'cta', id: row.id, title: row.mode === 'vo' ? 'CTA · voiceover' : 'CTA · on camera', preview: row.script, path: `/library?tab=ctas&open=${row.id}` }"
+          :share="{ type: 'cta', id: row.id, title: 'CTA', preview: row.script, path: `/library?tab=ctas&open=${row.id}` }"
           noun="CTA"
           :archived="row.archived"
           duplicable
@@ -143,9 +138,6 @@ async function save() {
             <ScriptEditor v-model="form.script" placeholder="Tap the link and try {{product}} today" />
           </UFormField>
           <div class="grid gap-4 sm:grid-cols-2">
-            <UFormField label="Mode" help="Sync is said on camera; VO is recorded as voiceover over b-roll. Any CTA can follow any VO.">
-              <USelect v-model="form.mode" :items="modes" class="w-full" />
-            </UFormField>
             <UFormField label="Estimated seconds">
               <UInput v-model.number="form.est_seconds" type="number" min="0" class="w-full" />
             </UFormField>

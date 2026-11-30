@@ -296,19 +296,19 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
     inputSchema: z.object({
       ctas: z.array(z.object({
         script: z.string().min(1).max(500),
-        mode: z.enum(['sync', 'vo']),
+        mode: z.literal('sync').optional().describe('Always sync: a CTA is said on camera'),
         tags: z.array(z.string().max(40)).max(8).optional()
       })).min(1).max(20),
       product_id: z.string().uuid().optional().describe('Only for this product (from list_brands); leave out for any product'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ ctas, product_id }: { ctas: { script: string, mode: 'sync' | 'vo', tags?: string[] }[], product_id?: string, organisation?: string }, org, db) => {
+  }, guarded(async ({ ctas, product_id }: { ctas: { script: string, mode?: 'sync', tags?: string[] }[], product_id?: string, organisation?: string }, org, db) => {
     const product = await productOrError(db, product_id)
     const wps = await pace(db)
     const added = must(await db.from('cta_templates').insert(ctas.map(cta => ({
       script: cta.script.trim(),
-      mode: cta.mode,
+      mode: 'sync',
       tags: draftTags(cta.tags),
       product_id: product?.id ?? null,
       est_seconds: estimateSeconds(cta.script, wps)
@@ -715,7 +715,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       if (row) card = { id: row.id, title: 'Hook', preview: row.script, path: paths.hook(row.id) }
     } else if (type === 'cta') {
       const row = must(await db.from('cta_templates').select('id, script, mode').eq('id', id).maybeSingle())
-      if (row) card = { id: row.id, title: row.mode === 'vo' ? 'CTA · voiceover' : 'CTA · on camera', preview: row.script, path: paths.cta(row.id) }
+      if (row) card = { id: row.id, title: 'CTA', preview: row.script, path: paths.cta(row.id) }
     } else if (type === 'vo') {
       const row = must(await db.from('body_templates').select('id, title, beats, shoot:shoots(code), format:formats(code)').eq('id', id).maybeSingle())
       const code = (row?.shoot as { code: string } | null)?.code

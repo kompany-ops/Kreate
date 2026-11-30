@@ -10,15 +10,16 @@ import { sha256Hex } from './sha256'
 import { buildStaticPlan, staticPlanHashInput } from './kanvas'
 
 /** The contract version this code implements (docs/contract.md, top line). */
-export const KLIP_CONTRACT_VERSION = 4
+export const KLIP_CONTRACT_VERSION = 5
 /**
  * Index versions Kreate reads. Version 3 only added the spots of a hook's or CTA's other wordings
  * (§3): the index itself is unchanged, so a version 2 index still reads (a Klip that old leaves
  * those takes unedited, and Check edits says so). Version 4 (2026-11-27) only changed what Klip
  * makes (cut-outs of VO beats only: greenscreen and picture-in-picture are on the VO), so 2 and 3
- * still read.
+ * still read. Version 5 (2026-11-30) adds `audio_only` on a take sent as sound only (optional; the
+ * rest is unchanged): Kreate never cuts to the speaker on one, since it has none to show.
  */
-export const KLIP_INDEX_VERSIONS = [2, 3, 4] as const
+export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5] as const
 
 // --- takes and their roles (§3) ----------------------------------------------------------
 
@@ -87,7 +88,6 @@ export function backdropRoles(treatment: TreatmentShape): TakeRole[] {
   return [...new Set(parts.filter(part => BACKDROP_COMPONENTS.includes(part.component)).flatMap(part => scopeOf(placementOf(part))))]
 }
 
-// --- combining treatments by section -------------------------------------------------------
 /**
  * Does a treatment (or a part of a combination) need b-roll filmed? Greenscreen and
  * picture-in-picture play it under the VO, and the over-b-roll layout lays the VO over it.
@@ -98,6 +98,7 @@ export function needsBroll(treatment: { component: string, settings?: unknown, p
     || (part.component === 'layout' && (part.settings as { show?: unknown } | null | undefined)?.show === 'broll'))
 }
 
+// --- combining treatments by section -------------------------------------------------------
 
 /** The part of a video a treatment lands on: the hook, the VO, the CTA, or all of it (video). */
 export type TreatmentSection = 'hook' | 'vo' | 'cta' | 'video'
@@ -189,7 +190,9 @@ const KlipTakeSchema = z.object({
     search_query: z.string().optional(),
     placed_text: z.object({ text: z.string(), x: z.number(), y: z.number() }).optional()
   }).optional(),
-  review: z.object({ needed: z.boolean(), reasons: z.array(z.string()), notes: z.array(z.string()) })
+  review: z.object({ needed: z.boolean(), reasons: z.array(z.string()), notes: z.array(z.string()) }),
+  /** sent as sound only: its clip is captions over a plain backdrop, not the speaker (version 5) */
+  audio_only: z.literal(true).optional()
 })
 
 const KlipBrollSchema = z.object({
@@ -202,7 +205,7 @@ const KlipBrollSchema = z.object({
 })
 
 export const KlipIndexSchema = z.object({
-  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4)]),
+  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
   klip_version: z.string(),
   plan_hash: z.string(),
   shoot: z.string(),

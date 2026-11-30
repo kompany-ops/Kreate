@@ -49,15 +49,10 @@ export function formatBeatColumns(kind: 'modular' | 'standalone', beats: FormatB
     display: asMap<BeatShow>(current?.beat_display),
     broll: parseBeatSuggestions(current?.beat_broll)
   }
-  const ends = (name: string) => standalone && (name === HOOK || name === CTA)
+  // footage-agnostic: a filmed beat is face (the shoot's treatments decide how it's shown)
   const show = (name: string): BeatShow => {
-    const asked = given.get(name)?.show
-    if (ends(name)) {
-      if (asked === 'broll') throw new Error(`A standalone format's ${name} is never over b-roll: use face, screen or voice_note.`)
-      const set = asked ?? was.display[name]
-      return set && set !== 'broll' ? set : 'face'
-    }
-    return asked ?? was.display[name] ?? 'broll'
+    const set = given.get(name)?.show ?? was.display[name]
+    return set === 'screen' || set === 'voice_note' ? set : 'face'
   }
   const pick = (name: string, key: 'guidance' | 'example', old: Record<string, string>) => (given.get(name)?.[key] ?? old[name] ?? '').trim()
   return {

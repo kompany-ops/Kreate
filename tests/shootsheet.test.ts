@@ -183,7 +183,7 @@ describe('buildShootsheet', () => {
     expect(sheet.shoot).toMatchObject({ code: 'S014', date: '2026-10-20', broll_variations: 3, submission_rate: 0.15 })
     expect(sheet.channels[0]).toEqual({ slug: 'topdognix', folder_slug: 'nix', dogs: ['nix'] })
     // a modular format: every beat over b-roll
-    expect(sheet.formats).toEqual([{ ...format, kind: 'modular', beat_display: { problem: 'broll', product: 'broll', result: 'broll' } }])
+    expect(sheet.formats).toEqual([{ ...format, kind: 'modular', beat_display: { problem: 'face', product: 'face', result: 'face' } }])
     // channel first; a VO is recorded beat by beat, a file each in its beat's folder
     expect(sheet.items.map(item => [item.code, 'beats' in item ? item.beats.map(beat => beat.file) : item.file])).toEqual([
       ['C01', 'pawco/calming-chews/shoots/S014/edited/topdognix/ctas/joe/C01'],
@@ -241,7 +241,7 @@ describe('skeleton zip', () => {
     expect(folders).toEqual(expect.arrayContaining([`${shoot}/raw`, `${shoot}/edited`, `${shoot}/renders`]))
     // everything lives in the shoot folder
     expect(folders.every(folder => folder.startsWith(shoot))).toBe(true)
-    expect(JSON.parse(files[`${shoot}/manifest.json`]!)).toEqual({ schema_version: 15, version: 0, plan_hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), generated_at: null, plan: sheet, clips: [] })
+    expect(JSON.parse(files[`${shoot}/manifest.json`]!)).toEqual({ schema_version: 16, version: 0, plan_hash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), generated_at: null, plan: sheet, clips: [] })
   })
 
   it('files b-roll for a product feature a level down in its beat folder', () => {
@@ -295,23 +295,17 @@ describe('brollShortfalls', () => {
   const shot = (beat: string, format_id: string | null, n = 1) => Array.from({ length: n }, () => ({ channel_id: 'c1', format_id, beat, description: '', status: 'planned', feature: null }))
   const bundle = (broll: unknown[]) => ({ shoot: { broll_variations: 1 }, channels: [{ id: 'c1', name: 'wellbymak' }], items: [vo], broll }) as unknown as Parameters<typeof brollShortfalls>[0]
 
-  it('warns when a VO’s b-roll beyond its beats’ own shots needs more than the product shots give', () => {
-    // problem 4s: 3 own shots (5.4s). product 6s: none of its own, so 6s from 2 product shots (3.6s)
-    const [warning] = brollShortfalls(bundle([...shot('problem', 'f1', 3), ...shot('product', null, 2)]), 2.5)
-    expect(warning).toBe('V01 (wellbymak): its product beat needs about 6s of b-roll beyond their own shots, but the 2 product shots give about 4s, so clips will repeat. Plan more shots for that beat, or more product shots.')
+  it('says nothing when no treatment plays b-roll: formats are footage-agnostic', () => {
+    expect(brollShortfalls(bundle([shot('problem', 'f1')[0]]), 2.5)).toEqual([])
   })
-  it('says when clips filmed for other beats fill in before any repeat', () => {
-    // product 6s, problem 4s: 2 product shots (3.6s) short, but 6 shots in all (10.8s) cover both
-    const [warning] = brollShortfalls(bundle([...shot('problem', 'f1', 4), ...shot('product', null, 2)]), 2.5)
-    expect(warning).toContain('clips filmed for other beats fill in (clips repeat only if those run out too)')
-  })
-  it('with greenscreen or picture-in-picture on, warns when the b-roll can’t cover a VO’s whole video', () => {
-    const green = { name: 'Greenscreen', kind: 'footage', placement: 'video', needs: ['speaker_video'], component: 'greenscreen', settings: {}, parts: [] }
+  it('with Over b-roll, greenscreen or picture-in-picture on, warns where the b-roll can’t cover a VO’s beats', () => {
+    const green = { name: 'Greenscreen', kind: 'footage', placement: 'vo', needs: ['speaker_video'], component: 'greenscreen', settings: {}, parts: [] }
+    const over = { name: 'Over b-roll', kind: 'layout', placement: 'vo', needs: [], component: 'layout', settings: { show: 'broll' }, parts: [] }
     const shots = [...shot('problem', 'f1', 3), ...shot('product', null, 1)]
-    expect(brollShortfalls({ ...bundle([...shot('problem', 'f1', 3), ...shot('product', null, 4)]), treatments: [] }, 2.5)).toEqual([])
+    expect(brollShortfalls({ ...bundle([...shot('problem', 'f1', 3), ...shot('product', null, 4)]), treatments: [green] } as Parameters<typeof brollShortfalls>[0], 2.5)).toEqual([])
     // problem 4s + product 6s = 10s (its own hook and CTA beats get none), against 4 shots (about 7s)
-    const warnings = brollShortfalls({ ...bundle(shots), treatments: [green] } as Parameters<typeof brollShortfalls>[0], 2.5)
-    expect(warnings).toContain('V01 (wellbymak): Greenscreen plays b-roll under every VO beat, about 10s, but its b-roll gives about 7s (4 shots), so clips will repeat in those versions. Plan more b-roll shots, or turn it off for this shoot.')
+    const warnings = brollShortfalls({ ...bundle(shots), treatments: [over, green] } as Parameters<typeof brollShortfalls>[0], 2.5)
+    expect(warnings).toEqual(['V01 (wellbymak): Over b-roll and Greenscreen play b-roll under every VO beat, about 10s, but its b-roll gives about 7s (4 shots), so those versions show the speaker full frame where the b-roll runs out. Plan more b-roll shots, or turn them off for this shoot.'])
   })
   it('says nothing when there’s enough, and ignores hook and CTA beats (never over b-roll)', () => {
     expect(brollShortfalls(bundle([...shot('problem', 'f1', 3), ...shot('product', null, 4)]), 2.5)).toEqual([])
@@ -356,7 +350,7 @@ describe('VO takes', () => {
     expect(takeSpot(b, vo, 'problem~2')).toBe('topdognix/vo/joe/problem/V01-2')
     const sheetVo = buildShootsheet(b).items.find(item => item.kind === 'body') as { standalone: boolean, beats: { beat: string, option: number, show: string, file: string }[] }
     expect(sheetVo.standalone).toBe(false)
-    expect(sheetVo.beats.map(beat => `${beat.beat}/${beat.option}/${beat.show}`)).toEqual(['problem/1/broll', 'problem/2/broll', 'product/1/broll', 'result/1/broll'])
+    expect(sheetVo.beats.map(beat => `${beat.beat}/${beat.option}/${beat.show}`)).toEqual(['problem/1/face', 'problem/2/face', 'product/1/face', 'result/1/face'])
     expect(sheetVo.beats[1]!.file).toMatch(/\/problem\/V01-2$/)
   })
 
@@ -365,9 +359,9 @@ describe('VO takes', () => {
     expect(beatShow(standalone, 'hook')).toBe('screen')
     expect(beatShow(standalone, 'cta')).toBe('face')
     expect(beatShow({ kind: 'standalone', beat_display: {} }, 'hook')).toBe('face')
-    expect(beatShow(standalone, 'story')).toBe('broll')
+    expect(beatShow(standalone, 'story')).toBe('face')
     expect(beatShow({ kind: 'modular', beat_display: { problem: 'face' } }, 'problem')).toBe('face')
-    expect(beatShow(null, 'hook')).toBe('broll')
+    expect(beatShow(null, 'hook')).toBe('face')
   })
 })
 
@@ -475,22 +469,14 @@ describe('hook and CTA wordings', () => {
 
 describe('brollNeeds', () => {
   const treatment = (name: string, component: string, settings: unknown = {}) => ({ name, kind: 'footage', placement: 'vo', needs: [], component, settings })
-  const vo = (display: Record<string, string>) => ({
-    kind: 'body' as const, status: 'planned', code: 'V01', cta_mode: null,
-    format: { code: 'F01', cta_modes: ['sync'], beats: Object.keys(display), kind: 'modular', beat_display: display }
-  })
-
-  it('says what needs b-roll: treatments that play it, beats over it, CTAs said over it', () => {
+  it('names the treatments that play b-roll: formats and CTAs never need it', () => {
     expect(brollNeeds({
-      items: [vo({ tip: 'face', why: 'broll' }), { kind: 'cta', status: 'planned', code: 'C02', cta_mode: 'vo', format: null }],
-      treatments: [treatment('Greenscreen', 'greenscreen'), treatment('Search bar', 'search_bar')]
-    })).toEqual(['Greenscreen', 'F01 why', 'C02 (said over b-roll)'])
-    expect(brollNeeds({ items: [], treatments: [treatment('Over b-roll', 'layout', { show: 'broll' })] })).toEqual(['Over b-roll'])
+      treatments: [treatment('Greenscreen', 'greenscreen'), treatment('Search bar', 'search_bar'), treatment('Over b-roll', 'layout', { show: 'broll' })]
+    })).toEqual(['Greenscreen', 'Over b-roll'])
   })
 
   it('is empty when nothing plays b-roll', () => {
     expect(brollNeeds({
-      items: [vo({ tip: 'face', nudge: 'face' }), { ...vo({ why: 'broll' }), status: 'skipped' }],
       treatments: [treatment('Face to camera', 'layout', { show: 'face' }), treatment('Search bar', 'search_bar')]
     })).toEqual([])
   })

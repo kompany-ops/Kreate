@@ -10,15 +10,15 @@ describe('formatBeatColumns', () => {
     expect(columns.beats).toEqual(['problem', 'product'])
     expect(columns.beat_descriptions).toEqual({ problem: 'The pain' })
     expect(columns.beat_examples).toEqual({ product: 'I use {{product}}' })
-    expect(columns.beat_display).toEqual({ problem: 'face', product: 'broll' })
+    expect(columns.beat_display).toEqual({ problem: 'face', product: 'face' })
     expect(columns.beat_broll).toEqual({ product: [{ description: 'Pouring it' }] })
   })
 
-  it('gives a standalone format its hook and cta, on camera, and never over b-roll', () => {
+  it('gives a standalone format its hook and cta, every filmed beat on camera (formats are footage-agnostic)', () => {
     const columns = formatBeatColumns('standalone', [{ beat: 'story' }], null)
     expect(columns.beats).toEqual(['hook', 'story', 'cta'])
-    expect(columns.beat_display).toEqual({ hook: 'face', story: 'broll', cta: 'face' })
-    expect(() => formatBeatColumns('standalone', [{ beat: 'hook', show: 'broll' }, { beat: 'story' }], null)).toThrow(/never over b-roll/)
+    expect(columns.beat_display).toEqual({ hook: 'face', story: 'face', cta: 'face' })
+    expect(formatBeatColumns('standalone', [{ beat: 'hook', show: 'broll' as 'face' }, { beat: 'story', show: 'screen' }], null).beat_display).toEqual({ hook: 'face', story: 'screen', cta: 'face' })
     expect(() => formatBeatColumns('standalone', [{ beat: 'hook' }, { beat: 'cta' }], null)).toThrow(/at least one beat/)
   })
 
@@ -34,7 +34,7 @@ describe('formatBeatColumns', () => {
     const columns = formatBeatColumns('modular', [{ beat: 'problem' }, { beat: 'product', guidance: 'Show it' }], current)
     expect(columns.beats).toEqual(['problem', 'product'])
     expect(columns.beat_descriptions).toEqual({ problem: 'Old pain', product: 'Show it' })
-    expect(columns.beat_display).toEqual({ problem: 'face', product: 'broll' })
+    expect(columns.beat_display).toEqual({ problem: 'face', product: 'face' })
     expect(columns.beat_broll).toEqual({ product: [{ description: 'Pack shot' }] })
     // switching class with the beats left as they are adds the hook and cta, or drops them
     expect(formatBeatColumns('standalone', undefined, current).beats).toEqual(['hook', 'problem', 'product', 'result', 'cta'])

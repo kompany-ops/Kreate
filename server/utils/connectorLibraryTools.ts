@@ -18,13 +18,13 @@ const check = <T>(result: { data: T, error: { message: string } | null }): T => 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const LINKED = 'It\'s linked in from a partner brand, so only that brand can change it.'
 
-const SHOW_VALUES = ['face', 'broll', 'screen', 'voice_note'] as const
+const SHOW_VALUES = ['face', 'screen', 'voice_note'] as const
 
 const beatInput = z.object({
   beat: z.string().min(1).max(60).describe('The beat\'s name, e.g. problem, product, result (lowercase). A standalone format\'s first beat is always "hook" and its last "cta": they\'re added if you leave them out.'),
   guidance: z.string().max(1000).optional().describe('What to write in this beat'),
   example: z.string().max(1000).optional().describe('An example line'),
-  show: z.enum(SHOW_VALUES).optional().describe('How it\'s shown: face (on camera), broll (voice over b-roll; the default, but never for a standalone hook or cta, which default to face), screen (a text message, not filmed) or voice_note'),
+  show: z.enum(SHOW_VALUES).optional().describe('face: filmed (the default; the shoot\'s treatments decide how it\'s shown: on camera, over b-roll, greenscreen…), screen (a text message, not filmed) or voice_note'),
   broll: z.array(z.string().min(1).max(300)).max(20).optional().describe('Suggested b-roll shots for this beat')
 })
 type BeatInput = z.infer<typeof beatInput>
@@ -223,13 +223,13 @@ export function registerLibraryTools(kit: LibraryToolKit) {
       ctas: z.array(z.object({
         id: z.string().uuid(),
         script: z.string().min(1).max(500).optional(),
-        mode: z.enum(['sync', 'vo']).optional(),
+        mode: z.literal('sync').optional().describe('Always sync: a CTA is said on camera'),
         ...libraryCommon
       })).min(1).max(50),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ ctas }: { ctas: (CommonInput & { id: string, script?: string, mode?: 'sync' | 'vo' })[], organisation?: string }, org, db) => {
+  }, guarded(async ({ ctas }: { ctas: (CommonInput & { id: string, script?: string, mode?: 'sync' })[], organisation?: string }, org, db) => {
     const rows = check(await db.from('cta_templates').select('id, shoot_id, source_id').in('id', ctas.map(cta => cta.id))) ?? []
     const wps = await pace(db)
     const done: { id: string, changed: string[], link: string }[] = []

@@ -2,6 +2,7 @@
 import type { AccordionItem, DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { BrollShot } from '#shared/utils/loadShoot'
+import { brollBeats } from '#shared/utils/shootsheet'
 
 // B-roll shot list: one collapsible panel per format on the plan (managed in the Formats section), with its
 // description), a section per beat (with what the beat is for), then general product
@@ -71,8 +72,8 @@ const sections = computed<BrollSection[]>(() => {
       label: `${format.code} · ${format.name}`,
       description: format.description ?? '',
       formatId: format.id as string | null,
-      // beats shown face to camera need no b-roll
-      beats: format.beats.filter(beat => beatShow(format, beat) === 'broll'),
+      // the filmed VO beats: b-roll goes under them when a treatment plays it
+      beats: brollBeats(format),
       beatDescriptions: format.beat_descriptions ?? {},
       suggestions: parseBeatSuggestions(format.beat_broll)
     })),

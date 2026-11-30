@@ -42,7 +42,7 @@ const nextCode = computed(() => nextBatchCode(batches.value.map(batch => batch.c
 // something has won (a winner not dropped): those go first where the spread can't choose
 const anyWinner = computed(() => [...records.value.values()].some(record => record.winners > 0 && !record.dropped))
 const preview = computed(() => pickBatch(recipes.value, { size: size.value, exclude: batched.value, records: records.value }))
-// how the next batch's b-roll repeats: a clip twice in one video, or one clip in several videos
+// how the next batch's b-roll is shared: where it runs out (the speaker instead), and clips in several videos
 const repeats = computed(() => brollRepeats(preview.value.recipes))
 const waitingOn = computed(() => batches.value.filter(batch => batch.status !== 'measured').map(batch => batch.code))
 
@@ -264,11 +264,11 @@ const KIND_ICONS: Record<ElementKind, string> = {
               {{ formatNumber(preview.dropped) }} left out for a dropped element.
             </template>
           </p>
-          <p v-if="canBatch && (repeats.within || repeats.shared)" class="mt-1 flex items-start gap-1.5 text-sm text-warning">
+          <p v-if="canBatch && (repeats.speaker || repeats.shared)" class="mt-1 flex items-start gap-1.5 text-sm text-warning">
             <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0" />
             <span>
-              <template v-if="repeats.within">
-                {{ formatNumber(repeats.within) }} video{{ repeats.within === 1 ? ' plays' : 's play' }} a b-roll clip twice: their beats run longer than the b-roll filmed for them, so a clip comes back (as far from itself as it can).
+              <template v-if="repeats.speaker">
+                {{ formatNumber(repeats.speaker) }} video{{ repeats.speaker === 1 ? ' runs' : 's run' }} out of b-roll in places: a clip never plays twice in a video, so the speaker shows full frame there instead.
               </template>
               <template v-if="repeats.shared">
                 {{ formatNumber(repeats.videos) }} videos share {{ formatNumber(repeats.clips) }} b-roll clip{{ repeats.clips === 1 ? '' : 's' }}, so some clips are in more than one (up to {{ formatNumber(repeats.most) }}), spread as evenly as the recipes allow.

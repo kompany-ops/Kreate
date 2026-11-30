@@ -41,8 +41,8 @@ const guidanceOf = (beat: string) => (format.value?.beat_descriptions as Record<
 const exampleOf = (beat: string) => (format.value?.beat_examples as Record<string, string> | null)?.[beat] ?? null
 const showOf = (beat: string) => beatShow(format.value as Parameters<typeof beatShow>[0], beat)
 const SHOW_LABELS: Record<string, string> = {
-  face: 'Face to camera',
-  broll: 'Over b-roll',
+  face: 'Filmed',
+  broll: 'Filmed',
   screen: 'On screen: a text message, not filmed',
   voice_note: 'Voice note: filmed, played as audio'
 }

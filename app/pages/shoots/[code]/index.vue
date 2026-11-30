@@ -256,7 +256,6 @@ async function writeHook() {
 
 // --- writing a CTA here -----------------------------------------------------
 // Like a hook written here: this shoot's own until "Save to product" on its row.
-const ctaModes = [{ label: 'Sync (on camera)', value: 'sync' }, { label: 'VO over b-roll', value: 'vo' }]
 const writeCtaOpen = ref(false)
 const newCta = reactive({ script: '', mode: 'sync' })
 const requestWriteCtaOpen = useGuardedClose(writeCtaOpen, newCta)
@@ -1451,9 +1450,6 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
           <div class="space-y-4">
             <UFormField label="Script" required help="Slots work: {{brand}}, {{product}}, your channel slots, or your own, filled in on this shoot.">
               <ScriptEditor v-model="newCta.script" placeholder="Tap the link and try {{product}} today" />
-            </UFormField>
-            <UFormField label="Mode" help="Sync is said on camera; VO is recorded as voiceover over b-roll.">
-              <USelect v-model="newCta.mode" :items="ctaModes" class="w-full" />
             </UFormField>
           </div>
         </template>
