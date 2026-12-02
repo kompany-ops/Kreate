@@ -40,7 +40,7 @@ const partNames = (row: Row<'treatments'>) => row.parts.map(id => byId(id)?.name
     <UInput v-model="library.search.value" icon="i-lucide-search" placeholder="Search treatments" class="w-full sm:w-72" />
 
     <p class="text-sm text-muted">
-      Every account has these treatments. Each one makes an extra version of every recipe that has what it needs, alongside the untreated one. Switch any off for a shoot on its General tab.
+      Every account has these treatments. Every video is treated: each recipe has a Face to camera version (the speaker on camera throughout, built in), and each treatment here makes another version of every recipe that has what it needs. Switch any off for a shoot on its General tab.
     </p>
 
     <div class="divide-y divide-default rounded-lg border border-default">

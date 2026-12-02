@@ -14,7 +14,8 @@ export async function writeRecipesFile(base: string, shootCode: string, manifest
     // file paths are relative to the shoot's edited/ folder; a treated version uses the same takes,
     // and the renderer composes the treatment from their blocks (b-roll under every take it covers
     // for greenscreen and picture-in-picture)
-    recipes
+    // Face to camera written out as a treatment (recipes.json 6): every video is treated
+    recipes: recipesForFile(recipes)
   }, null, 2))
 }
 

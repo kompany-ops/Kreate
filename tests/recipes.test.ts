@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrollClip, Manifest, TakeClip } from '../shared/utils/manifest'
 import type { Recipe } from '../shared/utils/recipes'
 import { elementId, elementRecords, elementState, pickBatch, recipeElements } from '../shared/utils/batchLoop'
-import { batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
+import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
 
 /** every block and text Klip could make for a take, so any treatment has what it needs */
 const everything = (file: string) => ({
@@ -620,8 +620,17 @@ describe('the batch loop', () => {
   ]))
   const score = (kind: string, key: string, value: string) => ({ element_kind: kind, element_key: key, score: value })
 
+  it('writes Face to camera into recipes.json where a recipe has no other treatment, keeping its id', () => {
+    const written = recipesForFile(recipes)
+    expect(written.map(recipe => recipe.id)).toEqual(recipes.map(recipe => recipe.id))
+    expect(written.every(recipe => recipe.treatment)).toBe(true)
+    expect(written[0]!.treatment).toEqual(FACE_TO_CAMERA_TREATMENT)
+    expect(FACE_TO_CAMERA_TREATMENT).toMatchObject({ slug: 'face-to-camera', component: 'layout', placement: 'vo', settings: { show: 'face' } })
+    expect(RECIPES_SCHEMA_VERSION).toBe(6)
+  })
+
   it('scores every element a recipe is made of, b-roll aside', () => {
-    expect(recipeElements(recipes[0]!).map(elementId)).toEqual(['hook:H01', 'format:F01', 'hook_type:POV', 'vo:V01', 'cta:C01', 'person:joe'])
+    expect(recipeElements(recipes[0]!).map(elementId)).toEqual(['treatment:face-to-camera', 'hook:H01', 'format:F01', 'hook_type:POV', 'vo:V01', 'cta:C01', 'person:joe'])
   })
 
   it('drops an element after two losers and no wins, unless it’s kept by hand', () => {
@@ -669,6 +678,35 @@ describe('channel shares of a batch', () => {
     const left = all.filter(recipe => recipe.channel !== 'arlo' || recipe.id === 'arlo-0')
     expect(Object.fromEntries(channelQuotas(left, 16, all))).toEqual({ arlo: 1, nix: 1, siblings: 9, whiskey: 5 })
     expect(chooseBatch(all, { size: 500 })).toHaveLength(all.length)
+  })
+
+  it('spreads treatments evenly within each channel, not just across the batch', () => {
+    // each channel: four hook + VO pairs, each untreated (face to camera) and over b-roll
+    const versions = (channel: string) => Array.from({ length: 4 }, (_, i) => [null, 'over-broll'].map(slug => ({
+      id: `${channel}-${i}-${slug ?? 'plain'}`, channel, person: 'joe',
+      treatment: slug ? { slug } : null,
+      hook: { item_id: `${channel}-H${i}`, broll: [] }, vo: { item_id: `${channel}-V${i}`, format: 'F01', beats: [] }, cta: { item_id: `${channel}-C`, broll: [] }
+    }) as unknown as Recipe)).flat()
+    const batch = chooseBatch([...versions('arlo'), ...versions('nix')], { size: 8 })
+    for (const channel of ['arlo', 'nix']) {
+      const mine = batch.filter(recipe => recipe.channel === channel)
+      expect(mine).toHaveLength(4)
+      expect(mine.filter(recipe => recipe.treatment).length).toBe(2)
+    }
+  })
+
+  it('evens treatments out ahead of hook + VO pairs, and never batches a search bar or placed text on its own', () => {
+    const search = { slug: 'search-bar', component: 'search_bar' }
+    const placed = { slug: 'unusual-text', component: 'placed_text' }
+    const over = { slug: 'over-broll', component: 'layout' }
+    const combo = { slug: 'search-bar-over-broll', component: 'combo', parts: [search, over] }
+    // one pair, five versions: a pair-first rule alone would take its untreated version and move on
+    const recipes = [null, search, placed, over, combo].map(treatment => ({
+      id: `nix-${treatment?.slug ?? 'plain'}`, channel: 'nix', person: 'joe', treatment,
+      hook: { item_id: 'H', broll: [] }, vo: { item_id: 'V', format: 'F01', beats: [] }, cta: { item_id: 'C', broll: [] }
+    }) as unknown as Recipe)
+    const batch = chooseBatch(recipes, { size: 5 })
+    expect(batch.map(recipe => recipe.treatment?.slug ?? 'plain').sort()).toEqual(['over-broll', 'plain', 'search-bar-over-broll'])
   })
 })
 

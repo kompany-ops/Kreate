@@ -37,7 +37,7 @@
 import type { BrollClip, Manifest, TakeClip } from './manifest'
 import type { BeatShow } from './shootsheet'
 import type { TakeBlocks, TakeRole, TakeText } from './klip'
-import { backdropRoles, combinationsOf, combinedTreatment, hasIngredient, isDrawable, treatmentIngredients } from './klip'
+import { backdropRoles, combinationsOf, combinedTreatment, hasIngredient, isDrawable, isLoneCompanion, treatmentIngredients } from './klip'
 import { beatWordings, parseBeats, slugify } from './slots'
 
 /**
@@ -53,6 +53,9 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
 
 /**
  * recipes.json's version.
+ * 6 (2026-12-01, contract 7): every recipe has a treatment. The version with no other one carries the
+ * built-in Face to camera (`FACE_TO_CAMERA_TREATMENT`, a `layout` face) instead of null; drawn the
+ * same, same IDs. Kreate keeps it null inside and writes the object out (`recipesForFile`).
  * 5 (2026-11-30): b-roll never repeats in a video. Each part played over b-roll (`hook`, every beat,
  * `cta`) carries `speaker_from`: the second into the part where its b-roll runs out and the speaker's
  * take shows full frame, no treatment on it, to the end of the part (0: the whole part; null: the
@@ -67,7 +70,7 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
  * version's files, and its `treatment` drops `sidecar` and `applies_to` (docs/contract.md §7).
  * 2: treated versions, with files swapped for Klip's treated copies.
  */
-export const RECIPES_SCHEMA_VERSION = 5
+export const RECIPES_SCHEMA_VERSION = 6
 
 /** the manifest schema from which treatments on different sections are combined automatically */
 export const AUTO_COMBINATIONS_FROM = 15
@@ -116,11 +119,35 @@ export interface Recipe {
   vo: { code: string, item_id: string, item_ids: string[], format: string | null, beats: RecipeBeat[] }
   /** The close. A standalone VO's is its CTA beat (mode sync when shown face, vo over b-roll, or screen / voice_note). */
   cta: { code: string, option: number, person: string, item_id: string, take: string | null, mode: string | null, file: string, blocks: TakeBlocks | null, klip_text: TakeText | null, duration: number, broll: string[], speaker_from: number | null, text: string | null }
-  /** the treatment this version carries (null = untreated): the renderer composes it from the takes' blocks */
+  /** the treatment this version carries (null = Face to camera, written out as FACE_TO_CAMERA_TREATMENT): the renderer composes it from the takes' blocks */
   treatment: RecipeTreatment | null
 }
 
 /** A treatment as a recipe carries it: from the plan's `treatments`. */
+/**
+ * Every video is treated (Joe, 2026-12-01): the version with no other treatment is the built-in
+ * Face to camera treatment (the speaker full frame, VO beats on camera). Its recipes keep the IDs
+ * they always had; Kreate names, balances and scores it like any treatment.
+ */
+export const FACE_TO_CAMERA = { name: 'Face to camera', slug: 'face-to-camera' } as const
+/** A recipe's treatment slug and name, Face to camera when it carries no other. */
+export const treatmentSlug = (recipe: Pick<Recipe, 'treatment'>) => recipe.treatment?.slug ?? FACE_TO_CAMERA.slug
+export const treatmentName = (recipe: Pick<Recipe, 'treatment'>) => recipe.treatment?.name ?? FACE_TO_CAMERA.name
+
+/** Face to camera as recipes.json carries it from version 6 (docs/contract.md §7). */
+export const FACE_TO_CAMERA_TREATMENT: RecipeTreatment = {
+  name: FACE_TO_CAMERA.name,
+  slug: FACE_TO_CAMERA.slug,
+  kind: 'layout',
+  component: 'layout',
+  placement: 'vo',
+  settings: { show: 'face' },
+  needs: []
+}
+/** Recipes as recipes.json carries them: Face to camera in place of no treatment. */
+export const recipesForFile = (recipes: Recipe[]): Recipe[] =>
+  recipes.map(recipe => recipe.treatment ? recipe : { ...recipe, treatment: FACE_TO_CAMERA_TREATMENT })
+
 export interface RecipeTreatment {
   slug: string
   name: string
@@ -538,20 +565,25 @@ export interface BatchOptions {
 /** How many recipes a batch takes: the shoot's share of the valid ones (at least one if there are any). */
 export const batchSize = (valid: number, rate: number) => valid ? Math.max(1, Math.round(valid * rate)) : 0
 
-/** The recipes a batch can choose from: never batched. */
+/**
+ * The recipes a batch can choose from: never batched, and not a companion treatment on its own (the
+ * search bar or unusual text placement only go in with another treatment, Joe 2026-12-01).
+ */
 export function availableRecipes(recipes: Recipe[], options: Pick<BatchOptions, 'exclude'>) {
-  return recipes.filter(recipe => !options.exclude?.has(recipe.id))
+  return recipes.filter(recipe => !options.exclude?.has(recipe.id) && !isLoneCompanion(recipe.treatment))
 }
 
 /**
- * Choose a batch, one recipe at a time, up to its size. Hook + VO pairs not in the batch yet go
- * first, so every pair is in before any comes back (as another CTA, treatment or b-roll version); a
- * pair can come back once they're all in (2026-11-27: no longer one per pair). Each pick is the
- * recipe `prefer` ranks first, then the least-used hook + VO pair, then the most different video:
+ * Choose a batch, one recipe at a time, up to its size. First, treatments spread evenly within each
+ * channel: each pick is a version whose treatment its channel has had least (Face to camera, the version with no other, counts as one;
+ * a channel's treatments only come round again once each is in). Then hook + VO pairs not in the
+ * batch yet go first, so every pair is in before any comes back (as another CTA, treatment or b-roll
+ * version); a pair can come back once they're all in (2026-11-27: no longer one per pair). Within
+ * that: the recipe `prefer` ranks first, then the least-used hook + VO pair, then the most different video:
  * the one sharing the fewest parts (hook, VO, CTA, treatment, person, format, hook type, and each
  * b-roll clip) with its closest match already in the batch, then whose b-roll clips are in the
  * fewest videos of the batch so far, then fewest shared across the batch; then whose
- * person (mixed VOs count as one more "person"), then format, then hook type, then treatment has
+ * person (mixed VOs count as one more "person"), then format, then hook type has
  * been used least so far (so every person, mixed VOs and every format appear before any repeats);
  * CTAs and b-roll only break ties. Ties after that break on a stable hash.
  *
@@ -591,7 +623,7 @@ function recipeParts(recipe: Recipe) {
       `hook:${recipe.hook.item_id}|${recipe.hook.take ?? ''}`,
       `vo:${recipe.vo.item_id}`,
       `cta:${recipe.cta.item_id}`,
-      `treatment:${recipe.treatment?.slug ?? ''}`,
+      `treatment:${treatmentSlug(recipe)}`,
       `person:${recipe.mixed ? '(mixed)' : recipe.person}`,
       `format:${recipe.vo.format}`,
       `hook_type:${recipe.hook.hook_type ?? ''}`
@@ -653,7 +685,11 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     return most
   }
 
+  const channelTreatment = (recipe: Recipe) => `treatment:${recipe.channel}|${treatmentSlug(recipe)}`
   const score = (recipe: Recipe): number[] => [
+    // treatments spread evenly within each channel, before anything else (Face to camera
+    // counts as one), so every batch has an even mix of them (Joe, 2026-12-01)
+    count(channelTreatment(recipe)),
     options.prefer?.(recipe) ?? 0,
     count(`pair:${pairKey(recipe)}`),
     closest.get(recipe.id) ?? 0,
@@ -662,7 +698,6 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     count(`person:${recipe.mixed ? '(mixed)' : recipe.person}`),
     count(`format:${recipe.vo.format}`),
     count(`hook_type:${recipe.hook.hook_type}`),
-    count(`treatment:${recipe.treatment?.slug ?? ''}`),
     options.favour?.(recipe) ?? 0,
     count(`hook:${recipe.hook.item_id}`) + count(`vo:${recipe.vo.item_id}`),
     count(`cta:${recipe.cta.item_id}`),
@@ -685,7 +720,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     bump(`person:${best.mixed ? '(mixed)' : best.person}`)
     bump(`format:${best.vo.format}`)
     bump(`hook_type:${best.hook.hook_type}`)
-    bump(`treatment:${best.treatment?.slug ?? ''}`)
+    bump(channelTreatment(best))
     bump(`hook:${best.hook.item_id}`)
     bump(`vo:${best.vo.item_id}`)
     bump(`cta:${best.cta.item_id}`)
@@ -742,7 +777,7 @@ const csvCell = (value: unknown) => {
 export function batchCsv(recipes: Recipe[]) {
   const rows: unknown[][] = [['recipe', 'channel', 'person', 'hook', 'vo', 'cta', 'format', 'hook_type', 'treatment']]
   for (const recipe of recipes) {
-    rows.push([recipe.id, recipe.channel, recipe.person, recipe.hook.code, recipe.vo.code, recipe.cta.code, recipe.vo.format ?? '', recipe.hook.hook_type ?? '', recipe.treatment?.name ?? ''])
+    rows.push([recipe.id, recipe.channel, recipe.person, recipe.hook.code, recipe.vo.code, recipe.cta.code, recipe.vo.format ?? '', recipe.hook.hook_type ?? '', treatmentName(recipe)])
   }
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BundleItem, BundleTreatment, ShootBundle } from '../shared/utils/shootsheet'
 import type { KlipIndex, KlipTake } from '../shared/utils/klip'
-import { buildManifest, checkEdits, isClip } from '../shared/utils/manifest'
+import { buildManifest, checkEdits, isClip, parseLibrarySidecar } from '../shared/utils/manifest'
 import { ingredientsFor, isDrawable, planHash, treatmentIngredients } from '../shared/utils/klip'
 import { buildShootsheet, planManifest } from '../shared/utils/shootsheet'
 
@@ -303,5 +303,14 @@ describe('library b-roll (contract v6)', () => {
       kind: 'broll', channel: 'topdognix', section: 'problem', feature: null, file, raw_file: '/UGC/_b-roll/raw/x/S008_IMG_7.mov', duration: 2.75,
       shot: { id: 'b1', description: 'pacing', beat: 'problem', general: false }
     }])
+  })
+
+  it('reads a sidecar\'s review as a warning, never a blocker (a failed re-edit that kept the older edit)', () => {
+    const b = withLibrary('/UGC')
+    const klip = index(b)
+    const sidecar = parseLibrarySidecar(JSON.stringify({ status: 'edited', file, raw_file: null, duration: 2.75, edit_version: 'a0', review: { needed: true, reasons: ['re-edit failed'], notes: [] } }))!
+    const check = checkEdits(b, raw, editedOf(klip), klip, { librarySidecars: new Map([[file, sidecar]]) })
+    expect(check.ok).toBe(true)
+    expect(check.warnings).toContain('Library b-roll S008_IMG_7.mp4: re-edit failed')
   })
 })

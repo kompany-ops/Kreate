@@ -5,12 +5,13 @@ import type { Row } from '#shared/types/models'
 // edited b-roll is copied into its product's library, or the general one when the product isn't
 // in it, so later shoots can use it instead of filming it again. Here the team browses them,
 // previews a clip, says which channels may use it (its own, or any: hands only, a neutral pack
-// shot) and archives what shouldn't be used. Clips are never deleted: recipes may still play them.
+// shot), fixes a clip's tags (its description, beats and features: what later shoots match it on)
+// and archives what shouldn't be used. Clips are never deleted: recipes may still play them.
 const db = useDb()
 const run = useAction()
 const toast = useToast()
 const { isAdmin } = useAccess()
-const { products, channels, features, productOf } = useRefData()
+const { products, channels, features, formats, productOf, featureOptions } = useRefData()
 
 type Clip = Row<'broll_library'>
 const rows = ref<Clip[]>([])
@@ -63,12 +64,53 @@ const libraryLabel = (row: Clip) => {
 const seconds = (value: number | null) => value === null ? null : `${Math.round(Number(value) * 10) / 10}s`
 
 // --- changes ---------------------------------------------------------------------------------
-async function save(row: Clip, patch: Partial<Pick<Clip, 'any_channel' | 'archived'>>) {
+async function save(row: Clip, patch: Partial<Pick<Clip, 'any_channel' | 'archived' | 'description' | 'sections' | 'feature_ids'>>) {
   await run(async () => {
     must(await db.from('broll_library').update(patch).eq('id', row.id))
     Object.assign(row, patch)
   })
 }
+// --- fixing a clip's tags --------------------------------------------------------------------
+// The description, beats (sections: a format beat's slug, or "general" for product shots) and
+// features are what later shoots match a clip on (libraryMatches), so a vague or wrong tag hides it.
+const editing = ref<Clip | null>(null)
+const draft = reactive({ description: '', sections: [] as string[], feature_ids: [] as string[] })
+function edit(row: Clip) {
+  editing.value = row
+  Object.assign(draft, { description: row.description, sections: [...row.sections], feature_ids: [...row.feature_ids] })
+}
+const sectionOptions = computed(() => [...new Set([
+  'general',
+  ...formats.value.flatMap(format => format.beats.map(beat => slugify(beat))),
+  ...rows.value.flatMap(row => row.sections),
+  ...draft.sections
+].filter(Boolean))].sort((a, b) => a.localeCompare(b)))
+function setSections(value: string[]) {
+  draft.sections = [...new Set(value.map(entry => slugify(entry)).filter(Boolean))]
+}
+function addSection(value: string) {
+  setSections([...draft.sections, value])
+}
+// features belong to a product: a general clip has none (it plays under generic shots only)
+const editFeatures = computed(() => editing.value?.product_id ? featureOptions(editing.value.product_id) : [])
+const saving = ref(false)
+async function saveTags() {
+  const row = editing.value
+  if (!row) return
+  const description = draft.description.trim()
+  if (!description) {
+    toast.add({ title: 'Describe the clip', description: 'Later shoots match clips on their description.', color: 'warning' })
+    return
+  }
+  saving.value = true
+  try {
+    await save(row, { description, sections: draft.sections, feature_ids: row.product_id ? draft.feature_ids : [] })
+    editing.value = null
+  } finally {
+    saving.value = false
+  }
+}
+
 const opening = ref<string | null>(null)
 async function view(row: Clip) {
   opening.value = row.id
@@ -133,6 +175,7 @@ async function view(row: Clip) {
             @update:model-value="save(row, { any_channel: $event })"
           />
           <UButton icon="i-lucide-play" label="View" size="xs" color="neutral" variant="subtle" :loading="opening === row.id" @click="view(row)" />
+          <UButton v-if="isAdmin" icon="i-lucide-tag" label="Edit" size="xs" color="neutral" variant="subtle" title="Fix its description, beats and features" @click="edit(row)" />
           <UButton
             v-if="isAdmin"
             :icon="row.archived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
@@ -147,5 +190,44 @@ async function view(row: Clip) {
       </li>
     </ul>
     <ListPager v-model:page="page" :total="visible.length" :page-size="pageSize" />
+
+    <UModal
+      :open="!!editing"
+      title="Edit clip tags"
+      description="Later shoots find a clip by these: its description, the beats it suits and the features it shows."
+      @update:open="!$event && (editing = null)"
+    >
+      <template #body>
+        <div class="space-y-4">
+          <UFormField label="Description" required>
+            <UTextarea v-model="draft.description" :rows="2" autoresize class="w-full" placeholder="What the clip shows, e.g. pouring the powder into a glass of water" />
+          </UFormField>
+          <UFormField label="Beats" help="The format beats it suits (problem, solution…), or general for product shots. Type to add one.">
+            <UInputMenu
+              :model-value="draft.sections"
+              :items="sectionOptions"
+              multiple
+              create-item
+              placeholder="Add beats…"
+              class="w-full"
+              @update:model-value="setSections"
+              @create="addSection"
+            />
+          </UFormField>
+          <UFormField v-if="editing?.product_id" label="Features" help="None: a generic clip, usable under any of the product's VOs. With features: only shots for one of them, or generic ones.">
+            <USelectMenu v-model="draft.feature_ids" :items="editFeatures" value-key="value" multiple placeholder="Generic (no feature)" class="w-full" />
+          </UFormField>
+          <p v-else class="text-sm text-muted">
+            A general clip has no product, so it has no features: it goes under generic shots for any product.
+          </p>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="editing = null" />
+          <UButton label="Save" :loading="saving" @click="saveTags" />
+        </div>
+      </template>
+    </UModal>
   </div>
 </template>

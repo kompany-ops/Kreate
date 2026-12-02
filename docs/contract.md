@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 6
+contract_version: 7
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -200,7 +200,7 @@ When `library_broll` is present, `plan_hash` also covers the sorted list of its 
 - with no `raw_file`, a missing edit is `failed`, and a stale one is kept as it is with a note in `review`;
 - either way Klip writes or refreshes the sidecar.
 
-**The sidecar** sits beside the edited clip, named for it in full plus `.klip.json` (`S008_IMG_1.mp4.klip.json`). One per edited file, whichever shoots use it, so no file is shared between Klip runs: two shoots refreshing the same clip at once write the same edit and the last sidecar stands. Written as `<name>.partial` then renamed.
+**The sidecar** sits beside the edited clip, named for it in full plus `.klip.json` (`S008_IMG_1.mp4.klip.json`). One per edited file, whichever shoots use it, so no file is shared between Klip runs: two shoots refreshing the same clip at once write the same edit and the last sidecar stands. Written in one step (a Dropbox overwrite), so a reader never sees half a sidecar.
 
 ```ts
 interface LibrarySidecar extends KlipBroll {
@@ -254,7 +254,8 @@ Lengths come from `duration` in the index.
   - `0`: the speaker shows for the whole part, and `broll` is `[]`. Kreate does this when the clips would cover less than half the part.
   - Kreate never sets `speaker_from` other than `null` on a take whose index entry has `audio_only` (it has no speaker to show).
   - A version 4 `recipes.json` has no `speaker_from`: the renderer reads a missing value as `null`, and plays version 4 files as before (§8). Kreate writes version 5 from this contract on; the renderer reads both.
-- **Footage-agnostic formats** (manifest `schema_version` 16, shipping with version 5; Live shoots keep their manifests): a format no longer decides face or b-roll. A filmed take's `show` is `face`, `screen` or `voice_note`, never `broll` (older manifests can still have `broll`), so the untreated version is face to camera. **Over b-roll** is a built-in treatment again (`component: layout`, `settings.show: broll`, `placement: vo`, `needs: []`; Klip makes nothing for it): it lays the VO beats over b-roll, with their own `broll` and `speaker_from` as above, and never the hook or CTA, a standalone VO's own hook and CTA beats included. **Face to camera** is archived. CTAs are always `sync`: no `vo` mode in new manifests, so `cta.broll` is empty and `cta.speaker_from` is null.
+- **Footage-agnostic formats** (manifest `schema_version` 16, shipping with version 5; Live shoots keep their manifests): a format no longer decides face or b-roll. A filmed take's `show` is `face`, `screen` or `voice_note`, never `broll` (older manifests can still have `broll`), so the untreated version is face to camera. **Over b-roll** is a built-in treatment again (`component: layout`, `settings.show: broll`, `placement: vo`, `needs: []`; Klip makes nothing for it): it lays the VO beats over b-roll, with their own `broll` and `speaker_from` as above, and never the hook or CTA, a standalone VO's own hook and CTA beats included. **Face to camera** is archived (and back as a built-in treatment from version 7, below). CTAs are always `sync`: no `vo` mode in new manifests, so `cta.broll` is empty and `cta.speaker_from` is null.
+- **Face to camera is a treatment** (recipes.json `schema_version` 6, contract version 7): every recipe has a non-null `treatment`. The version that used to be untreated carries the built-in Face to camera: `{ name: 'Face to camera', slug: 'face-to-camera', kind: 'layout', component: 'layout', placement: 'vo', settings: { show: 'face' }, needs: [] }`. Klip draws it exactly as untreated (§8): each part as its own `show` and `speaker_from` say. Its recipe IDs keep no treatment suffix, as before, so batches written earlier still match. In a combination it is a part like any layout (`Search bar + Face to camera`). A recipes.json before version 6 may have `treatment: null`, which means the same; Klip keeps reading it.
 
 **Automatic combinations** (manifest `schema_version` 15): Kreate combines the treatments that are on when they sit on different sections: at most one on the hook, one on the VO (layouts count as VO) and one on the CTA. Whole-video ones (`retro_look`) combine with nothing. A recipe's `treatment` for one has the same shape as a curated combination: `component: 'combo'`, `placement: 'video'`, `settings: {}`, its `parts` (each with its own `slug`, `component`, `placement` and `settings`) and `auto: true`; its `name` and `slug` join the parts' (`Search bar + Greenscreen`, `search-bar-greenscreen`). The curated combination rows are archived; manifests before 15 keep theirs unchanged.
 
@@ -272,7 +273,7 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 
 | Version | Picture under each part | Captions |
 |---|---|---|
-| untreated / `layout` face | face beat: `clip`; b-roll beat: b-roll (sound from `clip`), then `clip` from `speaker_from` | `captions` |
+| Face to camera (`layout` face; `null` before recipes.json 6) | face beat: `clip`; b-roll beat: b-roll (sound from `clip`), then `clip` from `speaker_from` | `captions` |
 | `layout` broll | VO beats only: each over b-roll, then `clip` from `speaker_from`. Hook and CTA: as untreated | `captions` |
 | `picture_in_picture` | VO beats (`face` ones too): the beat's own b-roll, with `clip` scaled into the corner box, until `speaker_from`; then `clip` full frame, no box. Hook and CTA: as untreated | `captions` |
 | `greenscreen` | VO beats (`face` ones too): the beat's own b-roll as the backdrop, with `cutout` placed by the design system, until `speaker_from`; then `clip` full frame, no cut-out. Hook and CTA: as untreated | `captions` |
@@ -299,5 +300,6 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 - **Hook and CTA wordings** (Joe, 2026-11-20, version 3): a hook or CTA can have more than one wording on a shoot, each filmed as its own take at `<code>-<option>`, mixed into recipes up to the shoot's wording mixes and scored as one hook or CTA.
 - **B-roll never repeats** (Joe, 2026-11-30, version 5): b-roll never repeats in a video; the speaker shows full frame, untreated, where it runs out.
 - **B-roll libraries** (Joe, 2026-11-30, version 6): b-roll outlives its shoot. Recipes play library clips from the library (no copy into the shoot); library clips are archived, never deleted; Klip re-edits a stale one when it edits a shoot that uses it, never at render.
+- **Every video is treated** (Joe, 2026-12-01, version 7): what was untreated is the built-in Face to camera treatment, balanced and scored like any other; recipes.json carries it as a `layout` treatment instead of `null`. The search bar and unusual text placement are companions: batched only in a combination with a VO or CTA treatment.
 
 No open questions.

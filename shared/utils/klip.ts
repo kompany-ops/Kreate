@@ -10,7 +10,7 @@ import { sha256Hex } from './sha256'
 import { buildStaticPlan, staticPlanHashInput } from './kanvas'
 
 /** The contract version this code implements (docs/contract.md, top line). */
-export const KLIP_CONTRACT_VERSION = 6
+export const KLIP_CONTRACT_VERSION = 7
 /**
  * Index versions Kreate reads. Version 3 only added the spots of a hook's or CTA's other wordings
  * (§3): the index itself is unchanged, so a version 2 index still reads (a Klip that old leaves
@@ -19,9 +19,10 @@ export const KLIP_CONTRACT_VERSION = 6
  * still read. Version 5 (2026-11-30) adds `audio_only` on a take sent as sound only (optional; the
  * rest is unchanged): Kreate never cuts to the speaker on one, since it has none to show. Version 6
  * (2026-11-30) only adds library b-roll: `complete` also waits for the shoot's library clips, which
- * are in sidecars beside them (`<file>.klip.json`), not in the index.
+ * are in sidecars beside them (`<file>.klip.json`), not in the index. Version 7 (2026-12-01) changes
+ * only recipes.json (Face to camera is a treatment): the index is unchanged.
  */
-export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5, 6] as const
+export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5, 6, 7] as const
 
 // --- takes and their roles (§3) ----------------------------------------------------------
 
@@ -101,6 +102,18 @@ export function needsBroll(treatment: { component: string, settings?: unknown, p
 }
 
 // --- combining treatments by section -------------------------------------------------------
+
+/**
+ * Treatments that only go into a batch alongside another treatment, never on their own (Joe,
+ * 2026-12-01): the search bar and unusual text placement.
+ */
+export const COMPANION_COMPONENTS = ['search_bar', 'placed_text']
+/** Is this a companion treatment on its own (a single one, or a combination of only companions)? */
+export function isLoneCompanion(treatment: Pick<TreatmentShape, 'component' | 'parts'> | null | undefined): boolean {
+  if (!treatment) return false
+  const parts = treatment.component === 'combo' ? treatment.parts ?? [] : [treatment]
+  return parts.length > 0 && parts.every(part => COMPANION_COMPONENTS.includes(part.component))
+}
 
 /** The part of a video a treatment lands on: the hook, the VO, the CTA, or all of it (video). */
 export type TreatmentSection = 'hook' | 'vo' | 'cta' | 'video'
@@ -209,7 +222,7 @@ const KlipBrollSchema = z.object({
 })
 
 export const KlipIndexSchema = z.object({
-  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]),
+  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
   klip_version: z.string(),
   plan_hash: z.string(),
   shoot: z.string(),

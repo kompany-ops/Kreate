@@ -9,7 +9,7 @@
 // Nothing is ever batched twice. Pure: the app loads the scores and passes them in.
 
 import type { Recipe } from './recipes'
-import { chooseBatch } from './recipes'
+import { chooseBatch, treatmentSlug } from './recipes'
 
 /** The elements that make a recipe, most important first: picks favour winning (or untried) treatments, then hooks, then formats… */
 export const ELEMENT_KINDS = ['treatment', 'hook', 'format', 'hook_type', 'vo', 'cta', 'person'] as const
@@ -41,15 +41,15 @@ export const elementId = (element: Element) => `${element.kind}:${element.key}`
 
 /**
  * The elements a recipe is made of. A standalone VO's hook and CTA are its own beats, so they're
- * scored with the VO; an untreated recipe has no treatment to score, and a combination Kreate made
- * scores each of its parts.
+ * scored with the VO; a recipe with no other treatment scores as Face to camera, and a combination
+ * Kreate made scores each of its parts.
  */
 export function recipeElements(recipe: Recipe): Element[] {
   const elements: Element[] = []
   // a combination Kreate made is scored through its parts (a search bar wins wherever it's used)
   if (recipe.treatment?.auto && recipe.treatment.parts?.length) {
     for (const part of recipe.treatment.parts) elements.push({ kind: 'treatment', key: part.slug })
-  } else if (recipe.treatment) elements.push({ kind: 'treatment', key: recipe.treatment.slug })
+  } else elements.push({ kind: 'treatment', key: treatmentSlug(recipe) })
   if (!recipe.standalone) elements.push({ kind: 'hook', key: recipe.hook.code })
   if (recipe.vo.format) elements.push({ kind: 'format', key: recipe.vo.format })
   if (recipe.hook.hook_type) elements.push({ kind: 'hook_type', key: recipe.hook.hook_type })

@@ -75,6 +75,8 @@ export interface LibrarySidecar {
   edit_version?: string | null
   /** Klip's suggestion: is the product in it? */
   product_visible?: boolean | null
+  /** "worth a look" (e.g. a re-edit failed and the older edit was kept): a warning, never a blocker */
+  review?: { needed: boolean, reasons: string[], notes: string[] }
 }
 
 /** A sidecar's text, read leniently: null when it isn't one. */
@@ -83,7 +85,11 @@ export function parseLibrarySidecar(text: string | null): LibrarySidecar | null 
   try {
     const value = JSON.parse(text) as Partial<LibrarySidecar>
     if (value.status !== 'edited' && value.status !== 'failed') return null
-    return { status: value.status, file: typeof value.file === 'string' ? value.file : null, duration: typeof value.duration === 'number' ? value.duration : null, edit_version: typeof value.edit_version === 'string' ? value.edit_version : null, product_visible: typeof value.product_visible === 'boolean' ? value.product_visible : null }
+    const strings = (list: unknown) => Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : []
+    const review = value.review && typeof value.review === 'object'
+      ? { needed: value.review.needed === true, reasons: strings(value.review.reasons), notes: strings(value.review.notes) }
+      : undefined
+    return { status: value.status, file: typeof value.file === 'string' ? value.file : null, duration: typeof value.duration === 'number' ? value.duration : null, edit_version: typeof value.edit_version === 'string' ? value.edit_version : null, product_visible: typeof value.product_visible === 'boolean' ? value.product_visible : null, review }
   } catch {
     return null
   }
@@ -131,6 +137,7 @@ export function checkEdits(
       const sidecar = options.librarySidecars.get(clip.file)
       if (!sidecar) problems.push(`Library b-roll ${name}: not edited for this shoot yet (no ${name}.klip.json beside it)`)
       else if (sidecar.status !== 'edited' || !sidecar.file) problems.push(`Library b-roll ${name}: Klip couldn't edit it`)
+      else if (sidecar.review?.needed) warnings.push(`Library b-roll ${name}: ${[...sidecar.review.reasons, ...sidecar.review.notes].join('; ') || 'worth a look'}`)
     }
   }
 

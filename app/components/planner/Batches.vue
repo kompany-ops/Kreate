@@ -218,7 +218,7 @@ const scriptOf = (kind: string, code: string) => {
 }
 function describe(element: Element): { title: string, detail: string } {
   switch (element.kind) {
-    case 'treatment': return { title: plan.value?.treatments?.find(t => t.slug === element.key)?.name ?? element.key, detail: '' }
+    case 'treatment': return { title: plan.value?.treatments?.find(t => t.slug === element.key)?.name ?? (element.key === FACE_TO_CAMERA.slug ? FACE_TO_CAMERA.name : element.key), detail: '' }
     case 'format': return { title: element.key, detail: formatName(element.key) }
     case 'person': return { title: plan.value?.people?.find(person => person.slug === element.key)?.name ?? element.key, detail: '' }
     case 'hook_type': return { title: element.key, detail: '' }
