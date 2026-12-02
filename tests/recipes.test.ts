@@ -431,6 +431,21 @@ describe('treatments', () => {
     expect(buildRecipes(m).some(recipe => recipe.treatment?.slug === 'search-then-face-to-camera')).toBe(true)
   })
 
+  it('plays a companion on its own over Face to camera: a combination with its own slug, so batched (manifest 15)', () => {
+    const m = withTreatments(clips, [treatment('Search bar', 'overlay', ['text']), treatment('Greenscreen', 'footage', ['speaker_video'])])
+    m.schema_version = 15
+    const recipes = buildRecipes(m)
+    const search = recipes.find(recipe => recipe.treatment?.slug === 'search-bar')!
+    expect(search.id.endsWith('_search-bar')).toBe(true)
+    expect(search.treatment).toMatchObject({ name: 'Search bar + Face to camera', component: 'combo', auto: true })
+    expect(search.treatment!.parts!.map(part => part.slug)).toEqual(['search-bar', 'face-to-camera'])
+    expect(recipeElements(search).filter(element => element.kind === 'treatment').map(element => element.key)).toEqual(['search-bar', 'face-to-camera'])
+    // with greenscreen it's still its own combination, and both go into batches
+    const batched = chooseBatch(recipes, { size: recipes.length }).map(recipe => recipe.treatment?.slug ?? null)
+    expect(batched).toContain('search-bar')
+    expect(batched).toContain('search-bar-greenscreen')
+  })
+
   it('re-lays the beats for a layout treatment, and skips one that would change nothing', () => {
     const recipes = buildRecipes(withTreatments(clips, [
       treatment('Face to camera', 'layout', ['speaker_video'], { show: 'face' }),

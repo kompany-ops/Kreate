@@ -37,7 +37,7 @@
 import type { BrollClip, Manifest, TakeClip } from './manifest'
 import type { BeatShow } from './shootsheet'
 import type { TakeBlocks, TakeRole, TakeText } from './klip'
-import { backdropRoles, combinationsOf, combinedTreatment, hasIngredient, isDrawable, isLoneCompanion, treatmentIngredients } from './klip'
+import { COMPANION_COMPONENTS, backdropRoles, combinationsOf, combinedTreatment, hasIngredient, isDrawable, isLoneCompanion, treatmentIngredients } from './klip'
 import { beatWordings, parseBeats, slugify } from './slots'
 
 /**
@@ -306,7 +306,13 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
     : planned
   // layouts (and combinations with a layout part) re-lay the beats; the rest are drawn on top
   const layouts = treatments.filter(treatment => layoutOf(treatment))
-  const others = treatments.filter(treatment => !layoutOf(treatment))
+  // a companion on its own (the search bar, unusual text placement) plays over the Face to camera
+  // version, so it's that combination (Joe, 2026-12-01): drawn the same, scored through both parts,
+  // and its slug, so its recipe IDs, as they were
+  const others = treatments.filter(treatment => !layoutOf(treatment)).map(treatment =>
+    (manifest.schema_version ?? 0) >= AUTO_COMBINATIONS_FROM && treatment.component !== 'combo' && COMPANION_COMPONENTS.includes(treatment.component)
+      ? { ...combinedTreatment([treatment, FACE_TO_CAMERA_TREATMENT]), slug: treatment.slug } as RecipeTreatment
+      : treatment)
   const offer = (manifest.plan.shoot.slot_values as Record<string, unknown> | null | undefined)?.offer
   const hasOffer = typeof offer === 'string' && offer.trim() !== ''
 
