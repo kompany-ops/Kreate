@@ -296,7 +296,10 @@ const defaults = reactive({
   productive_hours_per_day: 6,
   words_per_second: 2.5
 })
-/** General product shots suggested on every shoot (pack shots, label close-ups…). */
+/**
+ * General product shots suggested on every shoot: no longer edited or used (2026-12-02, b-roll is
+ * only a format beat's; product shots are suggested on a format's beat). Kept as saved.
+ */
 const generalBroll = ref<BrollSuggestion[]>([])
 /** Presets for the sanity checks on clips submitted from the checklist. VO shares are shown as %. */
 const clipChecks = reactive({
@@ -613,21 +616,6 @@ async function saveDefaults() {
             </div>
             <template #footer>
               <UButton label="Save chat updates" :loading="saving" @click="saveChatEvents" />
-            </template>
-          </UCard>
-
-          <UCard>
-            <template #header>
-              <h3 class="font-semibold text-highlighted">
-                General product shots
-              </h3>
-              <p class="text-sm text-muted">
-                Suggested in every shoot's "General product shots" b-roll section: pack shots, label close-ups and the like. Beat-specific suggestions are set on each format in the Library.
-              </p>
-            </template>
-            <BrollSuggestionsEditor v-model="generalBroll" placeholder="e.g. Pack shot on a clean surface" />
-            <template #footer>
-              <UButton label="Save product shots" :loading="saving" @click="saveDefaults" />
             </template>
           </UCard>
 

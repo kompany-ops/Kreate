@@ -38,7 +38,7 @@ export function registerAccountTools(kit: AccountToolKit) {
   // --- voice, slots, rules, defaults ------------------------------------------------------------
   server.registerTool('update_workspace', {
     title: 'Update workspace',
-    description: 'Change the organisation\'s Settings (the team only): its profile and voice (what get_workspace gives you to write by), its channel slots, its script rules (words to avoid), speech pace, planning defaults and general product shots. Only what you pass changes; lists you pass replace what\'s there, so start from get_workspace. Confirm with the person before replacing or removing slots or rules.',
+    description: 'Change the organisation\'s Settings (the team only): its profile and voice (what get_workspace gives you to write by), its channel slots, its script rules (words to avoid), speech pace and planning defaults. Only what you pass changes; lists you pass replace what\'s there, so start from get_workspace. Confirm with the person before replacing or removing slots or rules.',
     inputSchema: z.object({
       profile: z.object({
         about: z.string().max(1000).optional().describe('What the organisation is'),
@@ -66,7 +66,6 @@ export function registerAccountTools(kit: AccountToolKit) {
       minutes_per_cta_sync: z.number().min(0).max(120).optional().describe('Minutes to film an on-camera CTA'),
       minutes_per_cta_vo: z.number().min(0).max(120).optional().describe('Minutes to record a voiceover CTA'),
       productive_hours_per_day: z.number().min(0.5).max(24).optional(),
-      general_broll: z.array(z.string().min(1).max(300)).max(50).optional().describe('General product shots suggested on every shoot, replacing the current ones'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: true }
@@ -74,7 +73,7 @@ export function registerAccountTools(kit: AccountToolKit) {
     profile?: Partial<Record<'about' | 'products' | 'creators' | 'audience' | 'voice' | 'language', string>>, voice?: string | null,
     channel_slots?: { name: string, description?: string, example?: string }[], script_rules?: { phrases: string[], message: string, suggestion?: string }[],
     words_per_second?: number, default_batch_size_pct?: number, minutes_per_hook?: number, minutes_per_vo?: number, minutes_per_cta_sync?: number,
-    minutes_per_cta_vo?: number, productive_hours_per_day?: number, general_broll?: string[], organisation?: string
+    minutes_per_cta_vo?: number, productive_hours_per_day?: number, organisation?: string
   }, org, db) => {
     teamOnly(org.role, 'Settings')
     const row = await settingsRow(db)
@@ -95,7 +94,6 @@ export function registerAccountTools(kit: AccountToolKit) {
       if (input[key] !== undefined) fields[key] = input[key]
     }
     if (input.default_batch_size_pct !== undefined) fields.default_submission_rate = Math.round(input.default_batch_size_pct * 10) / 1000
-    if (input.general_broll) fields.general_broll = parseSuggestions(input.general_broll.map(description => ({ description })))
     if (!Object.keys(fields).length) return failure('Nothing to change: pass what should change.')
     check(await db.from('settings').update(fields as Update<'settings'>).eq('id', row.id))
     const after = await settingsRow(db)

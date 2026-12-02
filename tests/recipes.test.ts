@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrollClip, Manifest, TakeClip } from '../shared/utils/manifest'
 import type { Recipe } from '../shared/utils/recipes'
 import { elementId, elementRecords, elementState, pickBatch, recipeElements } from '../shared/utils/batchLoop'
-import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
+import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, SPEAKER_STRETCH_SECONDS, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
 
 /** every block and text Klip could make for a take, so any treatment has what it needs */
 const everything = (file: string) => ({
@@ -70,6 +70,45 @@ describe('buildRecipes', () => {
       ...nixBroll
     ]))
     expect(recipe!.vo.beats[0]!.broll.at(-1)).toBe('nix/b-roll/general/g1.mp4')
+  })
+
+  it('never tops a beat up with product shots from manifest 18: b-roll is only ever under a format beat', () => {
+    const m = manifest([
+      take('hook', 'H01', 'joe', 'nix'),
+      ...vo('V01', 'joe', 'nix', [['problem', 7]]),
+      take('cta', 'C01', 'joe', 'nix'),
+      ...nixBroll
+    ])
+    m.schema_version = 18
+    const [recipe] = buildRecipes(m)
+    expect(recipeBroll(recipe!)).not.toContain('nix/b-roll/general/g1.mp4')
+    // nor another beat's clips: only the problem beat's own (and the speaker never just flashes up)
+    expect(recipe!.vo.beats[0]!.broll.every(file => file.startsWith('nix/b-roll/problem/'))).toBe(true)
+  })
+
+  it('never shows the speaker for a split second at the end of a part (manifest 18): drops clips, or plays the speaker throughout', () => {
+    const build = (length: number, durations: number[]) => {
+      const m = manifest([
+        take('hook', 'H01', 'joe', 'nix'),
+        ...vo('V01', 'joe', 'nix', [['problem', length]]),
+        take('cta', 'C01', 'joe', 'nix'),
+        ...durations.map((duration, i) => clip('nix', 'problem', `p${i + 1}`, duration))
+      ])
+      m.schema_version = 18
+      return buildRecipes(m)[0]!.vo.beats[0]!
+    }
+    // 2 + 2 + 2.2 = 6.2s of a 7s beat would leave the speaker 0.8s: one clip goes
+    const beat = build(7, [2, 2, 2.2])
+    expect(beat.broll).toHaveLength(2)
+    expect(7 - beat.speaker_from!).toBeGreaterThanOrEqual(SPEAKER_STRETCH_SECONDS)
+    // never a held last frame: 0.2s short goes to the speaker too, for 1.5s or more
+    const nearly = build(6.4, [2, 2, 2.2])
+    expect(nearly.speaker_from).not.toBeNull()
+    expect(6.4 - nearly.speaker_from!).toBeGreaterThanOrEqual(SPEAKER_STRETCH_SECONDS)
+    // b-roll covering the part to the end is left alone
+    expect(build(6, [2, 2, 2.2]).speaker_from).toBeNull()
+    // 1.2s of a 2.2s beat: dropping it leaves no b-roll, so the speaker plays the whole beat
+    expect(build(2.2, [1.2])).toMatchObject({ broll: [], speaker_from: 0 })
   })
 
   it('never plays a clip twice in a video: when the clips run out, the speaker takes over', () => {

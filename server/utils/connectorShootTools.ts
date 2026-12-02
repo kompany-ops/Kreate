@@ -629,8 +629,10 @@ export function registerShootTools(kit: ShootToolKit) {
   }))
 
   // --- b-roll -------------------------------------------------------------------------------------------
-  /** A b-roll section: a format on the plan (its b-roll beats), or the general product shots. */
-  function sectionOf(bundle: LoadedShoot, section: string) {
+  /** A b-roll section: a format on the plan (its b-roll beats); "general" names older shots with no format (none are added any more). */
+  function sectionOf(bundle: LoadedShoot, section: string, adding = false) {
+    // b-roll is only ever a format beat's (Joe, 2026-12-02): "general" names older shots, never new ones
+    if (same(section, 'general') && adding) throw new Error(`B-roll goes under a format's beat, never in "general": product shots there would fill gaps in any beat. Use one of ${bundle.shoot.code}'s formats (${planFormats(bundle).map(entry => entry.code).join(', ') || 'none yet'}); a format can have a beat for product shots.`)
     if (same(section, 'general')) return { formatId: null as string | null, code: 'general', beats: null as string[] | null, suggestions: null as Record<string, { description: string }[]> | null }
     const format = planFormats(bundle).find(entry => same(entry.code, section))
     if (!format) throw new Error(`${section.toUpperCase()} isn't on ${bundle.shoot.code}'s plan. Sections are its formats (${planFormats(bundle).map(entry => entry.code).join(', ') || 'none yet'}) and "general".`)
@@ -644,20 +646,20 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('add_broll', {
     title: 'Add b-roll',
-    description: 'Add b-roll shots to a shoot\'s b-roll list (shared by every channel): in a format\'s section, under one of its beats that\'s shown over b-roll, or in "general" (product shots any VO can use, beat "product"). A shot can be for one product feature: it then only goes under VOs about it. Or add the team\'s suggested shots for a section or beat. ' + BROLL_LINKING,
+    description: 'Add b-roll shots to a shoot\'s b-roll list (shared by every channel): in a format\'s section, under one of its beats (b-roll only ever goes under a format\'s beat: there are no general product shots). A shot can be for one product feature: it then only goes under VOs about it. Or add the team\'s suggested shots for a section or beat. ' + BROLL_LINKING,
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
-        section: z.string().max(20).describe('A format code on the plan, or "general"'),
-        beat: z.string().max(60).optional().describe('The beat it goes under (general: "product", the default)'),
+        section: z.string().max(20).describe('A format code on the plan'),
+        beat: z.string().max(60).optional().describe('The beat it goes under'),
         description: z.string().min(1).max(500).optional().describe('What to film (left out with same_as: it takes that shot\'s)'),
         feature: z.string().max(120).optional().describe('The product feature it shows, by name (draft only)'),
         same_as: z.string().uuid().optional().describe('Draft only: the id of an existing shot this is the same as (filmed once with it, one clip for both)')
       })).max(50).optional(),
       suggested: z.array(z.object({
-        section: z.string().max(20).describe('A format code on the plan, or "general"'),
+        section: z.string().max(20).describe('A format code on the plan'),
         beat: z.string().max(60).optional().describe('Only this beat\'s suggestions (default every beat)')
-      })).max(20).optional().describe('Add the suggested shots written on the format (or in Settings for general) that aren\'t on the list yet'),
+      })).max(20).optional().describe('Add the suggested shots written on the format that aren\'t on the list yet'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
@@ -679,7 +681,7 @@ export function registerShootTools(kit: ShootToolKit) {
       return name
     }
     for (const shot of shots ?? []) {
-      const section = sectionOf(bundle, shot.section)
+      const section = sectionOf(bundle, shot.section, true)
       const beat = beatIn(section, shot.beat)
       let featureId: string | null = null
       if (shot.feature) {
@@ -708,7 +710,7 @@ export function registerShootTools(kit: ShootToolKit) {
     }
     let general: { description: string }[] | null = null
     for (const ask of suggested ?? []) {
-      const section = sectionOf(bundle, ask.section)
+      const section = sectionOf(bundle, ask.section, true)
       let lists: [string, { description: string }[]][]
       if (section.suggestions) {
         const beats = ask.beat ? [beatIn(section, ask.beat)] : section.beats!

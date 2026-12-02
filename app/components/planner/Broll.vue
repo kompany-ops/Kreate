@@ -75,11 +75,15 @@ export interface BrollSection extends AccordionItem {
 }
 
 const formatIds = computed(() => props.formats.map(format => format.id))
-/** Shots in the general section: no format, or a format no VO on the shoot uses any more. */
+/**
+ * B-roll is only ever a format beat's (Joe, 2026-12-02: no general product shots, so product shots
+ * never end up filling a problem beat). A shot whose format no VO on the shoot uses any more is
+ * "not in a format": it's listed to move (Also for…) or remove, and nothing new goes there.
+ */
 const isGeneral = (shot: Row<'broll_shots'>) => !shot.format_id || !formatIds.value.includes(shot.format_id)
 
 const sections = computed<BrollSection[]>(() => {
-  const generalBeats = [...new Set(['product', ...props.shots.filter(isGeneral).map(shot => shot.beat)])]
+  const strayBeats = [...new Set(props.shots.filter(isGeneral).map(shot => shot.beat))]
   return [
     ...props.formats.map(format => ({
       value: format.id,
@@ -91,15 +95,17 @@ const sections = computed<BrollSection[]>(() => {
       beatDescriptions: format.beat_descriptions ?? {},
       suggestions: parseBeatSuggestions(format.beat_broll)
     })),
-    {
-      value: 'general',
-      label: 'General product shots',
-      description: 'Pack shots and product close-ups any VO can use.',
-      formatId: null,
-      beats: generalBeats,
-      beatDescriptions: { product: 'Clean shots of the product on its own: packaging, label, texture, in hand.' },
-      suggestions: { product: parseSuggestions(settings.value?.general_broll) }
-    }
+    ...(strayBeats.length
+      ? [{
+          value: 'general',
+          label: 'Not in a format',
+          description: 'In a format no VO on this shoot uses any more. Use each for a format beat (Also for…) or remove it.',
+          formatId: null,
+          beats: strayBeats,
+          beatDescriptions: {},
+          suggestions: {}
+        }]
+      : [])
   ]
 })
 // all panels start collapsed
@@ -111,7 +117,7 @@ const sectionShots = (section: BrollSection) => section.beats.flatMap(beat => sh
 const count = (shots: Row<'broll_shots'>[]) => shots.filter(shot => shot.status !== 'skipped').length
 const totalShots = computed(() => count(props.shots))
 
-/** Suggestions are written by the team: on each format's beats, and in Settings for general product shots. */
+/** Suggestions are written by the team, on each format's beats. */
 const presetsFor = (section: BrollSection, beat: string) => section.suggestions[beat] ?? []
 /** Suggestions for a beat that haven't been added yet. */
 const suggestionsFor = (section: BrollSection, beat: string) => {
@@ -185,9 +191,9 @@ function suggestionMenu(section: BrollSection, beat: string): DropdownMenuItem[]
 // --- one shot, several beats ------------------------------------------------------------------
 const sectionOf = (shot: Row<'broll_shots'>) => sections.value.find(section => section.formatId ? shot.format_id === section.formatId : isGeneral(shot))
 const featureName = (id: string | null) => features.value.find(feature => feature.value === id)?.label ?? null
-/** where a shot is used, e.g. "F02 · problem", "F02 · problem (Joint care)" or "General · product" */
+/** where a shot is used, e.g. "F02 · problem" or "F02 · problem (Joint care)" */
 const placeLabel = (shot: Row<'broll_shots'>) =>
-  `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'General'} · ${shot.beat}${shot.feature_id ? ` (${featureName(shot.feature_id)})` : ''}`
+  `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'Not in a format'} · ${shot.beat}${shot.feature_id ? ` (${featureName(shot.feature_id)})` : ''}`
 /** the whole linked group a shot is in, lead first */
 const groupOf = (shot: Row<'broll_shots'>) => {
   const lead = leadOf(shot) ?? shot
@@ -196,13 +202,13 @@ const groupOf = (shot: Row<'broll_shots'>) => {
 const leadOf = (shot: Row<'broll_shots'>) => shot.same_as ? props.shots.find(entry => entry.id === shot.same_as) ?? null : null
 const followersOf = (shot: Row<'broll_shots'>) => props.shots.filter(entry => entry.same_as === shot.id)
 /**
- * The other places a shot can also be used for, as a menu: each beat of each format (and general
- * product shots), generic or for one of the product's features, where the group can go (linkFits).
+ * The other places a shot can also be used for, as a menu: each beat of each format, generic or
+ * for one of the product's features, where the group can go (linkFits).
  */
 function alsoForMenu(shot: Row<'broll_shots'>): DropdownMenuItem[][] {
   const group = groupOf(shot)
   const choices = [{ label: 'Generic', value: null as string | null }, ...features.value.map(feature => ({ label: feature.label, value: feature.value as string | null }))]
-  return sections.value.map(section => section.beats.flatMap((beat): DropdownMenuItem[] => {
+  return sections.value.filter(section => section.formatId).map(section => section.beats.flatMap((beat): DropdownMenuItem[] => {
     const where = `${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}`
     const open = choices.filter(choice => linkFits(group, { format_id: section.formatId, feature_id: choice.value }))
     if (!open.length) return []
@@ -394,7 +400,7 @@ async function remove(shot: Row<'broll_shots'>) {
                   variant="ghost"
                 />
               </UDropdownMenu>
-              <UButton label="Custom shot" icon="i-lucide-plus" size="xs" color="neutral" variant="subtle" @click="add(item as BrollSection, beat)" />
+              <UButton v-if="(item as BrollSection).formatId" label="Custom shot" icon="i-lucide-plus" size="xs" color="neutral" variant="subtle" @click="add(item as BrollSection, beat)" />
             </div>
           </div>
 

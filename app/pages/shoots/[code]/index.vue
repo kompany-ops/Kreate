@@ -433,7 +433,7 @@ function clearFormats() {
     lines: [
       `${plural(shootFormats.value.length, 'format')} come off the plan.`,
       ...(vos.length ? [`All ${plural(vos.length, 'VO')} come off the structure for everyone.`] : []),
-      ...(formatShots.length ? [`${plural(formatShots.length, 'b-roll shot')} in their sections go too. General product shots stay.`] : [])
+      ...(formatShots.length ? [`${plural(formatShots.length, 'b-roll shot')} in their sections go too.`] : [])
     ],
     action: async () => {
       await deleteIds('shoot_items', vos.flatMap(group => group.items.map(item => item.id)))
@@ -449,7 +449,7 @@ function clearBroll() {
   if (!shots.length) return
   confirmClear.value = {
     title: 'Clear all b-roll?',
-    lines: [`${plural(shots.length, 'b-roll shot')} go, including general product shots.`, 'Formats and their sections stay.'],
+    lines: [`${plural(shots.length, 'b-roll shot')} go.`, 'Formats and their sections stay.'],
     action: () => deleteIds('broll_shots', shots.map(shot => shot.id))
   }
 }
@@ -1289,12 +1289,12 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
         <!-- Statics: static formats, their copy, and the stills to take (docs/spec-statics.md) -->
         <PlannerStatics v-else-if="tab === 'statics'" :bundle="bundle" :draft="isDraft" :live="live" @changed="refresh" />
 
-        <!-- B-roll: shots to film for each format's beats, plus general product shots -->
+        <!-- B-roll: shots to film for each format's beats -->
         <UCard v-else>
           <template #header>
             <div class="flex items-start justify-between gap-2">
               <p class="text-sm text-muted">
-                A section for each format, by beat, plus general product shots. Shared by every channel.
+                A section for each format, by beat. Shared by every channel.
               </p>
               <UButton
                 v-if="isDraft && bundle.broll.length"

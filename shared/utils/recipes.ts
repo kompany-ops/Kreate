@@ -76,6 +76,8 @@ export const RECIPES_SCHEMA_VERSION = 6
 export const AUTO_COMBINATIONS_FROM = 15
 /** the manifest schema from which a layout re-lays only the VO's beats, never a standalone VO's own hook and CTA */
 export const FOOTAGE_AGNOSTIC_FROM = 16
+/** the manifest schema from which b-roll only goes under its own beat: no product shots or other beats' clips topping a beat up */
+export const FORMAT_BROLL_ONLY_FROM = 18
 
 export interface RecipeBeat {
   beat: string
@@ -197,6 +199,15 @@ export interface BrollState {
 
 /** a shortfall shorter than this is covered by the last clip holding its last frame, not a cut to the speaker */
 export const SPEAKER_MIN_SECONDS = 0.5
+/**
+ * From manifest 18 (Joe, 2026-12-02, after split-second speaker flashes before the CTA in S006):
+ * the speaker never shows for less than this at the end of a part. Its last b-roll clips are
+ * dropped (and stay free for later in the video) until it does; Klip's renderer applies the same
+ * rule as a safety net.
+ */
+export const SPEAKER_STRETCH_SECONDS = 1.5
+/** ...and if that leaves less b-roll than this, the speaker plays the whole part. */
+export const BROLL_MIN_SECONDS = 0.8
 
 /** What plays under a part: its clips, and where the speaker takes over when they run out (null: they cover it). */
 export interface BrollCover {
@@ -211,8 +222,10 @@ export interface BrollCover {
  * speaker's take shows, full frame, for the rest of the part (`speakerFrom`, the second it starts);
  * when they'd cover less than half of it, the whole part is the speaker and its clips stay unused.
  * A take sent as sound only (`speaker` false) has no speaker to cut to: it plays what clips there are.
+ * With `stretch` (manifest 18) a part never holds its last frame: any shortfall is the speaker, for
+ * at least SPEAKER_STRETCH_SECONDS, or the speaker throughout.
  */
-function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = [], speaker = true): BrollCover {
+function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = [], speaker = true, stretch = false): BrollCover {
   const order = (clips: BrollClip[]) => [...clips].sort((a, b) => hash(`${seed}|${a.file}`) - hash(`${seed}|${b.file}`))
   const files = new Set<string>()
   const pool = [...order(own), ...order(extra), ...order(rest)]
@@ -225,7 +238,17 @@ function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: Bro
     covered += clip.duration!
   }
   if (speaker && covered < duration / 2) return { files: [], speakerFrom: 0 }
+  // from manifest 18 a part never holds its last frame (Joe, 2026-12-02): any shortfall goes to the
+  // speaker, and never for a split second: the last clips are dropped until it has a proper stretch,
+  // and it's the speaker throughout when that leaves hardly any b-roll
+  if (speaker && stretch && covered < duration) {
+    while (picks.length && duration - covered < SPEAKER_STRETCH_SECONDS) covered -= picks.pop()!.duration!
+    if (covered < BROLL_MIN_SECONDS) return { files: [], speakerFrom: 0 }
+    for (const clip of picks) state.uses.set(clip.file, 1)
+    return { files: picks.map(clip => clip.file), speakerFrom: Math.round(covered * 1000) / 1000 }
+  }
   for (const clip of picks) state.uses.set(clip.file, 1)
+  // before manifest 18 a shortfall under SPEAKER_MIN_SECONDS held the last clip's last frame
   const short = speaker ? duration - covered : 0
   return { files: picks.map(clip => clip.file), speakerFrom: short >= SPEAKER_MIN_SECONDS ? Math.round(covered * 1000) / 1000 : null }
 }
@@ -367,7 +390,12 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
       const standalone = !!first.standalone
       // generic b-roll, plus b-roll for the feature this VO is about
       const channelBroll = channelBrollAll.filter(clip => !clip.feature || clip.feature === (first.feature ?? null))
-      const productShots = channelBroll.filter(clip => clip.section === 'general')
+      // before manifest 18 a beat whose own clips run short is topped up with general product shots,
+      // then the channel's other b-roll (other beats' clips); from 18 b-roll only goes under its own
+      // beat, so a beat that runs out shows the speaker (Joe, 2026-12-02)
+      const ownBeatOnly = (manifest.schema_version ?? 0) >= FORMAT_BROLL_ONLY_FROM
+      const productShots = ownBeatOnly ? [] : channelBroll.filter(clip => clip.section === 'general')
+      const topUp = ownBeatOnly ? [] : channelBroll
       const itemIds = [...new Set(beats.map(beat => beat.item_id))]
       const takeKeyOf = (take: TakeClip) => (take.option ?? 1) > 1 ? `${take.beat}~${take.option}` : take.beat
       // a standalone VO's own hook and CTA are its first and last beats; the rest is the VO
@@ -424,7 +452,7 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
             // the first selection keeps the seed recipes always had, so their IDs don't change
             const seed = variation ? `${base}|v${variation}` : base
             const played: BrollState = { uses: new Map() }
-            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, channelBroll, !take.audio_only)
+            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, topUp, !take.audio_only, ownBeatOnly)
             const none: BrollCover = { files: [], speakerFrom: null }
             const sectionOf = (name: string) => channelBroll.filter(clip => clip.section === slugify(name))
 
@@ -489,7 +517,7 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
                 const under: BrollState = { uses: new Map() }
                 const back = (take: TakeClip, role: TakeRole, own: BrollClip[], extra: BrollClip[], key: string): BrollCover => {
                   if (!roles.includes(roleOf(take, role)) || !take.duration || showOf(take) === 'screen' || showOf(take) === 'voice_note') return none
-                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, channelBroll, !take.audio_only)
+                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, topUp, !take.audio_only, ownBeatOnly)
                 }
                 const hookBack = back(hook, 'hook', sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
                 const beatBacks = body.map(beat => back(beat, 'beat', sectionOf(beat.beat ?? ''), productShots, beat.beat ?? ''))

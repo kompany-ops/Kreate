@@ -606,7 +606,8 @@ function sortedItems(bundle: ShootBundle): BundleItem[] {
  * shoot, but only those it can be used on. B-roll only ever goes under a VO on the same channel:
  * a format's shot under VOs with its beat (beats are filed by name, so any format with it), and a
  * product feature's only under VOs about that feature. So it's filmed on channels with such a VO;
- * with none anywhere, nobody films it. General product shots (no format) are filmed everywhere.
+ * with none anywhere, nobody films it. A shot with no format (general product shots, before
+ * 2026-12-02; Live shoots can still have them) is filmed everywhere.
  */
 export function brollChannelIds(
   bundle: { channels: { id: string }[], items: (Pick<BundleItem, 'kind' | 'status' | 'feature_slug' | 'channel_id'> & { format?: { beats: string[] } | null })[] },
@@ -994,6 +995,9 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * 8: the plan carries the treatments that are on (shoot sheet 7).
  * 7: VO clips are takes: `option` (which wording of the beat), `show` (face or broll) and, for a
  * standalone hook beat, `hook_type`; the plan follows shoot sheet 6.
+ * 18 (2026-12-02): no general product shots. B-roll only goes under its own beat (Joe): recipes no
+ * longer top a beat (or a backdrop) up with product shots or other beats' clips when its own run
+ * short; the speaker shows instead. Same shape.
  * 17 (2026-11-30): b-roll libraries (contract v6): the plan lists the library clips the shoot ticked
  * (`library_broll`, full Dropbox paths), and the Live manifest lists them as b-roll clips by full path.
  * 16 (2026-11-30): formats are footage-agnostic: every filmed VO beat is `face`, a CTA is always
@@ -1005,7 +1009,7 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * longer carry product_visible. 3: clips carry `feature` (VOs the feature they're about, b-roll its
  * feature folder or null).
  */
-export const MANIFEST_SCHEMA_VERSION = 17
+export const MANIFEST_SCHEMA_VERSION = 18
 
 /**
  * The manifest before the edits are in (spec §14): just the plan, version 0, no clips. Written
