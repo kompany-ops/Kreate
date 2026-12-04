@@ -10,7 +10,7 @@ import { sha256Hex } from './sha256'
 import { buildStaticPlan, staticPlanHashInput } from './kanvas'
 
 /** The contract version this code implements (docs/contract.md, top line). */
-export const KLIP_CONTRACT_VERSION = 7
+export const KLIP_CONTRACT_VERSION = 8
 /**
  * Index versions Kreate reads. Version 3 only added the spots of a hook's or CTA's other wordings
  * (§3): the index itself is unchanged, so a version 2 index still reads (a Klip that old leaves
@@ -20,9 +20,10 @@ export const KLIP_CONTRACT_VERSION = 7
  * rest is unchanged): Kreate never cuts to the speaker on one, since it has none to show. Version 6
  * (2026-11-30) only adds library b-roll: `complete` also waits for the shoot's library clips, which
  * are in sidecars beside them (`<file>.klip.json`), not in the index. Version 7 (2026-12-01) changes
- * only recipes.json (Face to camera is a treatment): the index is unchanged.
+ * only recipes.json (Face to camera is a treatment): the index is unchanged. Version 8 (2026-12-04)
+ * adds text videos, in recipes.json and report.json only: the index is unchanged.
  */
-export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5, 6, 7] as const
+export const KLIP_INDEX_VERSIONS = [2, 3, 4, 5, 6, 7, 8] as const
 
 // --- takes and their roles (§3) ----------------------------------------------------------
 
@@ -222,7 +223,7 @@ const KlipBrollSchema = z.object({
 })
 
 export const KlipIndexSchema = z.object({
-  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7)]),
+  schema_version: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8)]),
   klip_version: z.string(),
   plan_hash: z.string(),
   shoot: z.string(),

@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 7
+contract_version: 8
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -261,13 +261,57 @@ Lengths come from `duration` in the index.
 
 **Uploads**: Kreate stops writing `<spot>.srt` beside raw clips (`useClipUpload.ts`).
 
+**Never a held last frame** (manifest `schema_version` 18): a part's `broll` never runs short of its `speaker_from`. Where the clips fall short, Kreate sets `speaker_from` where they end, dropping the last clips until the speaker shows for at least 1.5 s, and gives the part to the speaker throughout (`speaker_from: 0`, `broll: []`) when under 0.8 s of b-roll would be left. `speaker_from: null` only ever means the b-roll covers the part to its end. The one exception is a take with `audio_only`, which has no speaker to cut to: there the last clip still holds.
+
+## 7b. Text videos (version 8)
+
+A **text video** has no talent and no voice: lines of on-screen text over an ordered list of shots, with music. Kreate plans them in their own Library and shoot sections (Videos: Structured and Text). **Text** (the words) and a text-video **format** (the shots behind them, one or more, in order, with the songs that suit it) are separate, and recipes combine them as structured recipes combine hooks and VOs. A Library hook can be used as text: it keeps its code, so it's scored as that hook.
+
+**Recipes** (`recipes.json` `schema_version` 7): text recipes sit in the same file as structured ones, marked `kind: "text"`. A recipe with no `kind` is structured. They go in their own batches (`batches/TB##.json`, same shape as `B##`), never mixed with structured recipes. A text format's shots are filmed per channel, like b-roll, so each text recipe belongs to the channel whose footage it uses.
+
+```ts
+interface TextRecipe {
+  kind: 'text'
+  id: string; slug: string; title: string
+  channel: string                     // the channel whose footage it uses (shots are filmed per channel, like b-roll): renders go to renders/<batch>/<channel>/
+  text: {
+    id: string; code: string          // a Library hook used as text carries the hook's code
+    lines: {
+      text: string                    // one screen-sized line, as Kreate wrote it (Klip splits a too-long one only as a safety net)
+      role?: 'hook' | 'body' | 'cta'  // cta: the design system may style it differently and hold it longer
+      emphasis?: string[]             // whole words or phrases in this line, matched case-insensitively; every match is emphasised
+      hold?: number                   // seconds on screen; overrides Klip's reading-speed timing
+    }[]
+  }
+  format: { code: string; name: string }
+  shots: {                            // in order
+    path: string                      // clip: shoot b-roll relative to edited/, as in structured recipes. still: relative to the shoot folder, raw, e.g. raw/<channel>/b-roll/text/TF01/2/<file>.jpg (never in edited/). Library clips and stills: absolute (§8)
+    kind: 'clip' | 'still'
+    from?: number; to?: number        // seconds in the edited clip; with no from, the slot starts at 0
+    seconds?: number                  // this shot's share of the video; otherwise the length is split evenly
+  }[]
+  music: { path: string; start?: number }   // absolute Dropbox path in the organisation's music library; start: offset in seconds
+}
+```
+
+- **Timing.** Klip times each line from reading speed (with a minimum hold), and `hold` overrides it. The video's length is the sum of the holds. Shots share that length in order, evenly unless one gives `seconds`. Klip moves a cut to the nearest line change when it's within about 0.5 s.
+- **Never a frozen frame.** A clip shorter than its slot ends early and its time goes to the later shots (or the earlier ones, for the last shot). A still fills any slot and is shown completely still: no push, pull, punch or other movement. If all the shots together are shorter than the video, the recipe fails ("not enough shot footage").
+- **Music.** Kreate picks one track per recipe from the format's songs, rotating through them. The track must run at least the video's length from `start`: a short one fails the recipe (never looped). Klip fades in (about 0.1 s) and out (about 1 s) and normalises to the speech target (-14 LUFS). Paths are absolute, so the manifest needn't list them. Every track has licence proof in Kreate, uploaded by the team or from a free database that allows commercial use in paid ads without attribution.
+- **Stills** are jpg, png or webp (Kreate converts HEIC to jpg on upload), at least 1080 px on the short side (Kreate warns below that; Klip scales up), and are cropped to fill 9:16 around the centre. They're never in `plan.library_broll` or the takes Klip edits, and need no sidecar.
+- **No VO, no captions.** The text is the picture, so there's no SRT. The look (fonts, animation, position, SFX) is the design system's; the recipe names no style.
+- **9:16 only**, like every recipe.
+- **Results.** `_klip.json` doesn't change (it has no recipes). `renders/<batch>/report.json` gives a text entry `kind: "text"` and `{ text: { id, code }, format: { code }, music, shots }` in place of hook, VO and CTA, plus the style used. Kreate reads results for scoring from there.
+- **Older Klip builds.** A Klip before version 8 doesn't check `recipes.json`'s `schema_version` and would fail on a text recipe. Klip from version 8 refuses a `recipes.json` newer than it knows, saying to update Klip. Kreate puts no text recipe in a batch until the organisation confirms a version 8 Klip is installed. Batches with only structured recipes are unaffected.
+
 ## 8. What the renderer composes
 
 Captions are always laid on last, over whatever picture plays, unless the treatment hides them.
 
-A path in a recipe that starts with `/` (version 6) is an absolute Dropbox path, a library clip, read from there; every other path is relative to the shoot's `edited/`. The leading `/` is the only marker.
+A path in a recipe that starts with `/` (version 6) is an absolute Dropbox path, a library clip, read from there; every other path is relative to the shoot's `edited/`, except a text recipe's `kind: "still"` shot (§7b), which is relative to the shoot folder. The leading `/` is the only marker.
 
-Wherever b-roll plays, it plays the part's own `broll`, in order, and the renderer never loops, repeats or borrows a clip from another part. If the clips run short of where the part needs them to, they play longer (up to their whole length) and the last one holds its last frame (a gap under 0.5 s, §7).
+Wherever b-roll plays, it plays the part's own `broll`, in order, and the renderer never loops, repeats or borrows a clip from another part. If the clips run short of where the part needs them to, they play longer (up to their whole length). From manifest 18 Kreate never lets them run short of `speaker_from` (§7); before it, the last one could hold its last frame over a gap under 0.5 s.
+
+A text recipe (§7b) is its shots in order, cut to the timing, with the text drawn over them by the design system and the music under them. Nothing from a structured recipe applies to it: no takes, treatments or captions.
 
 From a part's `speaker_from` on (§7, version 5), the picture is the part's own take, full frame and in sync, with no treatment: no cut-out over b-roll, no corner box. With `speaker_from: 0` the whole part plays untreated, like a face beat. This applies to every part that plays over b-roll: an untreated or `layout` broll beat, a standalone VO's hook shown over b-roll, a CTA in `vo` mode, and the VO beats of `greenscreen` and `picture_in_picture` (`face` ones included). Captions carry on over the speaker as usual. A version 4 recipe has no `speaker_from` and plays as before: an untreated beat's b-roll may still repeat to fill it.
 
@@ -301,5 +345,7 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 - **B-roll never repeats** (Joe, 2026-11-30, version 5): b-roll never repeats in a video; the speaker shows full frame, untreated, where it runs out.
 - **B-roll libraries** (Joe, 2026-11-30, version 6): b-roll outlives its shoot. Recipes play library clips from the library (no copy into the shoot); library clips are archived, never deleted; Klip re-edits a stale one when it edits a shoot that uses it, never at render.
 - **Every video is treated** (Joe, 2026-12-01, version 7): what was untreated is the built-in Face to camera treatment, balanced and scored like any other; recipes.json carries it as a `layout` treatment instead of `null`. The search bar and unusual text placement are companions: batched only in a combination with a VO or CTA treatment.
+
+- **Text videos** (Joe, 2026-12-04, version 8): no talent and no voiceover, only text and music over shots. Text and format are separate and written in the Library or a shoot. A format carries a set of songs that suit it, and each recipe gets one of them. Stills are allowed and never move. The look is Klip's design system's. Shots are filmed per channel, and text videos get their own batches (TB##).
 
 No open questions.

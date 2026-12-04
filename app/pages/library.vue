@@ -26,9 +26,9 @@ const allTabs = [
     help: 'A format is the structure of a VO: its beats and target length. Any CTA can follow any VO. VOs themselves are written in each shoot, for its product. Each format shows how many VOs are built on it.'
   },
   {
-    label: 'Statics',
+    label: 'Formats',
     value: 'statics',
-    icon: 'i-lucide-image',
+    icon: 'i-lucide-layout-template',
     help: 'Static ad formats: reusable structures for image ads (a Notes app screenshot, an offer-first banner…), each with its copy slots, the variants it can be made in (text, with the product, with a person), rules and example ads. Copy is written in each shoot, for its product, and Kanvas makes the ads.'
   },
   {
@@ -44,9 +44,40 @@ const allTabs = [
     help: 'Ways a finished video is presented: face to camera or over b-roll, a search bar, a text thread, greenscreen… Every one switched on is applied to every recipe that has what it needs, as an extra version.'
   }
 ]
-// treatments are how a creator's videos are cut, and static formats aren't shared with partners
-// yet: a brand account has neither
-const tabs = isPublisher.value ? allTabs.filter(t => t.value !== 'treatments' && t.value !== 'statics' && t.value !== 'broll') : allTabs
+// The Library is split like the content it makes (Joe, 2026-12-04): Videos, either Structured
+// (hook + VO + CTA, said on camera) or Text (on-screen text over shots, with music), and Statics.
+// Hooks and B-roll serve both kinds of video, so they're in both groups.
+const textTabs = [
+  {
+    label: 'Text',
+    value: 'text',
+    icon: 'i-lucide-type',
+    help: 'The words on screen in a text video, line by line. Library hooks can be used as text too, and are scored as that hook.'
+  },
+  {
+    label: 'Formats',
+    value: 'text-formats',
+    icon: 'i-lucide-layout-template',
+    help: 'A text video format is the shots behind the text, in order (clips or stills, filmed per channel like b-roll), and the songs that suit it. The same text can go over several formats.'
+  },
+  {
+    label: 'Music',
+    value: 'music',
+    icon: 'i-lucide-music',
+    help: 'Tracks for text videos. Every one must be cleared for paid ads with no attribution: licensed (with proof) or CC0 and public domain, which you can find here.'
+  }
+]
+const tabOf = (value: string) => [...allTabs, ...textTabs].find(t => t.value === value)!
+// treatments are how a creator's videos are cut, and static formats and text videos aren't shared
+// with partners yet: a brand account has neither
+const allGroups = [
+  { label: 'Structured videos', value: 'structured', icon: 'i-lucide-clapperboard', tabs: ['hooks', 'formats', 'ctas', 'treatments', 'broll'] },
+  { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['hooks', 'text', 'text-formats', 'music', 'broll'] },
+  { label: 'Statics', value: 'statics', icon: 'i-lucide-image', tabs: ['statics'] }
+]
+const groups = isPublisher.value
+  ? [{ ...allGroups[0]!, tabs: ['hooks', 'formats', 'ctas'] }]
+  : allGroups
 
 // Hooks has two views: the hook scripts, and the types they're tagged with
 const hookViews = [
@@ -54,16 +85,27 @@ const hookViews = [
   { label: 'Types', value: 'types', icon: 'i-lucide-compass' }
 ]
 
-// The open tab (and the Hooks view) live in the URL so they survive reloads and can be linked.
-// The old Angles and Hook types tabs open Hooks → Types.
+// The open group, tab (and Hooks view) live in the URL so they survive reloads and can be linked.
+// Old links still work: a tab only one group has opens that group (?tab=statics), and the old
+// Angles and Hook types tabs open Hooks → Types.
 const oldTypesTab = computed(() => route.query.tab === 'angles' || route.query.tab === 'hook-types')
+const group = computed({
+  get: () => {
+    const asked = groups.find(g => g.value === route.query.group)
+    if (asked) return asked.value
+    const tabValue = String(route.query.tab ?? '')
+    return (groups.find(g => g.tabs.includes(tabValue)) ?? groups[0]!).value
+  },
+  set: value => router.replace({ query: { group: value, tab: groups.find(g => g.value === value)!.tabs[0] } })
+})
+const groupTabs = computed(() => groups.find(g => g.value === group.value)!.tabs.map(tabOf))
 const tab = computed({
-  get: () => oldTypesTab.value ? 'hooks' : tabs.some(t => t.value === route.query.tab) ? String(route.query.tab) : 'hooks',
-  set: value => router.replace({ query: { tab: value } })
+  get: () => oldTypesTab.value ? 'hooks' : groupTabs.value.some(t => t.value === route.query.tab) ? String(route.query.tab) : groupTabs.value[0]!.value,
+  set: value => router.replace({ query: { group: group.value, tab: value } })
 })
 const hookView = computed({
   get: () => oldTypesTab.value || route.query.view === 'types' ? 'types' : 'scripts',
-  set: value => router.replace({ query: { tab: 'hooks', ...(value === 'types' ? { view: 'types' } : {}) } })
+  set: value => router.replace({ query: { group: group.value, tab: 'hooks', ...(value === 'types' ? { view: 'types' } : {}) } })
 })
 </script>
 
@@ -77,10 +119,20 @@ const hookView = computed({
       </UDashboardNavbar>
       <!-- The tabs' own bottom border is the toolbar's divider, so the active indicator sits on it.
            On phones the tabs are icons only; the label stays for screen readers. -->
+      <UDashboardToolbar v-if="groups.length > 1" class="border-b-0">
+        <UTabs
+          v-model="group"
+          :items="groups"
+          :content="false"
+          size="sm"
+          class="w-full sm:w-auto"
+          :ui="{ label: 'truncate max-sm:sr-only' }"
+        />
+      </UDashboardToolbar>
       <UDashboardToolbar class="items-end overflow-visible border-b-0 px-0 sm:px-0">
         <UTabs
           v-model="tab"
-          :items="tabs"
+          :items="groupTabs"
           :content="false"
           variant="link"
           class="w-full min-w-0"
@@ -124,8 +176,11 @@ const hookView = computed({
       <LibraryCtas v-else-if="tab === 'ctas'" />
       <LibraryFormats v-else-if="tab === 'formats'" />
       <LibraryStatics v-else-if="tab === 'statics'" />
+      <LibraryTexts v-else-if="tab === 'text'" />
+      <LibraryTextFormats v-else-if="tab === 'text-formats'" />
+      <LibraryMusic v-else-if="tab === 'music'" />
       <LibraryBroll v-else-if="tab === 'broll'" />
-      <LibraryTreatments v-else />
+      <LibraryTreatments v-else-if="tab === 'treatments'" />
     </template>
   </UDashboardPanel>
 </template>

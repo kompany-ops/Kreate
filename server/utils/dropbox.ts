@@ -143,6 +143,20 @@ export async function dropboxWriteText(accessToken: string, path: string, text: 
   })
 }
 
+/** Upload a file's bytes (under 150 MB, Dropbox's single-call limit); a name already taken gets a number. Returns the path it landed at. */
+export async function dropboxUploadBytes(accessToken: string, path: string, bytes: ArrayBuffer | Uint8Array): Promise<string> {
+  const result = await $fetch<{ path_display: string }>('https://content.dropboxapi.com/2/files/upload', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/octet-stream',
+      'Dropbox-API-Arg': dropboxArg({ path, mode: 'add', autorename: true, mute: true })
+    },
+    body: bytes
+  })
+  return result.path_display
+}
+
 /** Create one folder; fine if it's already there. */
 export async function dropboxEnsureFolder(accessToken: string, path: string) {
   await $fetch(`${API}/2/files/create_folder_v2`, {

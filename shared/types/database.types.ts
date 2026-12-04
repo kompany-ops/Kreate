@@ -2811,6 +2811,177 @@ export type Database = {
           },
         ]
       }
+      music_tracks: {
+        Row: {
+          archived: boolean
+          artist: string | null
+          created_at: string
+          created_by: string | null
+          duration: number
+          id: string
+          licence: string
+          licence_proof_path: string | null
+          licence_url: string | null
+          org_id: string
+          path: string
+          source: string
+          source_url: string | null
+          tags: string[]
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          archived?: boolean
+          artist?: string | null
+          created_at?: string
+          created_by?: string | null
+          duration: number
+          id?: string
+          licence: string
+          licence_proof_path?: string | null
+          licence_url?: string | null
+          org_id?: string
+          path: string
+          source?: string
+          source_url?: string | null
+          tags?: string[]
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          archived?: boolean
+          artist?: string | null
+          created_at?: string
+          created_by?: string | null
+          duration?: number
+          id?: string
+          licence?: string
+          licence_proof_path?: string | null
+          licence_url?: string | null
+          org_id?: string
+          path?: string
+          source?: string
+          source_url?: string | null
+          tags?: string[]
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      text_format_tracks: {
+        Row: {
+          org_id: string
+          sort_order: number
+          text_format_id: string
+          track_id: string
+        }
+        Insert: {
+          org_id?: string
+          sort_order?: number
+          text_format_id: string
+          track_id: string
+        }
+        Update: {
+          org_id?: string
+          sort_order?: number
+          text_format_id?: string
+          track_id?: string
+        }
+        Relationships: []
+      }
+      text_formats: {
+        Row: {
+          archived: boolean
+          brand_id: string | null
+          code: string
+          created_at: string
+          created_by: string | null
+          description: string | null
+          id: string
+          name: string
+          org_id: string
+          shots: Json
+          source_url: string | null
+          tags: string[]
+          updated_at: string
+        }
+        Insert: {
+          archived?: boolean
+          brand_id?: string | null
+          code: string
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          id?: string
+          name: string
+          org_id?: string
+          shots: Json
+          source_url?: string | null
+          tags?: string[]
+          updated_at?: string
+        }
+        Update: {
+          archived?: boolean
+          brand_id?: string | null
+          code?: string
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          id?: string
+          name?: string
+          org_id?: string
+          shots?: Json
+          source_url?: string | null
+          tags?: string[]
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      text_templates: {
+        Row: {
+          archived: boolean
+          brand_id: string | null
+          code: string
+          created_at: string
+          created_by: string | null
+          id: string
+          lines: Json
+          notes: string | null
+          org_id: string
+          source_url: string | null
+          tags: string[]
+          updated_at: string
+        }
+        Insert: {
+          archived?: boolean
+          brand_id?: string | null
+          code: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          lines: Json
+          notes?: string | null
+          org_id?: string
+          source_url?: string | null
+          tags?: string[]
+          updated_at?: string
+        }
+        Update: {
+          archived?: boolean
+          brand_id?: string | null
+          code?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          lines?: Json
+          notes?: string | null
+          org_id?: string
+          source_url?: string | null
+          tags?: string[]
+          updated_at?: string
+        }
+        Relationships: []
+      }
       static_render_reviews: {
         Row: {
           decided_at: string
