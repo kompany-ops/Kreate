@@ -180,7 +180,9 @@ export function registerShootTools(kit: ShootToolKit) {
         const format = formats.find(entry => entry.id === shot.format_id)
         return {
           id: shot.id,
-          section: format?.code ?? 'general',
+          // a text video format's shot: in its format, in order (it comes and goes with the format)
+          section: shot.text_format?.code ?? format?.code ?? 'general',
+          ...(shot.text_format_id ? { text_video_shot: shot.position, still: shot.still || undefined } : {}),
           beat: shot.beat,
           description: shot.description,
           feature: shot.feature?.name ?? null,
@@ -808,13 +810,16 @@ export function registerShootTools(kit: ShootToolKit) {
     let targets = bundle.broll.filter(shot => ids?.includes(shot.id))
     const unknown = (ids ?? []).filter(id => !bundle.broll.some(shot => shot.id === id))
     if (unknown.length) return failure(`These aren't b-roll shots on ${bundle.shoot.code}: ${unknown.join(', ')}.`)
+    const textShots = targets.filter(shot => shot.text_format_id)
+    if (textShots.length) return failure(`${textShots.map(shot => `${shot.text_format?.code ?? 'A text video format'} shot ${shot.position}`).join(', ')} come with their text video format: take the format off the shoot instead.`)
     if (section) {
       const formatIds = planFormats(bundle).map(format => format.id)
+      const structured = bundle.broll.filter(shot => !shot.text_format_id)
       const inSection = same(section, 'all')
-        ? bundle.broll
+        ? structured
         : same(section, 'general')
-          ? bundle.broll.filter(shot => !shot.format_id || !formatIds.includes(shot.format_id))
-          : bundle.broll.filter(shot => shot.format_id === sectionOf(bundle, section).formatId)
+          ? structured.filter(shot => !shot.format_id || !formatIds.includes(shot.format_id))
+          : structured.filter(shot => shot.format_id === sectionOf(bundle, section).formatId)
       targets = [...new Map([...targets, ...inSection].map(shot => [shot.id, shot])).values()]
     }
     if (!targets.length) return failure('Nothing to remove.')

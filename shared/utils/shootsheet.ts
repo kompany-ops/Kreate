@@ -1,5 +1,6 @@
 // Shoot codes, folder paths and the export builders (spec §10). Pure: shared by the
 // builder, the shot sheet and the Nitro export routes.
+import type { BundleText } from './textVideos'
 import type { BundleStatics } from './statics'
 import type { LibraryTick } from './brollLibrary'
 import { libraryChannels } from './brollLibrary'
@@ -166,7 +167,18 @@ export interface BundleBroll {
   feature?: { slug: string, name: string } | null
   /** the shot this one is the same as (used for this beat too, filmed once with it); null = its own */
   same_as?: string | null
+  /** a text video format's shot (docs/contract.md §7b): filmed per channel, never under a VO */
+  text_format_id?: string | null
+  /** the text format (its code names the shot's folder) */
+  text_format?: { code: string, name: string } | null
+  /** its place in the text format, from 1 */
+  position?: number | null
+  /** a photo, not a clip (text format shots only) */
+  still?: boolean
 }
+
+/** A text video format's shot (not a structured format's b-roll). */
+export const isTextShot = (shot: Pick<BundleBroll, 'text_format_id'>) => !!shot.text_format_id
 
 /** A Library treatment that's on: applied to every recipe that has what it needs (§12b). */
 export interface BundleTreatment {
@@ -219,6 +231,8 @@ export interface ShootBundle {
   channelPeople?: Record<string, string[]>
   /** its static formats, static copy and stills (docs/spec-statics.md) */
   statics?: BundleStatics
+  /** its text videos: text formats and text (docs/contract.md §7b) */
+  text?: BundleText
   /** the org's channel slots (Settings → Scripts): a line that uses one is filmed per channel */
   channelSlots?: string[]
 }
@@ -511,7 +525,10 @@ export function itemPath(bundle: ShootBundle, item: BundleItem, stage: ClipStage
  * B-roll for one product feature goes a level down, `…/b-roll/<beat>/<feature slug>`, and only
  * under VOs about that feature; what's directly in the beat folder is generic.
  */
-export function brollFolder(bundle: ShootBundle, shot: Pick<BundleBroll, 'format_id' | 'beat' | 'feature'>, channelId: string | null, stage: ClipStage = 'raw'): string {
+export function brollFolder(bundle: ShootBundle, shot: Pick<BundleBroll, 'format_id' | 'beat' | 'feature'> & Partial<Pick<BundleBroll, 'text_format_id' | 'text_format' | 'position'>>, channelId: string | null, stage: ClipStage = 'raw'): string {
+  // a text format's shot: b-roll/_text/<format code>/<position> (the underscore keeps it apart from
+  // any beat's folder, so a structured VO never draws on it)
+  if (shot.text_format_id) return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, channelId)}/b-roll/_text/${shot.text_format?.code ?? 'TF'}/${shot.position ?? 1}`
   const section = shot.format_id ? slugify(shot.beat) || 'misc' : 'general'
   const feature = shot.feature?.slug ? `/${shot.feature.slug}` : ''
   return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, channelId)}/b-roll/${section}${feature}`
@@ -611,9 +628,11 @@ function sortedItems(bundle: ShootBundle): BundleItem[] {
  */
 export function brollChannelIds(
   bundle: { channels: { id: string }[], items: (Pick<BundleItem, 'kind' | 'status' | 'feature_slug' | 'channel_id'> & { format?: { beats: string[] } | null })[] },
-  shot: Pick<BundleBroll, 'channel_id' | 'feature' | 'format_id' | 'beat'>
+  shot: Pick<BundleBroll, 'channel_id' | 'feature' | 'format_id' | 'beat'> & Partial<Pick<BundleBroll, 'text_format_id'>>
 ): (string | null)[] {
   const channels = shot.channel_id || !bundle.channels.length ? [shot.channel_id] : bundle.channels.map(channel => channel.id)
+  // a text format's shot is filmed on every channel: each channel's text videos use its own footage
+  if (shot.text_format_id) return channels
   const feature = shot.feature?.slug
   if (!feature && !shot.format_id) return channels
   return channels.filter(channelId => bundle.items.some(item =>
@@ -631,6 +650,19 @@ export function brollChannelIds(
  */
 export function brollNeeds(bundle: { treatments?: BundleTreatment[] }): string[] {
   return [...new Set((bundle.treatments ?? []).filter(treatment => isDrawable(treatment) && needsBroll(treatment)).map(treatment => treatment.name))]
+}
+
+/**
+ * Whether a b-roll shot is filmed: a text format's shot always (its text videos are its footage), a
+ * structured format's only when a treatment on the shoot plays b-roll (brollNeeds).
+ */
+export function brollWanted(bundle: { treatments?: BundleTreatment[] }, shot: Pick<BundleBroll, 'text_format_id'>): boolean {
+  return isTextShot(shot) || brollNeeds(bundle).length > 0
+}
+
+/** Why a shoot films b-roll at all: brollNeeds, plus its text formats. Empty: the B-roll tab is greyed out. */
+export function brollReasonsFor(bundle: { treatments?: BundleTreatment[], text?: BundleText }): string[] {
+  return [...brollNeeds(bundle), ...(bundle.text?.formats.length ? ['text videos'] : [])]
 }
 
 /**
@@ -679,7 +711,7 @@ export function brollShortfalls(
     const key = `${item.code}|${item.channel_id}`
     if (checked.has(key)) continue
     checked.add(key)
-    const shots = bundle.broll.filter(shot => shot.status !== 'skipped'
+    const shots = bundle.broll.filter(shot => shot.status !== 'skipped' && !isTextShot(shot)
       && (!shot.feature || shot.feature.slug === (item.feature_slug ?? null))
       && brollChannelIds(bundle, shot).includes(item.channel_id))
     const under = brollBeats(item.format)
@@ -721,7 +753,7 @@ export function clipSpotInfo(
     if (!shot) return null
     return {
       shot: `broll:${shot.id}`,
-      label: [`b-roll "${shot.description}"`, channelName(part === 'shared' ? null : part)].filter(Boolean).join(' · '),
+      label: [`${shot.text_format ? `${shot.text_format.code} ${shot.still ? 'still' : 'shot'} ${shot.position}` : 'b-roll'} "${shot.description}"`, channelName(part === 'shared' ? null : part)].filter(Boolean).join(' · '),
       // its format's section (null: general product shots, which go under any VO)
       brollFormat: shot.format_id ?? null,
       // the feature it shows (null: generic, under any VO) and the channel it's filmed for (null: shared)
@@ -859,7 +891,10 @@ export function buildShootsheet(bundle: ShootBundle) {
     broll: bundle.broll.filter(shot => shot.status !== 'skipped').flatMap(shot =>
       brollChannelIds(bundle, shot).map(channelId => ({
         channel: channelSlug(bundle, channelId),
-        general: !shot.format_id,
+        general: !shot.format_id && !shot.text_format_id,
+        // a text video format's shot (contract §7b): its format and place in it; a still is a photo,
+        // which Klip leaves unedited (only on text shots, so other plans and their hashes don't change)
+        ...(shot.text_format_id ? { text_format: shot.text_format?.code ?? null, position: shot.position ?? null, kind: shot.still ? 'still' as const : 'clip' as const } : {}),
         beat: shot.beat,
         /** the feature slug (its folder); null = generic */
         feature: shot.feature?.slug ?? null,

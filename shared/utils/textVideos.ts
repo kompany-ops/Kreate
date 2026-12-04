@@ -189,3 +189,52 @@ export function trackLength(seconds: number): string {
   const whole = Math.round(seconds)
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
+
+// --- on a shoot -------------------------------------------------------------------------------
+
+/** A text format on a shoot: its shots as they were when added, and the format's songs now. */
+export interface BundleTextFormat {
+  id: string
+  code: string
+  name: string
+  description: string | null
+  shots: TextShot[]
+  tracks: { id: string, title: string, path: string, duration: number }[]
+}
+
+/** Text on a shoot: a Library text (T##) or a Library hook used as text (H##, scored as that hook). */
+export interface BundleShootText {
+  id: string
+  code: string
+  source: 'text' | 'hook'
+  /** the Library text's or hook's id */
+  template_id: string
+  lines: TextLine[]
+  /** only for this channel's videos; null = every channel */
+  cast_channel_id: string | null
+}
+
+export interface BundleText {
+  formats: BundleTextFormat[]
+  texts: BundleShootText[]
+}
+
+/** A Library hook as text: its script as one line, the hook. */
+export function hookAsLines(script: string): TextLine[] {
+  const text = script.replace(/\s+/g, ' ').trim()
+  return text ? [{ text, role: 'hook' }] : []
+}
+
+/** What stops a draft with text videos being planned: text with nothing to go over, or the reverse, and formats with no songs. */
+export function textBlockers(text: BundleText | undefined): string[] {
+  if (!text || (!text.formats.length && !text.texts.length)) return []
+  const list: string[] = []
+  if (!text.texts.length) list.push('Add text for your text videos (Text videos → Text)')
+  if (!text.formats.length) list.push('Add a text video format for your text (Text videos → Formats)')
+  const silent = text.formats.filter(format => !format.tracks.length)
+  if (silent.length) list.push(`Give ${silent.map(format => format.code).join(', ')} some songs (Library → Text videos → Formats)`)
+  return list
+}
+
+/** Whether a shoot makes text videos. */
+export const hasTextVideos = (text: BundleText | undefined) => !!text?.formats.length && !!text.texts.length

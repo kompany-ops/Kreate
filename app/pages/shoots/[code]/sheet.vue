@@ -2,7 +2,7 @@
 import type { BrollShot } from '#shared/utils/loadShoot'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, brollNeeds, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
+import { brollChannelIds, brollWanted, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
 import { libraryCoveredChannels } from '#shared/utils/brollLibrary'
 import type { Row } from '#shared/types/models'
 
@@ -56,7 +56,7 @@ const showOptions = computed(() => [
   { value: 'hook' as const, label: 'Hooks', count: shotListFor('hook') },
   { value: 'cta' as const, label: 'CTAs', count: shotListFor('cta') },
   { value: 'body' as const, label: 'VOs', count: shotListFor('body') },
-  ...(brollNeeded.value ? [{ value: 'broll' as const, label: 'B-roll', count: visibleBroll.value.length }] : []),
+  ...(visibleBroll.value.length ? [{ value: 'broll' as const, label: 'B-roll', count: visibleBroll.value.length }] : []),
   // stills for static ads, when the shoot has any
   ...(visibleStills.value.length ? [{ value: 'stills' as const, label: 'Stills', count: visibleStills.value.length }] : [])
 ])
@@ -148,10 +148,14 @@ const brollChannels = (shot: Row<'broll_shots'>): { id: string | null, name: str
   allChannelIds(shot)
     .map(id => ({ id, name: bundle.value.channels.find(channel => channel.id === id)?.name ?? null }))
     .filter(channel => !person.value || !channel.id || bundle.value.channelPeople?.[channel.id]?.includes(person.value.id))
-/** b-roll is only on the checklist when something on the shoot plays it (brollNeeds) */
-const brollNeeded = computed(() => brollNeeds(bundle.value).length > 0)
+/**
+ * A shot is on the checklist when it's filmed (brollWanted): a structured format's b-roll when
+ * something on the shoot plays it, a text video format's always. A card is filmed when any shot of
+ * its group is.
+ */
+const wanted = (shot: Row<'broll_shots'>) => brollWanted(bundle.value, shot) || followersOf(shot).some(entry => brollWanted(bundle.value, entry))
 // one card per shot, a shot used for other beats too with them (the others are `same_as` it)
-const visibleBroll = computed(() => notOnShoot.value || !brollNeeded.value ? [] : bundle.value.broll.filter(shot => !shot.same_as && brollChannels(shot).length))
+const visibleBroll = computed(() => notOnShoot.value ? [] : bundle.value.broll.filter(shot => !shot.same_as && wanted(shot) && brollChannels(shot).length))
 
 // "Not done" hides what's finished. A shot worked on while it's on stays until it's switched
 // again, so a clip just added (or a skip) doesn't vanish before you've seen it.
@@ -160,13 +164,19 @@ watch(notDone, () => { workedOn.value = new Set() })
 const keep = (key: string) => { if (notDone.value) workedOn.value.add(key) }
 const stillToDo = (key: string, done: boolean) => !notDone.value || !done || workedOn.value.has(key)
 
-/** B-roll by beat. */
+/** B-roll by beat, then each text video format's shots in order. */
 const brollGroups = computed(() => {
-  const beats = [...new Set(visibleBroll.value.map(shot => shot.beat))]
-  return beats.map(beat => ({
-    title: beat,
-    shots: visibleBroll.value.filter(shot => shot.beat === beat && stillToDo(shot.id, shot.status === 'skipped' || brollDoneInView(shot))).sort((a, b) => a.sort_order - b.sort_order)
-  })).filter(group => group.shots.length)
+  const groupOfShot = (shot: Row<'broll_shots'>) => shot.text_format_id ?? `beat:${shot.beat}`
+  const keys = [...new Set(visibleBroll.value.map(groupOfShot))].sort((a, b) => Number(!a.startsWith('beat:')) - Number(!b.startsWith('beat:')))
+  return keys.map((key) => {
+    const format = bundle.value.text?.formats.find(entry => entry.id === key)
+    return {
+      title: format ? `${format.code} · ${format.name} (text video)` : key.slice(5),
+      shots: visibleBroll.value
+        .filter(shot => groupOfShot(shot) === key && stillToDo(shot.id, shot.status === 'skipped' || brollDoneInView(shot)))
+        .sort((a, b) => format ? (a.position ?? 0) - (b.position ?? 0) : a.sort_order - b.sort_order)
+    }
+  }).filter(group => group.shots.length)
 })
 
 /** Ticked off out of what's showing (b-roll counts when it's on screen). */
@@ -211,7 +221,7 @@ function ownLine(item: BundleItem, take: string | null) {
 
 /** Everything on the shoot (all people) still to film or skip. */
 const remaining = computed(() =>
-  [...bundle.value.items, ...(brollNeeded.value ? bundle.value.broll.filter(shot => !coveredByLibrary(shot)) : [])].filter(entry => entry.status === 'planned').length
+  [...bundle.value.items, ...bundle.value.broll.filter(shot => brollWanted(bundle.value, shot) && !coveredByLibrary(shot))].filter(entry => entry.status === 'planned').length
 )
 const controls = useTemplateRef<{ start: () => Promise<void>, end: () => void }>('controls')
 
@@ -412,7 +422,7 @@ function toggleReuse(key: string) {
 }
 /** every shot a clip can be ticked for: each b-roll shot on each channel that films it, by beat */
 const reuseOptions = computed(() => {
-  const shots = bundle.value.broll.filter(shot => shot.status !== 'skipped' && !shot.same_as)
+  const shots = bundle.value.broll.filter(shot => shot.status !== 'skipped' && !shot.same_as && !shot.still && wanted(shot))
   return [...new Set(shots.map(shot => shot.beat))].map(beat => ({
     title: beat,
     rows: shots.filter(shot => shot.beat === beat).sort((a, b) => a.sort_order - b.sort_order).flatMap(shot =>
@@ -461,7 +471,7 @@ async function saveReuse() {
 /** A clip just added for a shot: offer to use it for more. */
 function brollSaved(shot: Row<'broll_shots'>, target: string) {
   brollClipChanged(shot)
-  if (reuseOptions.value.flatMap(group => group.rows).length < 2) return
+  if (shot.still || reuseOptions.value.flatMap(group => group.rows).length < 2) return
   toast.add({
     title: 'Clip added',
     description: 'Does it fit other shots too? Tick them: it isn\'t uploaded again.',
@@ -1010,6 +1020,7 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                 <ClipCapture
                   v-if="nextBrollSlot(primaryOn(shot, channel.id), channel.id) !== null"
                   part="actions"
+                  :photo="shot.still"
                   :shoot="shoot.code"
                   :target="clipTarget.broll(primaryOn(shot, channel.id).id, channel.id, nextBrollSlot(primaryOn(shot, channel.id), channel.id)!)"
                   :path="brollClipFolder(primaryOn(shot, channel.id), channel.id)"
@@ -1031,8 +1042,9 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                 :target="clipTarget.broll(primaryOn(shot, channel.id).id, channel.id, index)"
                 :path="brollClipFolder(primaryOn(shot, channel.id), channel.id)"
                 :label="brollClipLabel(shot, channel.name, index)"
+                :photo="shot.still"
                 @removed="brollClipChanged(shot)"
-                @reuse="openReuse"
+                @reuse="(target: string) => shot.still ? undefined : openReuse(target)"
               />
             </div>
           </div>

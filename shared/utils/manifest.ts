@@ -391,7 +391,8 @@ export function buildManifest(
     const [, folderChannel, folderSection, folderFeature] = match as unknown as [string, string, string, string | undefined]
     const places: { channel: string, section: string, feature: string | null, shot: BrollClip['shot'] }[] = (ticksByName.get(withoutExtension(clip.raw_file).toLowerCase()) ?? []).flatMap((tick) => {
       const shot = shots.get(tick.shot)
-      if (!shot) return []
+      // a text format's shot is never under a VO (text recipes take its clips: contract §7b)
+      if (!shot || shot.text_format_id) return []
       return [{
         channel: channelSlugOf(tick.channel) ?? folderChannel,
         section: shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
@@ -423,7 +424,7 @@ export function buildManifest(
   for (const clip of libraryPlan(bundle)) {
     const sidecar = options.librarySidecars?.get(clip.file)
     const shot = shots.get(clip.shot)
-    if (!sidecar || sidecar.status !== 'edited' || !sidecar.file || !shot) continue
+    if (!sidecar || sidecar.status !== 'edited' || !sidecar.file || !shot || shot.text_format_id) continue
     const tick = bundle.libraryBroll?.find(entry => entry.shot_id === clip.shot && clip.file.endsWith(`/${entry.clip.edited_path}`))
     for (const channel of clip.channels) {
       clips.push({

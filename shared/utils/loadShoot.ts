@@ -5,12 +5,14 @@ import type { Database } from '../types/database.types'
 import type { Row } from '../types/models'
 import type { BundleItem, BundleTreatment, ShootBundle } from './shootsheet'
 import type { CalcInput, CalcSettings, CalcTreatment, ItemKind } from './calculator'
-import { beatShow, brollChannelIds, brollNeeds, isFilmed, isStandalone, recordingKey } from './shootsheet'
+import { beatShow, brollChannelIds, brollWanted, isFilmed, isStandalone, recordingKey } from './shootsheet'
 import { combinationsOf, combinedTreatment, needsBroll } from './klip'
 import type { LibraryTick } from './brollLibrary'
 import { libraryCoveredChannels } from './brollLibrary'
 import { beatWordings, parseBeats } from './slots'
 import { parseChannelSlots } from './orgProfile'
+import type { BundleText } from './textVideos'
+import { parseTextLines, parseTextShots } from './textVideos'
 
 export interface LoadedShoot extends ShootBundle {
   shoot: Row<'shoots'>
@@ -27,8 +29,8 @@ export interface LoadedShoot extends ShootBundle {
 
 export interface TreatmentChoice { id: string, name: string, description: string | null, off: boolean, /** it plays b-roll, so b-roll has to be filmed */ broll: boolean }
 
-/** A b-roll shot with the product feature it's for (null = generic b-roll). */
-export type BrollShot = Row<'broll_shots'> & { feature: { slug: string, name: string } | null }
+/** A b-roll shot with the product feature it's for (null = generic b-roll), and a text format's shot with its format. */
+export type BrollShot = Row<'broll_shots'> & { feature: { slug: string, name: string } | null, text_format?: { code: string, name: string } | null }
 
 export interface PlannedFormat {
   id: string
@@ -118,7 +120,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
   const { product: productWithBrand, ...shoot } = found
   const { brand, ...product } = productWithBrand
 
-  const [people, channels, items, broll, links, planned, treatments, settings, staticFormats, staticCopies, stills, kit, features, libraryBroll] = await Promise.all([
+  const [people, channels, items, broll, links, planned, treatments, settings, staticFormats, staticCopies, stills, kit, features, libraryBroll, textFormats, texts] = await Promise.all([
     db.from('shoot_people').select('person:people(*)').eq('shoot_id', shoot.id),
     db.from('shoot_channels').select('channel:channels(*)').eq('shoot_id', shoot.id),
     db.from('shoot_items').select(ITEM_SELECT).eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
@@ -132,11 +134,15 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     db.from('still_shots').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
     db.from('brand_kits').select('*').eq('brand_id', brand.id).maybeSingle(),
     db.from('product_features').select('id, slug, name').eq('product_id', product.id).order('sort_order'),
-    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration)').eq('shoot_id', shoot.id)
+    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration)').eq('shoot_id', shoot.id),
+    db.from('shoot_text_formats').select('shots, sort_order, format:text_formats(id, code, name, description, tracks:text_format_tracks(sort_order, track:music_tracks(id, title, path, duration, archived)))').eq('shoot_id', shoot.id),
+    db.from('shoot_texts').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at')
   ])
 
   const peopleRows = unwrap(people).map(row => row.person as Row<'people'>).sort((a, b) => a.name.localeCompare(b.name))
   const channelRows = unwrap(channels).map(row => row.channel as Row<'channels'>).sort((a, b) => a.name.localeCompare(b.name))
+  const text = textBundle(unwrap(textFormats) as unknown as TextFormatRow[], unwrap(texts))
+  const textFormatOf = new Map(text.formats.map(format => [format.id, { code: format.code, name: format.name }]))
 
   return {
     shoot,
@@ -145,7 +151,8 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     people: peopleRows,
     channels: channelRows,
     items: (unwrap(items) as unknown as ItemRow[]).map(toBundleItem),
-    broll: unwrap(broll) as BrollShot[],
+    broll: (unwrap(broll) as BrollShot[]).map(shot => shot.text_format_id ? { ...shot, text_format: textFormatOf.get(shot.text_format_id) ?? null } : shot),
+    text,
     libraryBroll: (unwrap(libraryBroll) as unknown as LibraryTick[]).filter(tick => !!tick.clip),
     channelPeople: channelPeopleFor(peopleRows, channelRows, unwrap(links)),
     plannedFormats: unwrap(planned).map(row => row.format as unknown as PlannedFormat).filter(Boolean),
@@ -162,6 +169,39 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
       kit: unwrap(kit),
       features: unwrap(features)
     }
+  }
+}
+
+type TextFormatRow = {
+  shots: unknown
+  sort_order: number
+  format: {
+    id: string, code: string, name: string, description: string | null
+    tracks: { sort_order: number, track: { id: string, title: string, path: string, duration: number, archived: boolean } | null }[]
+  } | null
+}
+
+/** A shoot's text formats (with their shots as added, and their songs now) and its text. */
+function textBundle(formats: TextFormatRow[], texts: Row<'shoot_texts'>[]): BundleText {
+  return {
+    formats: formats.filter(row => !!row.format).sort((a, b) => a.sort_order - b.sort_order || a.format!.code.localeCompare(b.format!.code)).map(row => ({
+      id: row.format!.id,
+      code: row.format!.code,
+      name: row.format!.name,
+      description: row.format!.description,
+      shots: parseTextShots(row.shots),
+      tracks: [...row.format!.tracks].sort((a, b) => a.sort_order - b.sort_order).flatMap(link => link.track && !link.track.archived
+        ? [{ id: link.track.id, title: link.track.title, path: link.track.path, duration: Number(link.track.duration) }]
+        : [])
+    })),
+    texts: texts.map(row => ({
+      id: row.id,
+      code: row.code,
+      source: row.hook_template_id ? 'hook' as const : 'text' as const,
+      template_id: (row.hook_template_id ?? row.text_template_id)!,
+      lines: parseTextLines(row.lines),
+      cast_channel_id: row.cast_channel_id
+    }))
   }
 }
 
@@ -233,19 +273,20 @@ export function bundleToCalcInput(
     })),
     // b-roll is only filmed on channels with a VO it can go under (its beat, its feature); a shot
     // also used for other beats (`same_as` it) is filmed once, on any channel one of them needs.
-    // None when nothing on the shoot plays b-roll (brollNeeds). Channels where library clips ticked
-    // for it cover it don't film it
-    brollShots: (brollNeeds(bundle).length ? bundle.broll : []).filter(shot => !shot.same_as).map((shot) => {
-      const group = [shot, ...bundle.broll.filter(entry => entry.same_as === shot.id)]
-      const scoped = group.some(entry => entry.feature || entry.format_id)
+    // A structured format's shots only when something on the shoot plays b-roll (brollNeeds); a text
+    // format's always (brollWanted). Channels where library clips ticked for it cover it don't film it
+    brollShots: bundle.broll.filter(shot => !shot.same_as).flatMap((shot) => {
+      const group = [shot, ...bundle.broll.filter(entry => entry.same_as === shot.id)].filter(entry => brollWanted(bundle, entry))
+      if (!group.length) return []
+      const scoped = group.some(entry => entry.feature || entry.format_id || entry.text_format_id)
       const channels = [...new Set(group.flatMap(entry => brollChannelIds(bundle, entry)))]
       const covered = libraryCoveredChannels(group.map(entry => entry.id).filter((id): id is string => !!id), channels, bundle.libraryBroll ?? [], bundle.shoot.broll_variations)
       const left = channels.filter(channel => !covered.has(channel))
-      return {
+      return [{
         channelId: shot.channel_id ?? null,
         status: covered.size && !left.length ? 'skipped' : shot.status,
         ...(scoped || covered.size ? { channels: left } : {})
-      }
+      }]
     }),
     submissionRate: Number(bundle.shoot.submission_rate),
     brollVariations: bundle.shoot.broll_variations,

@@ -610,6 +610,9 @@ export type Database = {
           sort_order: number
           status: string
           updated_at: string
+          position: number | null
+          still: boolean
+          text_format_id: string | null
         }
         Insert: {
           beat: string
@@ -628,6 +631,9 @@ export type Database = {
           sort_order?: number
           status?: string
           updated_at?: string
+          position?: number | null
+          still?: boolean
+          text_format_id?: string | null
         }
         Update: {
           beat?: string
@@ -646,6 +652,9 @@ export type Database = {
           sort_order?: number
           status?: string
           updated_at?: string
+          position?: number | null
+          still?: boolean
+          text_format_id?: string | null
         }
         Relationships: [
           {
@@ -2979,6 +2988,75 @@ export type Database = {
           source_url?: string | null
           tags?: string[]
           updated_at?: string
+        }
+        Relationships: []
+      }
+      shoot_text_formats: {
+        Row: {
+          created_at: string
+          org_id: string
+          shoot_id: string
+          shots: Json
+          sort_order: number
+          text_format_id: string
+        }
+        Insert: {
+          created_at?: string
+          org_id?: string
+          shoot_id: string
+          shots: Json
+          sort_order?: number
+          text_format_id: string
+        }
+        Update: {
+          created_at?: string
+          org_id?: string
+          shoot_id?: string
+          shots?: Json
+          sort_order?: number
+          text_format_id?: string
+        }
+        Relationships: []
+      }
+      shoot_texts: {
+        Row: {
+          cast_channel_id: string | null
+          code: string
+          created_at: string
+          created_by: string | null
+          hook_template_id: string | null
+          id: string
+          lines: Json
+          org_id: string
+          shoot_id: string
+          sort_order: number
+          text_template_id: string | null
+        }
+        Insert: {
+          cast_channel_id?: string | null
+          code: string
+          created_at?: string
+          created_by?: string | null
+          hook_template_id?: string | null
+          id?: string
+          lines: Json
+          org_id?: string
+          shoot_id: string
+          sort_order?: number
+          text_template_id?: string | null
+        }
+        Update: {
+          cast_channel_id?: string | null
+          code?: string
+          created_at?: string
+          created_by?: string | null
+          hook_template_id?: string | null
+          id?: string
+          lines?: Json
+          org_id?: string
+          shoot_id?: string
+          sort_order?: number
+          text_template_id?: string | null
         }
         Relationships: []
       }

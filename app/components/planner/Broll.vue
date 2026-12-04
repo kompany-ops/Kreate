@@ -16,6 +16,10 @@ import { slugify } from '#shared/utils/slots'
 // same as the first (`same_as`), with its description kept in sync by the database. They're filmed
 // once on the checklist, one clip filling them all. In one format they have to be for different
 // features (linkFits): a clip plays once in a video.
+// A text video format's shots get a panel each too, in order (docs/contract.md §7b): they come with
+// the format (Text videos → Formats) and are filmed on every channel. A clip shot there can be the
+// same shot as a structured format's b-roll (Same shot as…), so one clip fills both; a still is a
+// photo and only ever stands alone.
 export interface BrollFormat {
   id: string
   code: string
@@ -52,6 +56,8 @@ const props = defineProps<{
   libraryTicks: LibraryTick[]
   /** library clips can be ticked until the shoot goes to editing (Klip is given them then) */
   libraryOpen: boolean
+  /** the shoot's text video formats: a panel each, for their shots */
+  textFormats?: { id: string, code: string, name: string, description: string | null }[]
 }>()
 const emit = defineEmits<{ changed: [] }>()
 
@@ -68,6 +74,8 @@ export interface BrollSection extends AccordionItem {
   label: string
   description: string
   formatId: string | null
+  /** a text video format's panel */
+  textFormatId?: string | null
   beats: string[]
   beatDescriptions: Record<string, string>
   /** beat -> suggested shots (from the format, or Settings for general product shots) */
@@ -80,7 +88,7 @@ const formatIds = computed(() => props.formats.map(format => format.id))
  * never end up filling a problem beat). A shot whose format no VO on the shoot uses any more is
  * "not in a format": it's listed to move (Also for…) or remove, and nothing new goes there.
  */
-const isGeneral = (shot: Row<'broll_shots'>) => !shot.format_id || !formatIds.value.includes(shot.format_id)
+const isGeneral = (shot: Row<'broll_shots'>) => !shot.text_format_id && (!shot.format_id || !formatIds.value.includes(shot.format_id))
 
 const sections = computed<BrollSection[]>(() => {
   const strayBeats = [...new Set(props.shots.filter(isGeneral).map(shot => shot.beat))]
@@ -94,6 +102,16 @@ const sections = computed<BrollSection[]>(() => {
       beats: brollBeats(format),
       beatDescriptions: format.beat_descriptions ?? {},
       suggestions: parseBeatSuggestions(format.beat_broll)
+    })),
+    ...(props.textFormats ?? []).map(format => ({
+      value: `text:${format.id}`,
+      label: `${format.code} · ${format.name}`,
+      description: format.description || 'A text video format: its shots in order, filmed on every channel.',
+      formatId: null,
+      textFormatId: format.id,
+      beats: ['text'],
+      beatDescriptions: {},
+      suggestions: {}
     })),
     ...(strayBeats.length
       ? [{
@@ -111,8 +129,9 @@ const sections = computed<BrollSection[]>(() => {
 // all panels start collapsed
 const open = ref<string[]>([])
 
-const shotsFor = (section: BrollSection, beat: string) => props.shots.filter(shot =>
-  shot.beat === beat && (section.formatId ? shot.format_id === section.formatId : isGeneral(shot)))
+const shotsFor = (section: BrollSection, beat: string) => section.textFormatId
+  ? props.shots.filter(shot => shot.text_format_id === section.textFormatId).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+  : props.shots.filter(shot => shot.beat === beat && !shot.text_format_id && (section.formatId ? shot.format_id === section.formatId : isGeneral(shot)))
 const sectionShots = (section: BrollSection) => section.beats.flatMap(beat => shotsFor(section, beat))
 const count = (shots: Row<'broll_shots'>[]) => shots.filter(shot => shot.status !== 'skipped').length
 const totalShots = computed(() => count(props.shots))
@@ -189,11 +208,12 @@ function suggestionMenu(section: BrollSection, beat: string): DropdownMenuItem[]
 }
 
 // --- one shot, several beats ------------------------------------------------------------------
-const sectionOf = (shot: Row<'broll_shots'>) => sections.value.find(section => section.formatId ? shot.format_id === section.formatId : isGeneral(shot))
+const sectionOf = (shot: Row<'broll_shots'>) => sections.value.find(section => section.textFormatId ? shot.text_format_id === section.textFormatId : section.formatId ? shot.format_id === section.formatId : isGeneral(shot))
 const featureName = (id: string | null) => features.value.find(feature => feature.value === id)?.label ?? null
 /** where a shot is used, e.g. "F02 · problem" or "F02 · problem (Joint care)" */
-const placeLabel = (shot: Row<'broll_shots'>) =>
-  `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'Not in a format'} · ${shot.beat}${shot.feature_id ? ` (${featureName(shot.feature_id)})` : ''}`
+const placeLabel = (shot: Row<'broll_shots'>) => shot.text_format_id
+  ? `${sectionOf(shot)?.label.split(' · ')[0] ?? 'Text video'} · shot ${shot.position}`
+  : `${sectionOf(shot)?.formatId ? sectionOf(shot)!.label.split(' · ')[0] : 'Not in a format'} · ${shot.beat}${shot.feature_id ? ` (${featureName(shot.feature_id)})` : ''}`
 /** the whole linked group a shot is in, lead first */
 const groupOf = (shot: Row<'broll_shots'>) => {
   const lead = leadOf(shot) ?? shot
@@ -221,6 +241,19 @@ function alsoForMenu(shot: Row<'broll_shots'>): DropdownMenuItem[][] {
     }]
   })).filter(items => items.length)
 }
+/**
+ * A text format's clip shot can be the same shot as a structured format's b-roll: one clip fills
+ * both. The menu lists those shots (each group's lead), by format and beat.
+ */
+function sameAsMenu(shot: Row<'broll_shots'>): DropdownMenuItem[][] {
+  const leads = props.shots.filter(entry => !entry.text_format_id && !entry.same_as && !entry.still && entry.id !== shot.id && !isGeneral(entry))
+  return [leads.map(entry => ({
+    label: `${placeLabel(entry)}: ${entry.description || 'untitled'}`,
+    icon: 'i-lucide-link',
+    onSelect: () => update(shot, { same_as: entry.id })
+  }))].filter(items => items.length)
+}
+
 async function alsoFor(shot: Row<'broll_shots'>, section: BrollSection, beat: string, featureId: string | null) {
   const where = `${section.formatId ? section.label.split(' · ')[0] : 'General'} · ${beat}${featureId ? ` (${featureName(featureId)})` : ''}`
   await run(async () => {
@@ -318,7 +351,7 @@ async function remove(shot: Row<'broll_shots'>) {
     </div>
 
     <UAlert
-      v-if="!props.formats.length"
+      v-if="!props.formats.length && !props.textFormats?.length"
       color="neutral"
       variant="subtle"
       icon="i-lucide-info"
@@ -372,7 +405,7 @@ async function remove(shot: Row<'broll_shots'>) {
           class="border-b border-default px-4 py-3 last:border-b-0"
         >
           <div class="mb-1.5 flex items-center gap-2">
-            <span class="text-xs font-semibold text-highlighted uppercase">{{ beat }}</span>
+            <span class="text-xs font-semibold text-highlighted uppercase">{{ (item as BrollSection).textFormatId ? 'Shots, in order' : beat }}</span>
             <UPopover v-if="(item as BrollSection).beatDescriptions[beat]" :content="{ side: 'top', align: 'start' }">
               <button type="button" class="inline-flex text-dimmed hover:text-default" :aria-label="`What is the ${beat} beat?`">
                 <UIcon name="i-lucide-circle-help" class="size-4" />
@@ -404,7 +437,7 @@ async function remove(shot: Row<'broll_shots'>) {
             </div>
           </div>
 
-          <p v-if="!presetsFor(item as BrollSection, beat).length" class="mb-2 text-xs text-dimmed">
+          <p v-if="!(item as BrollSection).textFormatId && !presetsFor(item as BrollSection, beat).length" class="mb-2 text-xs text-dimmed">
             No suggested shots yet. Add them {{ (item as BrollSection).formatId ? 'to this beat on the format in Library → Formats' : 'in Settings → Defaults' }}.
           </p>
 
@@ -446,8 +479,9 @@ async function remove(shot: Row<'broll_shots'>) {
                 :aria-label="shot.product_visible === false ? 'Mark the product as in this shot' : 'Mark this shot as having no product in it'"
                 @click="update(shot, { product_visible: shot.product_visible === false })"
               />
+              <UBadge v-if="shot.text_format_id" :label="`${shot.position}. ${shot.still ? 'Still' : 'Clip'}`" :icon="shot.still ? 'i-lucide-image' : 'i-lucide-film'" color="neutral" variant="subtle" size="sm" />
               <USelectMenu
-                v-if="features.length"
+                v-if="features.length && !shot.text_format_id"
                 :model-value="shot.feature_id ?? undefined"
                 :items="features"
                 value-key="value"
@@ -481,7 +515,7 @@ async function remove(shot: Row<'broll_shots'>) {
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
               <!-- clips earlier shoots filmed that fit: tick them instead of filming it again -->
               <UButton
-                v-if="!leadOf(shot) && (tickedFor(shot).length || matchesFor(shot).length)"
+                v-if="!leadOf(shot) && !shot.still && (tickedFor(shot).length || matchesFor(shot).length)"
                 :label="libraryLabel(shot)"
                 icon="i-lucide-library"
                 size="xs"
@@ -492,7 +526,15 @@ async function remove(shot: Row<'broll_shots'>) {
               />
               <!-- the same shot for other beats: filmed once, one clip for all of them -->
               <UDropdownMenu
-                v-if="props.draft && !leadOf(shot) && alsoForMenu(shot).length"
+                v-if="props.draft && shot.text_format_id && !shot.still && !leadOf(shot) && !followersOf(shot).length && sameAsMenu(shot).length"
+                :items="sameAsMenu(shot)"
+                :content="{ align: 'end' }"
+                :ui="{ content: 'max-w-sm', itemLabel: 'whitespace-normal' }"
+              >
+                <UButton icon="i-lucide-link" size="xs" color="neutral" variant="ghost" aria-label="The same shot as a format's b-roll" title="The same shot as a format's b-roll: one clip fills both" />
+              </UDropdownMenu>
+              <UDropdownMenu
+                v-if="props.draft && !shot.text_format_id && !leadOf(shot) && alsoForMenu(shot).length"
                 :items="alsoForMenu(shot)"
                 :content="{ align: 'end' }"
               >
@@ -509,7 +551,7 @@ async function remove(shot: Row<'broll_shots'>) {
                 @click="update(shot, { same_as: null })"
               />
               <UButton
-                v-if="props.draft"
+                v-if="props.draft && !shot.text_format_id"
                 icon="i-lucide-x"
                 size="xs"
                 color="neutral"

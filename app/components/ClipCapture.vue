@@ -94,9 +94,14 @@ async function check(file: File) {
   if (props.photo) {
     const size = await measureImage(file)
     const short = Math.min(size.width, size.height)
+    // Klip reads jpg, png and webp; an iPhone set to High Efficiency can hand over HEIC
+    const heic = /^image\/hei[cf]$/i.test(file.type) || /\.hei[cf]$/i.test(file.name)
     return {
       details: size.width ? `${size.width}×${size.height}` : null,
-      issues: size.width && short < MIN_STILL_SHORT_SIDE ? [`It's ${short} px on its short side: stills need at least ${MIN_STILL_SHORT_SIDE} px.`] : [],
+      issues: [
+        ...(heic ? ['It\'s a HEIC photo, which the editor can\'t read. Set the camera to Most Compatible (Settings → Camera → Formats) or export it as a JPEG.'] : []),
+        ...(size.width && short < MIN_STILL_SHORT_SIDE ? [`It's ${short} px on its short side: stills need at least ${MIN_STILL_SHORT_SIDE} px.`] : [])
+      ],
       duration: null
     }
   }

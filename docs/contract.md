@@ -285,7 +285,7 @@ interface TextRecipe {
   }
   format: { code: string; name: string }
   shots: {                            // in order
-    path: string                      // clip: shoot b-roll relative to edited/, as in structured recipes. still: relative to the shoot folder, raw, e.g. raw/<channel>/b-roll/text/TF01/2/<file>.jpg (never in edited/). Library clips and stills: absolute (§8)
+    path: string                      // clip: shoot b-roll relative to edited/, as in structured recipes. still: relative to the shoot folder, raw, e.g. raw/<channel>/b-roll/_text/TF01/2/<file>.jpg (never in edited/). Library clips and stills: absolute (§8)
     kind: 'clip' | 'still'
     from?: number; to?: number        // seconds in the edited clip; with no from, the slot starts at 0
     seconds?: number                  // this shot's share of the video; otherwise the length is split evenly
@@ -297,7 +297,8 @@ interface TextRecipe {
 - **Timing.** Klip times each line from reading speed (with a minimum hold), and `hold` overrides it. The video's length is the sum of the holds. Shots share that length in order, evenly unless one gives `seconds`. Klip moves a cut to the nearest line change when it's within about 0.5 s.
 - **Never a frozen frame.** A clip shorter than its slot ends early and its time goes to the later shots (or the earlier ones, for the last shot). A still fills any slot and is shown completely still: no push, pull, punch or other movement. If all the shots together are shorter than the video, the recipe fails ("not enough shot footage").
 - **Music.** Kreate picks one track per recipe from the format's songs, rotating through them. The track must run at least the video's length from `start`: a short one fails the recipe (never looped). Klip fades in (about 0.1 s) and out (about 1 s) and normalises to the speech target (-14 LUFS). Paths are absolute, so the manifest needn't list them. Every track has licence proof in Kreate, uploaded by the team or from a free database that allows commercial use in paid ads without attribution.
-- **Stills** are jpg, png or webp (Kreate converts HEIC to jpg on upload), at least 1080 px on the short side (Kreate warns below that; Klip scales up), and are cropped to fill 9:16 around the centre. They're never in `plan.library_broll` or the takes Klip edits, and need no sidecar.
+- **Stills** are jpg, png or webp (Kreate flags a HEIC photo on upload and asks for a JPEG), at least 1080 px on the short side (Kreate warns below that; Klip scales up), and are cropped to fill 9:16 around the centre. They're never in `plan.library_broll` or the takes Klip edits, and need no sidecar.
+- **In the plan**, a text format's shots are `plan.broll` entries like any b-roll (folders `b-roll/_text/<format code>/<position>`, one per channel), with `text_format` (its code), `position` and `kind` (`clip` or `still`) added. Klip edits the clips as b-roll and leaves `kind: "still"` folders unedited. Only text shots have these fields, so other plans and their hashes don't change.
 - **No VO, no captions.** The text is the picture, so there's no SRT. The look (fonts, animation, position, SFX) is the design system's; the recipe names no style.
 - **9:16 only**, like every recipe.
 - **Results.** `_klip.json` doesn't change (it has no recipes). `renders/<batch>/report.json` gives a text entry `kind: "text"` and `{ text: { id, code }, format: { code }, music, shots }` in place of hook, VO and CTA, plus the style used. Kreate reads results for scoring from there.

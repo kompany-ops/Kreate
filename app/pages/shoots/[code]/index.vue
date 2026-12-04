@@ -3,7 +3,7 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, brollNeeds, brollShortfalls } from '#shared/utils/shootsheet'
+import { brollChannelIds, brollReasonsFor, brollShortfalls } from '#shared/utils/shootsheet'
 import type { Beat } from '#shared/utils/slots'
 import type { EditsCheck } from '#shared/utils/manifest'
 import { wordingMixesAvailable } from '#shared/utils/recipes'
@@ -57,25 +57,60 @@ const busy = ref(false)
 // General (setup, slots, what's left to do), Formats, then the video in order: Hooks, VOs
 // (written here), CTAs, and B-roll; then Statics (static ads). A Live shoot opens on Batches. The open tab lives in the URL
 // so it survives reloads and can be linked.
-const TAB_VALUES = ['batches', 'general', 'formats', 'hooks', 'vos', 'ctas', 'broll', 'statics'] as const
+// The shoot is split like the Library (Joe, 2026-12-04): Structured videos (Formats, Hooks, VOs, CTAs),
+// Text videos (Text, Formats) and Statics, picked above the tabs. General, B-roll (which serves both
+// kinds of video) and, once Live, Batches are always there.
+const TAB_VALUES = ['batches', 'general', 'formats', 'hooks', 'vos', 'ctas', 'text', 'text-formats', 'broll', 'statics'] as const
 type ShootTab = typeof TAB_VALUES[number]
+const GROUPS: { label: string, value: string, icon: string, tabs: ShootTab[] }[] = [
+  { label: 'Structured videos', value: 'structured', icon: 'i-lucide-clapperboard', tabs: ['formats', 'hooks', 'vos', 'ctas'] },
+  { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['text', 'text-formats'] },
+  { label: 'Statics', value: 'statics', icon: 'i-lucide-image', tabs: ['statics'] }
+]
 const defaultTab = computed<ShootTab>(() => live.value ? 'batches' : 'general')
-/** why the shoot needs b-roll; with no reason, the B-roll tab is greyed out */
-const brollReasons = computed(() => brollNeeds(bundle.value))
+/** why the shoot needs b-roll (treatments that play it, or text videos); with none, the B-roll tab is greyed out */
+const brollReasons = computed(() => brollReasonsFor(bundle.value))
 const tab = computed<ShootTab>({
   get: () => TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (brollReasons.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
-  set: value => router.replace({ query: { ...route.query, tab: value === defaultTab.value ? undefined : value } })
+  set: value => router.replace({ query: { ...route.query, tab: value === defaultTab.value ? undefined : value, group: GROUPS.find(entry => entry.tabs.includes(value))?.value ?? route.query.group } })
 })
-const tabItems = computed(() => [
-  ...(live.value ? [{ label: 'Batches', value: 'batches', icon: 'i-lucide-layers', badge: (loop.batches.value.length + staticLoop.batches.value.length) || undefined }] : []),
-  { label: 'General', value: 'general', icon: 'i-lucide-settings-2' },
-  { label: 'Formats', value: 'formats', icon: 'i-lucide-layout-template', badge: shootFormats.value.length || undefined },
-  { label: 'Hooks', value: 'hooks', icon: 'i-lucide-anchor', badge: groupsOf('hook').length || undefined },
-  { label: 'VOs', value: 'vos', icon: 'i-lucide-mic', badge: groupsOf('body').length || undefined },
-  { label: 'CTAs', value: 'ctas', icon: 'i-lucide-megaphone', badge: groupsOf('cta').length || undefined },
-  { label: 'B-roll', value: 'broll', icon: 'i-lucide-film', badge: brollReasons.value.length ? bundle.value.broll.length || undefined : undefined, disabled: !brollReasons.value.length },
-  { label: 'Statics', value: 'statics', icon: 'i-lucide-image', badge: bundle.value.statics?.formats.length || undefined }
-].map(item => ({ ...item, badge: item.badge === undefined ? undefined : { label: String(item.badge), color: 'neutral' as const, variant: 'subtle' as const } })))
+/** the group whose tabs show: the open tab's, or the one picked, or Structured */
+const group = computed({
+  get: () => GROUPS.find(entry => entry.tabs.includes(tab.value))?.value ?? GROUPS.find(entry => entry.value === route.query.group)?.value ?? 'structured',
+  set: (value: string) => {
+    const tabs = GROUPS.find(entry => entry.value === value)!.tabs
+    router.replace({ query: { ...route.query, group: value, tab: tabs.includes(tab.value) ? tab.value : tabs[0] } })
+  }
+})
+const groupItems = computed(() => GROUPS.map((entry) => {
+  const count = entry.value === 'structured' ? shootFormats.value.length + groupsOf('hook').length + groupsOf('cta').length
+    : entry.value === 'text' ? (bundle.value.text?.texts.length ?? 0) + (bundle.value.text?.formats.length ?? 0)
+      : bundle.value.statics?.formats.length ?? 0
+  return { label: entry.label, value: entry.value, icon: entry.icon, badge: count ? { label: String(count), color: 'neutral' as const, variant: 'subtle' as const } : undefined }
+}))
+const tabItems = computed(() => {
+  const byGroup: Record<string, { label: string, value: ShootTab, icon: string, badge?: number }[]> = {
+    structured: [
+      { label: 'Formats', value: 'formats', icon: 'i-lucide-layout-template', badge: shootFormats.value.length || undefined },
+      { label: 'Hooks', value: 'hooks', icon: 'i-lucide-anchor', badge: groupsOf('hook').length || undefined },
+      { label: 'VOs', value: 'vos', icon: 'i-lucide-mic', badge: groupsOf('body').length || undefined },
+      { label: 'CTAs', value: 'ctas', icon: 'i-lucide-megaphone', badge: groupsOf('cta').length || undefined }
+    ],
+    text: [
+      { label: 'Text', value: 'text', icon: 'i-lucide-type', badge: bundle.value.text?.texts.length || undefined },
+      { label: 'Formats', value: 'text-formats', icon: 'i-lucide-layout-template', badge: bundle.value.text?.formats.length || undefined }
+    ],
+    statics: [
+      { label: 'Statics', value: 'statics', icon: 'i-lucide-image', badge: bundle.value.statics?.formats.length || undefined }
+    ]
+  }
+  return [
+    ...(live.value ? [{ label: 'Batches', value: 'batches' as ShootTab, icon: 'i-lucide-layers', badge: (loop.batches.value.length + staticLoop.batches.value.length) || undefined }] : []),
+    { label: 'General', value: 'general' as ShootTab, icon: 'i-lucide-settings-2' },
+    ...byGroup[group.value]!,
+    { label: 'B-roll', value: 'broll' as ShootTab, icon: 'i-lucide-film', badge: brollReasons.value.length ? bundle.value.broll.length || undefined : undefined, disabled: !brollReasons.value.length }
+  ].map(item => ({ ...item, badge: item.badge === undefined ? undefined : { label: String(item.badge), color: 'neutral' as const, variant: 'subtle' as const } }))
+})
 
 // --- setup -----------------------------------------------------------------
 const form = reactive({
@@ -445,7 +480,8 @@ function clearFormats() {
 }
 
 function clearBroll() {
-  const shots = bundle.value.broll
+  // a text format's shots come and go with the format (Text videos → Formats)
+  const shots = bundle.value.broll.filter(shot => !shot.text_format_id)
   if (!shots.length) return
   confirmClear.value = {
     title: 'Clear all b-roll?',
@@ -900,6 +936,14 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
         <PlannerEditing v-if="isAdmin && (shoot.status === 'filmed' || shoot.status === 'editing' || shoot.status === 'edited')" ref="editing" :bundle="bundle" @changed="refresh" />
 
         <UTabs
+          v-model="group"
+          :items="groupItems"
+          :content="false"
+          size="sm"
+          class="w-full sm:w-auto"
+          :ui="{ label: 'truncate max-sm:sr-only' }"
+        />
+        <UTabs
           v-model="tab"
           :items="tabItems"
           :content="false"
@@ -1287,6 +1331,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
         </UCard>
 
         <!-- Statics: static formats, their copy, and the stills to take (docs/spec-statics.md) -->
+        <PlannerTextVideos v-else-if="tab === 'text' || tab === 'text-formats'" :bundle="bundle" :draft="isDraft" :view="tab === 'text' ? 'text' : 'formats'" @changed="refresh" />
         <PlannerStatics v-else-if="tab === 'statics'" :bundle="bundle" :draft="isDraft" :live="live" @changed="refresh" />
 
         <!-- B-roll: shots to film for each format's beats -->
@@ -1313,6 +1358,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             :product-id="shoot.product_id"
             :shots="bundle.broll"
             :formats="shootFormats"
+            :text-formats="bundle.text?.formats ?? []"
             :draft="isDraft"
             :filmed-on="(shot) => brollChannelIds(bundle, shot).map(id => bundle.channels.find(channel => channel.id === id)?.name ?? 'the shoot')"
             :channel-count="bundle.channels.length"

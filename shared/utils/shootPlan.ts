@@ -7,6 +7,7 @@ import type { Insert, Row } from '../types/models'
 import type { LoadedShoot } from './loadShoot'
 import type { ShotGroup } from './shootsheet'
 import { staticBlockers } from './statics'
+import { hasTextVideos, textBlockers } from './textVideos'
 import { channelsFor, groupShotList, isStandalone, itemPrefix, nextItemCodes, performs, planSnapshots, unfilledItems } from './shootsheet'
 
 type Db = SupabaseClient<Database>
@@ -234,7 +235,8 @@ export function planBlockers(bundle: LoadedShoot): string[] {
   // hooks and CTAs only go with modular VOs: a shoot of standalone VOs alone needs neither
   const modular = vos.some(group => !isStandalone(group.items[0]!))
   if (modular && !hooks.length) list.push('Add hooks (Hooks): your modular VOs need them')
-  if (!vos.length) list.push('Write VOs (VOs)')
+  // a shoot of text videos alone needs no VOs
+  if (!vos.length && !hasTextVideos(bundle.text)) list.push('Write VOs (VOs)')
   if (modular && !ctas.length) list.push('Add CTAs (CTAs): your modular VOs need them')
   const unlinked = bundle.people.filter(person => !channelsFor(bundle, person.id).length)
   const unfilmed = bundle.channels.filter(channel => !bundle.people.some(person => bundle.channelPeople?.[channel.id]?.includes(person.id)))
@@ -249,6 +251,7 @@ export function planBlockers(bundle: LoadedShoot): string[] {
     list.push(`Fill or override the unfilled slots in ${unfilled.slice(0, 6).map(entry => entry.code).join(', ')}${unfilled.length > 6 ? '…' : ''}`)
   }
   list.push(...staticBlockers(bundle))
+  list.push(...textBlockers(bundle.text))
   return list
 }
 
