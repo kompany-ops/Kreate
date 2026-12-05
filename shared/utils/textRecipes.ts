@@ -7,10 +7,10 @@
 import type { Manifest, TextTrack } from './manifest'
 import { textSection } from './manifest'
 import type { PlanText } from './shootsheet'
-import type { TextLine } from './textVideos'
+import type { BundleText, TextLine } from './textVideos'
 import type { ElementRecord } from './batchLoop'
 import { elementState } from './batchLoop'
-import { hash } from './recipes'
+import { batchSize, hash } from './recipes'
 
 export interface TextRecipeShot {
   /** a clip: relative to edited/ (a library clip: absolute). A still: relative to the shoot folder (raw/…) */
@@ -256,3 +256,26 @@ export function textBatchCsv(recipes: TextRecipe[]) {
 
 /** The Klip version that renders text recipes (contract v8): older builds would fail on them. */
 export const TEXT_KLIP_VERSION = 8
+
+/**
+ * The planner's estimate of a shoot's text videos (spec §9 Calculator): per channel, each text for
+ * it over each format with songs, in up to the shoot's b-roll variations. The most it can make: once
+ * filmed, a format with fewer clips than variations makes fewer versions, and a song shorter than a
+ * text leaves it out.
+ */
+export function estimateTextVideos(bundle: {
+  shoot: { broll_variations?: number | null, submission_rate?: number | string | null }
+  channels: { id: string, name: string }[]
+  text?: BundleText
+}): { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null {
+  const text = bundle.text
+  if (!text?.formats.length || !text.texts.length) return null
+  const variations = Math.max(1, Number(bundle.shoot.broll_variations) || 1)
+  const formats = text.formats.filter(format => format.tracks.length).length
+  const perChannel = bundle.channels.map(channel => ({
+    name: channel.name,
+    recipes: text.texts.filter(entry => !entry.cast_channel_id || entry.cast_channel_id === channel.id).length * formats * variations
+  }))
+  const recipes = perChannel.reduce((sum, channel) => sum + channel.recipes, 0)
+  return { recipes, perChannel, batch: batchSize(recipes, Number(bundle.shoot.submission_rate) || 0) }
+}

@@ -108,7 +108,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- reading ------------------------------------------------------------------------------------
   server.registerTool('get_shoot', {
     title: 'Get shoot',
-    description: 'Everything about one shoot: its setup, people, channels and custom slots, its formats, every hook, VO and CTA on its shot list (with scripts as they\'ll be filmed, locations and per-person wording), its b-roll shot list (with which shots are linked as the same shot) and, until filming ends, where its b-roll would run short (broll_warnings: there the speaker shows on camera instead), its statics (static formats, copy and stills, with ids), and, for a draft, what still stops it being planned.',
+    description: 'Everything about one shoot: its setup, people, channels and custom slots, its formats, every hook, VO and CTA on its shot list (with scripts as they\'ll be filmed, locations and per-person wording), its b-roll shot list (with which shots are linked as the same shot) and, until filming ends, where its b-roll would run short (broll_warnings: there the speaker shows on camera instead), its statics (static formats, copy and stills, with ids), its text videos (text formats with their shots and songs, and text), and, for a draft, what still stops it being planned.',
     inputSchema: z.object({ code: shootArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async ({ code }: { code: string, organisation?: string }, _org, db) => {
@@ -198,6 +198,7 @@ export function registerShootTools(kit: ShootToolKit) {
       }),
       broll_warnings: pace ? brollShortfalls(bundle, pace) : undefined,
       statics: shootStaticsSummary(bundle, link(`${paths.shoot(shoot.code)}?tab=statics`)),
+      text_videos: shootTextSummary(bundle, link(`${paths.shoot(shoot.code)}?tab=text`)),
       can_plan: shoot.status === 'draft' ? planBlockers(bundle).length === 0 : undefined,
       to_plan: shoot.status === 'draft' ? planBlockers(bundle) : undefined
     })
@@ -206,7 +207,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- setup ----------------------------------------------------------------------------------------
   server.registerTool('update_shoot', {
     title: 'Update shoot',
-    description: 'Change a shoot\'s setup: product, date, people, channels, formats, static formats and static settings (wording mixes, batch size), custom slot values, batch size, target per channel, b-roll variations, cast and wording mixes, kit, location notes, notes and which treatments it has on. Only what you pass changes. While it\'s a draft everything can change; once planned, only batch size, target, kit, notes and treatments (until it goes to editing). Taking people, channels or formats off takes their lines (and a format\'s VOs and b-roll) off the shot list.',
+    description: 'Change a shoot\'s setup: product, date, people, channels, formats, static formats and static settings (wording mixes, batch size), text video formats and text, custom slot values, batch size, target per channel, b-roll variations, cast and wording mixes, kit, location notes, notes and which treatments it has on. Only what you pass changes. While it\'s a draft everything can change; once planned, only batch size, target, kit, notes and treatments (until it goes to editing). Taking people, channels or formats off takes their lines (and a format\'s VOs and b-roll) off the shot list.',
     inputSchema: z.object({
       shoot: shootArg,
       product_id: z.string().uuid().optional().describe('Another product (from list_brands). Only while it has no VOs.'),
@@ -229,6 +230,11 @@ export function registerShootTools(kit: ShootToolKit) {
       remove_static_formats: z.array(z.string().max(20)).max(20).optional().describe('Static format codes to take off (their copy goes too)'),
       static_wording_mixes: z.number().int().min(0).max(50).optional().describe('Extra static ads per copy from mixing the other wordings of its slots (0 = first wordings only)'),
       static_batch_size_pct: z.number().min(0).max(100).optional().describe('The share of the shoot\'s valid static recipes each static batch submits, %'),
+      add_text_formats: z.array(z.string().max(20)).max(20).optional().describe('Text video format codes to add, e.g. ["TF02"] (get_text_videos). Their shots go on the b-roll list, filmed on every channel.'),
+      remove_text_formats: z.array(z.string().max(20)).max(20).optional().describe('Text video format codes to take off (their shots go too)'),
+      add_texts: z.array(z.string().max(20)).max(50).optional().describe('Text to add: Library text codes (T03) or the shoot\'s own hook codes (H01), shown as text and scored as that hook'),
+      remove_texts: z.array(z.string().max(20)).max(50).optional().describe('Text codes on the shoot to take off (the Library keeps them)'),
+      text_channels: z.record(z.string().max(20), z.string().max(120).nullable()).optional().describe('Make text only for one channel\'s videos, e.g. {"T03": "Mak"}; null: every channel'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: true }
@@ -237,12 +243,13 @@ export function registerShootTools(kit: ShootToolKit) {
     custom_slots?: Record<string, string | null>, batch_size_pct?: number, target_per_channel?: number, broll_variations?: number,
     cast_mixes?: number, wording_mixes?: number, kit?: string, location_notes?: string | null, notes?: string | null,
     treatments?: Record<string, boolean>, add_static_formats?: string[], remove_static_formats?: string[],
-    static_wording_mixes?: number, static_batch_size_pct?: number, organisation?: string
+    static_wording_mixes?: number, static_batch_size_pct?: number, add_text_formats?: string[], remove_text_formats?: string[],
+    add_texts?: string[], remove_texts?: string[], text_channels?: Record<string, string | null>, organisation?: string
   }, org, db) => {
     let bundle = await loadShoot(db, input.shoot)
     requireNotLive(bundle)
     const changed: string[] = []
-    const draftOnly = (['product_id', 'date', 'people', 'channels', 'add_formats', 'remove_formats', 'custom_slots', 'broll_variations', 'cast_mixes', 'wording_mixes', 'add_static_formats', 'remove_static_formats'] as const)
+    const draftOnly = (['product_id', 'date', 'people', 'channels', 'add_formats', 'remove_formats', 'custom_slots', 'broll_variations', 'cast_mixes', 'wording_mixes', 'add_static_formats', 'remove_static_formats', 'add_text_formats', 'remove_text_formats', 'add_texts', 'remove_texts', 'text_channels'] as const)
       .filter(key => input[key] !== undefined)
     if (draftOnly.length) requireDraft(bundle, `its ${draftOnly.join(', ').replaceAll('_', ' ')}`)
 
@@ -340,6 +347,53 @@ export function registerShootTools(kit: ShootToolKit) {
       }
       changed.push('static formats')
     }
+    if (input.add_text_formats?.length || input.remove_text_formats?.length) {
+      const codes = [...(input.add_text_formats ?? []), ...(input.remove_text_formats ?? [])].map(entry => entry.trim().toUpperCase())
+      const rows = list(await db.from('text_formats').select('id, code').in('code', codes))
+      const unknown = codes.filter(entry => !rows.some(row => row.code === entry))
+      if (unknown.length) throw new Error(`These aren't text video formats here: ${unknown.join(', ')} (get_text_videos).`)
+      bundle = await loadShoot(db, bundle.shoot.code)
+      const adding = rows.filter(row => input.add_text_formats?.some(code => same(code, row.code)))
+      if (adding.length) await addShootTextFormats(db, bundle, adding.map(row => row.id))
+      for (const row of rows.filter(entry => input.remove_text_formats?.some(code => same(code, entry.code)))) {
+        await removeShootTextFormat(db, bundle, row.id)
+      }
+      changed.push('text video formats')
+    }
+    if (input.add_texts?.length) {
+      bundle = await loadShoot(db, bundle.shoot.code)
+      const codes = input.add_texts.map(entry => entry.trim().toUpperCase())
+      const hookCodes = codes.filter(code => /^H\d+$/.test(code))
+      const textCodes = codes.filter(code => !hookCodes.includes(code))
+      const hooks = shootHooks(bundle)
+      const missingHooks = hookCodes.filter(code => !hooks.some(hook => hook.code === code))
+      if (missingHooks.length) throw new Error(`${missingHooks.join(', ')} ${missingHooks.length === 1 ? 'isn\'t a hook' : 'aren\'t hooks'} on ${bundle.shoot.code}: only the shoot's own hooks can be used as text (add_to_shot_list puts one on).`)
+      const rows = textCodes.length ? list(await db.from('text_templates').select('id, code').in('code', textCodes)) : []
+      const unknown = textCodes.filter(code => !rows.some(row => row.code === code))
+      if (unknown.length) throw new Error(`These aren't Library text here: ${unknown.join(', ')} (get_text_videos).`)
+      if (rows.length) await addShootTexts(db, bundle, rows.map(row => row.id))
+      if (hookCodes.length) {
+        bundle = await loadShoot(db, bundle.shoot.code)
+        await addShootHookTexts(db, bundle, hooks.filter(hook => hookCodes.includes(hook.code)).map(hook => hook.template_id))
+      }
+      changed.push('text')
+    }
+    if (input.remove_texts?.length || (input.text_channels && Object.keys(input.text_channels).length)) {
+      bundle = await loadShoot(db, bundle.shoot.code)
+      const current = bundle
+      const onShoot = current.text?.texts ?? []
+      const find = (code: string) => {
+        const entry = onShoot.find(row => same(row.code, code))
+        if (!entry) throw new Error(`${current.shoot.code} has no text ${code.toUpperCase()}. It has ${onShoot.map(row => row.code).join(', ') || 'none'}.`)
+        return entry
+      }
+      for (const code of input.remove_texts ?? []) await removeShootText(db, current, find(code).id)
+      for (const [code, channel] of Object.entries(input.text_channels ?? {})) {
+        const channelId = channel?.trim() ? byNames(current.channels, [channel], 'channel on this shoot')[0]!.id : null
+        await setShootTextChannel(db, current, find(code).id, channelId)
+      }
+      changed.push('text')
+    }
     if (!changed.length) return failure('Nothing to change: pass at least one field.')
     bundle = await loadShoot(db, bundle.shoot.code)
     return text({
@@ -350,6 +404,8 @@ export function registerShootTools(kit: ShootToolKit) {
       channels: bundle.channels.map(channel => channel.name),
       formats: planFormats(bundle).map(format => format.code),
       static_formats: bundle.statics?.formats.map(format => format.code) ?? [],
+      text_video_formats: bundle.text?.formats.map(format => format.code) ?? [],
+      texts: bundle.text?.texts.map(entry => entry.code) ?? [],
       shot_list_lines: bundle.items.length,
       to_plan: bundle.shoot.status === 'draft' ? planBlockers(bundle) : undefined,
       link: link(paths.shoot(bundle.shoot.code))

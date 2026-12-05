@@ -10,6 +10,8 @@ const props = defineProps<{
   unfilled: { code: string, slots: string[] }[]
   /** static ads, for a shoot with static formats (estimated: planned stills taken as filmed) */
   statics?: { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null
+  /** text videos, for a shoot with text formats and text (the most it can make: up to its b-roll variations per text and format) */
+  text?: { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null
 }>()
 
 
@@ -81,6 +83,21 @@ const warningsOpen = ref(false)
       </div>
       <p class="mt-1 text-xs text-muted">
         {{ props.statics.perChannel.map(channel => `${channel.name} ${formatNumber(channel.recipes)}`).join(' · ') }}
+      </p>
+    </div>
+    <!-- text videos: their own recipes and batches (TB01…) -->
+    <div v-if="props.text" class="rounded-lg border border-default p-3">
+      <div class="flex items-baseline justify-between gap-2">
+        <p class="flex items-center gap-1.5 font-medium text-highlighted">
+          <UIcon name="i-lucide-type" class="size-4 text-muted" /> Text videos
+        </p>
+        <p class="tabular-nums">
+          <span class="text-lg font-semibold text-highlighted">up to {{ formatNumber(props.text.recipes) }}</span>
+          <span class="text-xs text-muted"> videos · {{ formatNumber(props.text.batch) }} a batch</span>
+        </p>
+      </div>
+      <p class="mt-1 text-xs text-muted">
+        {{ props.text.perChannel.map(channel => `${channel.name} ${formatNumber(channel.recipes)}`).join(' · ') }}
       </p>
     </div>
     <div class="grid grid-cols-2 gap-2">

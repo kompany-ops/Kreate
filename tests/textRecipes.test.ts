@@ -3,7 +3,7 @@ import type { Manifest } from '../shared/utils/manifest'
 import { textSection, textStillAssets } from '../shared/utils/manifest'
 import type { PlanText, ShootBundle } from '../shared/utils/shootsheet'
 import { textPlan } from '../shared/utils/shootsheet'
-import { buildTextRecipes, chooseTextBatch, estimateTextSeconds, nextTextBatchCode, pickTextBatch, textBatchCsv, textRecipeElements, textRecipeForFile } from '../shared/utils/textRecipes'
+import { buildTextRecipes, chooseTextBatch, estimateTextSeconds, estimateTextVideos, nextTextBatchCode, pickTextBatch, textBatchCsv, textRecipeElements, textRecipeForFile } from '../shared/utils/textRecipes'
 import { elementRecords } from '../shared/utils/batchLoop'
 
 const text: PlanText = {
@@ -154,5 +154,22 @@ describe('textStillAssets', () => {
     expect(textStillAssets(['mak/b-roll/_text/TF01/2/p.jpg', 'mak/b-roll/_text/TF01/2/clip.mp4', 'mak/stills/product/x.jpg'], ticks, bundle)).toEqual({
       mak: { 'TF01:2': ['raw/mak/b-roll/_text/TF01/2/p.jpg'], 'TF02:1': ['raw/mak/b-roll/_text/TF01/2/p.jpg'] }
     })
+  })
+})
+
+describe('estimateTextVideos', () => {
+  const text = (id: string, channel: string | null) => ({ id, code: id, source: 'text' as const, template_id: id, lines: [{ text: 'Hi' }], cast_channel_id: channel })
+  const format = (code: string, songs: number) => ({ id: code, code, name: code, description: null, shots: [], tracks: Array.from({ length: songs }, (_, i) => ({ id: `${i}`, title: `${i}`, path: '', duration: 30 })) })
+  it('counts each text for a channel over each format with songs, in up to the b-roll variations', () => {
+    const estimate = estimateTextVideos({
+      shoot: { broll_variations: 2, submission_rate: 0.1 },
+      channels: [{ id: 'c1', name: 'Mak' }, { id: 'c2', name: 'Jo' }],
+      text: { formats: [format('TF01', 2), format('TF02', 1), format('TF03', 0)], texts: [text('T01', null), text('H01', 'c1')] }
+    })
+    // Mak: 2 texts × 2 formats with songs × 2 = 8; Jo: 1 × 2 × 2 = 4
+    expect(estimate).toEqual({ recipes: 12, perChannel: [{ name: 'Mak', recipes: 8 }, { name: 'Jo', recipes: 4 }], batch: 1 })
+  })
+  it('is left out without both text and formats', () => {
+    expect(estimateTextVideos({ shoot: {}, channels: [], text: { formats: [format('TF01', 1)], texts: [] } })).toBeNull()
   })
 })

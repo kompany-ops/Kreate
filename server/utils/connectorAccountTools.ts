@@ -3,6 +3,7 @@ import type { Update } from '#shared/types/models'
 import type { Manifest } from '#shared/utils/manifest'
 import type { Recipe } from '#shared/utils/recipes'
 import type { StaticRecipe } from '#shared/utils/staticRecipes'
+import type { TextRecipe } from '#shared/utils/textRecipes'
 import type { ShootToolKit } from './connectorShootTools'
 
 // The AI connector's account tools: the Settings an AI needs to write well (voice, channel slots,
@@ -287,17 +288,21 @@ export function registerAccountTools(kit: AccountToolKit) {
   // --- batches: scores ---------------------------------------------------------------------------
   const shootArg = z.string().min(2).max(10).describe('The shoot code, e.g. S008')
 
-  type Medium = 'video' | 'static'
-  const mediumArg = z.enum(['video', 'static']).optional().describe('video (B01…, the default) or static (SB01…, the static image ads\' batches)')
-  /** the elements a set of recipes uses: video's (treatments, hooks…) or static's (formats, variants, copy, people) */
+  type Medium = 'video' | 'static' | 'text'
+  const mediumArg = z.enum(['video', 'static', 'text']).optional().describe('video (B01…, the default), static (SB01…, the static image ads\' batches) or text (TB01…, the text videos\' batches)')
+  /** the elements a set of recipes uses: video's (treatments, hooks…), static's (formats, variants, copy, people) or text's (hooks or text, text formats, songs) */
   const elementsOf = (medium: Medium, recipes: { id: string }[]): { kind: string, key: string }[] =>
-    medium === 'static' ? staticBatchElements(recipes as StaticRecipe[]) : batchElements(recipes as Recipe[])
+    medium === 'static'
+      ? staticBatchElements(recipes as StaticRecipe[])
+      : medium === 'text' ? textBatchElements(recipes as TextRecipe[]) : batchElements(recipes as Recipe[])
+  /** a batch's medium from its code: SB01 static, TB01 text, else video */
+  const mediumOfCode = (code: string): Medium => /^SB/i.test(code.trim()) ? 'static' : /^TB/i.test(code.trim()) ? 'text' : 'video'
 
   async function liveShoot(db: ConnectorDb, code: string, medium: Medium = 'video') {
     const shoot = check(await db.from('shoots').select('id, code, status').eq('code', code.trim().toUpperCase()).maybeSingle())
     if (!shoot) throw new Error(`There's no shoot ${code}. Use a code from list_shoots.`)
     if (shoot.status !== 'edited') throw new Error(`${shoot.code} isn't Live, so it has no batches.`)
-    const kinds: readonly string[] = medium === 'static' ? STATIC_ELEMENT_KINDS : ELEMENT_KINDS
+    const kinds: readonly string[] = medium === 'static' ? STATIC_ELEMENT_KINDS : medium === 'text' ? TEXT_ELEMENT_KINDS : ELEMENT_KINDS
     const [manifest, batches, overrides] = await Promise.all([
       db.from('shoot_manifests').select('data').eq('shoot_id', shoot.id).order('version', { ascending: false }).limit(1).maybeSingle(),
       db.from('shoot_shortlists').select('id, code, size, entry_ids, status, status_at, created_at').eq('shoot_id', shoot.id).eq('medium', medium).order('code'),
@@ -311,7 +316,9 @@ export function registerAccountTools(kit: AccountToolKit) {
       : []
     const data = check(manifest)?.data as Manifest | null | undefined
     let recipes: { id: string }[] = []
-    if (data && medium === 'static') {
+    if (data && medium === 'text') {
+      recipes = buildTextRecipes(data).recipes
+    } else if (data && medium === 'static') {
       const input = staticInputFromManifest(data)
       recipes = input ? buildStaticRecipes(input) : []
     } else if (data) {
@@ -353,7 +360,7 @@ export function registerAccountTools(kit: AccountToolKit) {
 
   server.registerTool('get_batches', {
     title: 'Get batches',
-    description: 'A Live shoot\'s batches: each one\'s status (batched, rendering, submitted, measured), renders, and the elements its recipes use with their scores (video: treatments, hooks, formats, hook types, VOs, CTAs, people; static: static formats, variants, copy, people); plus each element\'s tally across measured batches, and the scoring guide. Video and static batches are scored apart: pass medium static for static ones. Making batches happens in Kreate.',
+    description: 'A Live shoot\'s batches: each one\'s status (batched, rendering, submitted, measured), renders, and the elements its recipes use with their scores (video: treatments, hooks, formats, hook types, VOs, CTAs, people; static: static formats, variants, copy, people; text: hooks or text, text formats, songs); plus each element\'s tally across measured batches, and the scoring guide. Video, static and text batches are scored apart: pass medium static or text for those. A hook used as text is the same hook in video and text batches. Making batches happens in Kreate.',
     inputSchema: z.object({ shoot: shootArg, medium: mediumArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async ({ shoot, medium }: { shoot: string, medium?: Medium, organisation?: string }, org, db) => text({ organisation: org.name, ...batchReport(await liveShoot(db, shoot, medium)) })))
@@ -363,10 +370,10 @@ export function registerAccountTools(kit: AccountToolKit) {
     description: 'Score a batch\'s elements winner, mid or loser by the scoring guide (get_batches), or clear a score (null), and move the batch along (rendering, submitted, measured). Only measured batches count toward which elements the next batch picks or drops. Only score from results the person gives you; never guess.',
     inputSchema: z.object({
       shoot: shootArg,
-      batch: z.string().min(2).max(10).describe('The batch code, e.g. B01, or SB01 for a static batch'),
+      batch: z.string().min(2).max(10).describe('The batch code, e.g. B01, SB01 for a static batch or TB01 for a text batch'),
       medium: mediumArg,
       scores: z.array(z.object({
-        kind: z.enum([...ELEMENT_KINDS, ...STATIC_ELEMENT_KINDS]),
+        kind: z.enum([...new Set([...ELEMENT_KINDS, ...STATIC_ELEMENT_KINDS, ...TEXT_ELEMENT_KINDS])] as [string, ...string[]]),
         key: z.string().min(1).max(200).describe('The element\'s key, as get_batches shows it'),
         score: z.enum(SCORES).nullable()
       })).max(200).optional(),
@@ -375,7 +382,7 @@ export function registerAccountTools(kit: AccountToolKit) {
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
   }, guarded(async ({ shoot, batch: code, medium, scores, status }: { shoot: string, batch: string, medium?: Medium, scores?: { kind: string, key: string, score: string | null }[], status?: string, organisation?: string }, org, db) => {
-    const loaded = await liveShoot(db, shoot, medium ?? (/^SB/i.test(code.trim()) ? 'static' : 'video'))
+    const loaded = await liveShoot(db, shoot, medium ?? mediumOfCode(code))
     const batch = loaded.batches.find(entry => same(entry.code, code))
     if (!batch) return failure(`${loaded.shoot.code} has no batch ${code}. It has ${loaded.batches.map(entry => entry.code).join(', ') || 'none yet'}.`)
     const recipes = batch.entry_ids.map(id => loaded.recipes.find(recipe => recipe.id === id)).filter(recipe => !!recipe)
@@ -399,15 +406,25 @@ export function registerAccountTools(kit: AccountToolKit) {
     description: 'Drop an element from a Live shoot\'s future batches by hand, keep one the automatic rule dropped (2+ losers and no wins), or go back to the rule (null). Confirm with the person first.',
     inputSchema: z.object({
       shoot: shootArg,
-      kind: z.enum([...ELEMENT_KINDS, ...STATIC_ELEMENT_KINDS]).describe('Video kinds (treatment, hook, format, hook_type, vo, cta, person) or static ones (static_format, variant, static_copy, avatar)'),
+      kind: z.enum([...new Set([...ELEMENT_KINDS, ...STATIC_ELEMENT_KINDS, ...TEXT_ELEMENT_KINDS])] as [string, ...string[]]).describe('Video kinds (treatment, hook, format, hook_type, vo, cta, person), static ones (static_format, variant, static_copy, avatar) or text ones (text, text_format, track). A hook dropped is dropped in video and text batches alike.'),
       key: z.string().min(1).max(200),
       dropped: z.boolean().nullable().describe('true drops it, false keeps it, null goes back to the automatic rule'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
   }, guarded(async ({ shoot, kind, key, dropped }: { shoot: string, kind: string, key: string, dropped: boolean | null, organisation?: string }, org, db) => {
-    const loaded = await liveShoot(db, shoot, (STATIC_ELEMENT_KINDS as readonly string[]).includes(kind) ? 'static' : 'video')
-    if (!elementsOf(loaded.medium, loaded.recipes).some(element => element.kind === kind && element.key === key)) return failure(`${loaded.shoot.code}'s recipes have no ${kind} ${key}.`)
+    const medium: Medium = (STATIC_ELEMENT_KINDS as readonly string[]).includes(kind) ? 'static' : (['text', 'text_format', 'track'] as string[]).includes(kind) ? 'text' : 'video'
+    let loaded = await liveShoot(db, shoot, medium)
+    let known = elementsOf(loaded.medium, loaded.recipes).some(element => element.kind === kind && element.key === key)
+    // a hook can be in the text videos only (used as text)
+    if (!known && kind === 'hook') {
+      const text = await liveShoot(db, shoot, 'text')
+      if (elementsOf('text', text.recipes).some(element => element.kind === kind && element.key === key)) {
+        loaded = text
+        known = true
+      }
+    }
+    if (!known) return failure(`${loaded.shoot.code}'s recipes have no ${kind} ${key}.`)
     if (dropped === null) check(await db.from('shoot_element_overrides').delete().eq('shoot_id', loaded.shoot.id).eq('element_kind', kind).eq('element_key', key))
     else check(await db.from('shoot_element_overrides').upsert({ shoot_id: loaded.shoot.id, element_kind: kind, element_key: key, dropped }))
     return text({ organisation: org.name, shoot: loaded.shoot.code, element: `${kind}:${key}`, now: dropped === null ? 'automatic' : dropped ? 'dropped' : 'kept', link: link(`${paths.shoot(loaded.shoot.code)}?tab=batches`) })

@@ -554,6 +554,7 @@ const result = computed(() => {
 const unfilled = computed(() => unfilledItems(bundle.value))
 /** static ads the shoot will make, for the calculator */
 const staticsEstimate = computed(() => estimateStatics(bundle.value))
+const textEstimate = computed(() => estimateTextVideos(bundle.value))
 const calculatorOpen = ref(false)
 /** the Treatments card on General starts collapsed */
 const treatmentsOpen = ref(false)
@@ -1382,7 +1383,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
 
       <USlideover v-model:open="calculatorOpen" title="Calculator" :ui="{ content: 'max-w-md' }">
         <template #body>
-          <PlannerCalculator :result="result" :submission-rate="Number(shoot.submission_rate)" :target="shoot.runway_target" :unfilled="unfilled" :statics="staticsEstimate" />
+          <PlannerCalculator :result="result" :submission-rate="Number(shoot.submission_rate)" :target="shoot.runway_target" :unfilled="unfilled" :statics="staticsEstimate" :text="textEstimate" />
         </template>
       </USlideover>
 
