@@ -69,8 +69,10 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
  * replacing `hook.caption`, `cta.caption` and `vo_captions`; a treated version keeps the untreated
  * version's files, and its `treatment` drops `sidecar` and `applies_to` (docs/contract.md §7).
  * 2: treated versions, with files swapped for Klip's treated copies.
+ * 7 (2026-12-04, contract v8): text videos, `kind: "text"` (shared/utils/textRecipes.ts), beside the
+ * structured recipes, which are unchanged (no `kind`).
  */
-export const RECIPES_SCHEMA_VERSION = 6
+export const RECIPES_SCHEMA_VERSION = 7
 
 /** the manifest schema from which treatments on different sections are combined automatically */
 export const AUTO_COMBINATIONS_FROM = 15

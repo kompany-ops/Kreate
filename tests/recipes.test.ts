@@ -680,7 +680,7 @@ describe('the batch loop', () => {
     expect(written.every(recipe => recipe.treatment)).toBe(true)
     expect(written[0]!.treatment).toEqual(FACE_TO_CAMERA_TREATMENT)
     expect(FACE_TO_CAMERA_TREATMENT).toMatchObject({ slug: 'face-to-camera', component: 'layout', placement: 'vo', settings: { show: 'face' } })
-    expect(RECIPES_SCHEMA_VERSION).toBe(6)
+    expect(RECIPES_SCHEMA_VERSION).toBe(7)
   })
 
   it('scores every element a recipe is made of, b-roll aside', () => {

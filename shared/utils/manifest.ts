@@ -256,6 +256,12 @@ export type ManifestClip = TakeClip | BrollClip
 /** A b-roll clip ticked for a shot on the checklist: the shot, and the channel it's for (null: shared). */
 export interface BrollTick { shot: string, channel: string | null }
 
+/** A song for text videos, as recipes get it. */
+export interface TextTrack { id: string, title: string, path: string, duration: number }
+
+/** A text format shot's section among a channel's b-roll clips: never a beat's (it has a colon). */
+export const textSection = (formatCode: string, position: number) => `text:${formatCode}:${position}`
+
 export interface Manifest {
   schema_version: number
   version: number
@@ -271,6 +277,13 @@ export interface Manifest {
    */
   static_assets?: { product: Record<string, string[]>, avatar: Record<string, string[]> }
   /**
+   * text videos (contract §7b, manifest 19): each channel's stills for each text format shot, by
+   * `<format code>:<position>`, relative to the shoot folder (raw: Klip doesn't edit them)
+   */
+  text_stills?: Record<string, Record<string, string[]>>
+  /** text videos: each text format's songs, by format code, with absolute Dropbox paths */
+  text_tracks?: Record<string, TextTrack[]>
+  /**
    * What the edit check found, when someone marked it ready anyway. Missing takes aren't in
    * `clips` and clips without a length can't go in recipes, so recipes needing them aren't made.
    */
@@ -285,7 +298,7 @@ export interface Manifest {
 export function buildManifest(
   bundle: ShootBundle,
   index: KlipIndex,
-  options: { version: number, generatedAt: string, brollShots?: Map<string, BrollTick[]>, overridden?: string[], wordsPerSecond?: number, stills?: Manifest['static_assets'], librarySidecars?: Map<string, LibrarySidecar | null> }
+  options: { version: number, generatedAt: string, brollShots?: Map<string, BrollTick[]>, overridden?: string[], wordsPerSecond?: number, stills?: Manifest['static_assets'], librarySidecars?: Map<string, LibrarySidecar | null>, textStills?: Manifest['text_stills'], textTracks?: Manifest['text_tracks'] }
 ): Manifest {
   const clips: ManifestClip[] = []
   const personSlug = (id: string) => bundle.people.find(p => p.id === id)?.slug ?? 'unknown'
@@ -386,13 +399,25 @@ export function buildManifest(
   const channelSlugOf = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.slug ?? null
   for (const clip of index.broll) {
     if (clip.status !== 'edited' || !clip.file) continue
-    const match = clip.file.match(/^([^/]+)\/b-roll\/([^/]+)\/(?:([^/]+)\/)?[^/]+$/)
-    if (!match) continue
-    const [, folderChannel, folderSection, folderFeature] = match as unknown as [string, string, string, string | undefined]
+    // a text format shot's folder: <channel>/b-roll/_text/<format code>/<position>/
+    const text = clip.file.match(/^([^/]+)\/b-roll\/_text\/([^/]+)\/(\d+)\/[^/]+$/)
+    const match = text ? null : clip.file.match(/^([^/]+)\/b-roll\/([^/]+)\/(?:([^/]+)\/)?[^/]+$/)
+    if (!match && !text) continue
+    const [, folderChannel, folderSection, folderFeature] = (text
+      ? [text[0], text[1], textSection(text[2]!, Number(text[3])), undefined]
+      : match) as unknown as [string, string, string, string | undefined]
     const places: { channel: string, section: string, feature: string | null, shot: BrollClip['shot'] }[] = (ticksByName.get(withoutExtension(clip.raw_file).toLowerCase()) ?? []).flatMap((tick) => {
       const shot = shots.get(tick.shot)
-      // a text format's shot is never under a VO (text recipes take its clips: contract §7b)
-      if (!shot || shot.text_format_id) return []
+      if (!shot) return []
+      // a text format's shot is never under a VO: its clips are in their own section (contract §7b)
+      if (shot.text_format_id) {
+        return [{
+          channel: channelSlugOf(tick.channel) ?? folderChannel,
+          section: textSection(shot.text_format?.code ?? 'TF', shot.position ?? 1),
+          feature: null,
+          shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: false }
+        }]
+      }
       return [{
         channel: channelSlugOf(tick.channel) ?? folderChannel,
         section: shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
@@ -424,13 +449,13 @@ export function buildManifest(
   for (const clip of libraryPlan(bundle)) {
     const sidecar = options.librarySidecars?.get(clip.file)
     const shot = shots.get(clip.shot)
-    if (!sidecar || sidecar.status !== 'edited' || !sidecar.file || !shot || shot.text_format_id) continue
+    if (!sidecar || sidecar.status !== 'edited' || !sidecar.file || !shot) continue
     const tick = bundle.libraryBroll?.find(entry => entry.shot_id === clip.shot && clip.file.endsWith(`/${entry.clip.edited_path}`))
     for (const channel of clip.channels) {
       clips.push({
         kind: 'broll',
         channel,
-        section: shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
+        section: shot.text_format_id ? textSection(shot.text_format?.code ?? 'TF', shot.position ?? 1) : shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
         feature: shot.feature?.slug ?? null,
         file: clip.file,
         raw_file: clip.raw_file,
@@ -450,6 +475,8 @@ export function buildManifest(
     clips,
     // the stills' photos, for static recipes (only for a shoot with static formats)
     ...('static' in plan ? { static_assets: options.stills ?? { product: {}, avatar: {} } } : {}),
+    // text videos: their stills and songs (only for a shoot that makes them)
+    ...('text' in plan ? { text_stills: options.textStills ?? {}, text_tracks: options.textTracks ?? {} } : {}),
     ...(options.overridden?.length ? { overridden: options.overridden } : {})
   }
 }
@@ -463,3 +490,34 @@ export function relativeToStage(bundle: ShootBundle, fullPath: string, root: str
 /** Where a b-roll clip for a shot goes, relative to raw/: its channel's beat (or general) folder. */
 export const brollFolderRelative = (bundle: ShootBundle, shot: Parameters<typeof brollFolder>[1], channelId: string | null) =>
   brollFolder(bundle, shot, channelId, 'raw').slice(`${shootFolder(bundle)}/raw/`.length)
+
+/**
+ * Text videos (contract §7b): each channel's stills for each text format shot, by
+ * `<format code>:<position>`, as `raw/...` paths relative to the shoot folder. A photo counts where
+ * its folder is (`<channel>/b-roll/_text/<format>/<position>/`) and for every shot it was ticked for
+ * on the checklist (one photo can fill linked stills). `rawRelative` is relative to raw/.
+ */
+export function textStillAssets(
+  rawRelative: string[],
+  ticks: Map<string, BrollTick[]>,
+  bundle: Pick<ShootBundle, 'broll' | 'channels'>
+): Record<string, Record<string, string[]>> {
+  const image = /\.(jpe?g|png|webp)$/i
+  const out: Record<string, Record<string, string[]>> = {}
+  const add = (channel: string, key: string, path: string) => {
+    const list = ((out[channel] ??= {})[key] ??= [])
+    if (!list.includes(`raw/${path}`)) list.push(`raw/${path}`)
+  }
+  const ticksByPath = new Map([...ticks].map(([path, entries]) => [path.toLowerCase(), entries]))
+  for (const path of [...rawRelative].sort()) {
+    if (!image.test(path)) continue
+    const folder = path.match(/^([^/]+)\/b-roll\/_text\/([^/]+)\/(\d+)\/[^/]+$/)
+    if (folder) add(folder[1]!, `${folder[2]}:${Number(folder[3])}`, path)
+    for (const tick of ticksByPath.get(path.toLowerCase()) ?? []) {
+      const shot = bundle.broll.find(entry => entry.id === tick.shot)
+      const channel = bundle.channels.find(entry => entry.id === tick.channel)?.slug
+      if (shot?.text_format_id && shot.still && channel) add(channel, `${shot.text_format?.code ?? 'TF'}:${shot.position ?? 1}`, path)
+    }
+  }
+  return out
+}

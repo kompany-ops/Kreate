@@ -132,6 +132,8 @@ let index: KlipIndex | null = null
 let brollShots = new Map<string, BrollTick[]>()
 /** each still's photos in raw/, for static recipes */
 let stills: ReturnType<typeof stillAssets> = { product: {}, avatar: {} }
+/** text videos: each channel's stills for each text format shot (contract §7b) */
+let textStills: ReturnType<typeof textStillAssets> = {}
 /** Klip's sidecar beside each library clip the shoot ticked (`<file>.klip.json`, contract v6), by full path */
 let librarySidecars = new Map<string, LibrarySidecar | null>()
 
@@ -159,10 +161,12 @@ async function check() {
       brollShots.set(relative, [...(brollShots.get(relative) ?? []), { shot: shot!, channel: channel && channel !== 'shared' ? channel : null }])
     }
 
-    stills = stillAssets(raw.flatMap((file) => {
+    const rawRelative = raw.flatMap((file) => {
       const relative = relativeToStage(props.bundle, file.path, status.root, 'raw')
       return relative ? [relative] : []
-    }))
+    })
+    stills = stillAssets(rawRelative)
+    textStills = textStillAssets(rawRelative, brollShots, props.bundle)
 
     // Klip's index of what it made: lengths and all come from here
     let read: KlipIndex | { error: string } | null = null
@@ -218,11 +222,19 @@ async function goLive(override = false) {
   let built = null as Manifest | null
   const ok = await run(async () => {
     const generatedAt = new Date().toISOString()
+    // text videos: each format's songs as they are now, by full Dropbox path (Klip reads them there)
+    const root = await dropboxRoot()
+    const textTracks = Object.fromEntries((props.bundle.text?.formats ?? []).map(format => [
+      format.code,
+      format.tracks.map(track => ({ ...track, path: `${root}/${track.path}` }))
+    ]))
     const manifest = await withStaticLinks(db, buildManifest(handedOff.value, klip, {
       version,
       generatedAt,
       brollShots,
       stills,
+      textStills,
+      textTracks,
       librarySidecars,
       overridden: result.value!.ok ? undefined : result.value!.problems
     }))

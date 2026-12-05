@@ -38,6 +38,9 @@ const loop = useBatchLoop(bundle)
 /** static ads, when the shoot has static formats: their own batch loop (SB##) */
 const hasStatics = computed(() => !!bundle.value.statics?.formats.length)
 const staticLoop = useStaticBatchLoop(bundle)
+/** text videos, when the shoot has text formats: their own batch loop (TB##) */
+const hasText = computed(() => !!bundle.value.text?.formats.length)
+const textLoop = useTextBatchLoop(bundle)
 // every status change runs from the top bar (the next step) or Actions (moving back)
 const controls = useTemplateRef<{ resume: () => Promise<void> }>('controls')
 const editing = useTemplateRef<{
@@ -105,7 +108,7 @@ const tabItems = computed(() => {
     ]
   }
   return [
-    ...(live.value ? [{ label: 'Batches', value: 'batches' as ShootTab, icon: 'i-lucide-layers', badge: (loop.batches.value.length + staticLoop.batches.value.length) || undefined }] : []),
+    ...(live.value ? [{ label: 'Batches', value: 'batches' as ShootTab, icon: 'i-lucide-layers', badge: (loop.batches.value.length + staticLoop.batches.value.length + textLoop.batches.value.length) || undefined }] : []),
     { label: 'General', value: 'general' as ShootTab, icon: 'i-lucide-settings-2' },
     ...byGroup[group.value]!,
     { label: 'B-roll', value: 'broll' as ShootTab, icon: 'i-lucide-film', badge: brollReasons.value.length ? bundle.value.broll.length || undefined : undefined, disabled: !brollReasons.value.length }
@@ -954,12 +957,18 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
 
         <!-- Batches (Live): make, track and measure them -->
         <!-- video and static batches side by side: separate loops, so their scores never mix -->
-        <div v-if="tab === 'batches'" class="grid gap-6" :class="{ 'xl:grid-cols-2': hasStatics }">
+        <div v-if="tab === 'batches'" class="grid gap-6" :class="{ 'xl:grid-cols-2': hasStatics || hasText }">
           <section class="min-w-0 space-y-3">
-            <h2 v-if="hasStatics" class="text-sm font-semibold text-highlighted uppercase">
-              Video
+            <h2 v-if="hasStatics || hasText" class="text-sm font-semibold text-highlighted uppercase">
+              Structured videos
             </h2>
             <PlannerBatches :bundle="bundle" :loop="loop" @changed="refresh" />
+          </section>
+          <section v-if="hasText" class="min-w-0 space-y-3">
+            <h2 class="text-sm font-semibold text-highlighted uppercase">
+              Text videos
+            </h2>
+            <PlannerTextBatches :bundle="bundle" :loop="textLoop" @changed="refresh" />
           </section>
           <section v-if="hasStatics" class="min-w-0 space-y-3">
             <h2 class="text-sm font-semibold text-highlighted uppercase">

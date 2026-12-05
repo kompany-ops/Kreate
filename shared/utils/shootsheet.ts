@@ -1,6 +1,6 @@
 // Shoot codes, folder paths and the export builders (spec §10). Pure: shared by the
 // builder, the shot sheet and the Nitro export routes.
-import type { BundleText } from './textVideos'
+import type { BundleText, TextLine, TextShot } from './textVideos'
 import type { BundleStatics } from './statics'
 import type { LibraryTick } from './brollLibrary'
 import { libraryChannels } from './brollLibrary'
@@ -786,8 +786,60 @@ export function linkedCodes(bundle: Pick<ShootBundle, 'items'>, item: BundleItem
 }
 
 /** The plan (spec §10c): the shoot, people, channels, formats, items and b-roll shots. Part of the manifest. */
+/** A text video in the plan (contract §7b): what Klip and the text recipes work from. */
+export interface PlanText {
+  formats: { code: string, name: string, shots: (TextShot & { position: number })[] }[]
+  texts: {
+    code: string
+    /** text (T##) or one of the shoot's hooks used as text (H##, scored as that hook) */
+    source: 'text' | 'hook'
+    /** only this channel's videos (its slug); null = every channel */
+    channel: string | null
+    /** the lines on each channel, slots filled (a channel's own words: its dog's name…) */
+    lines: Record<string, TextLine[]>
+  }[]
+}
+
+/**
+ * A shoot's text videos for the plan: each format's shots as they were added, and each text's lines
+ * as they'll show on each channel. A hook used as text shows the hook as it's filmed there; other
+ * text has its slots filled like any line. Null when the shoot makes none.
+ */
+export function textPlan(bundle: ShootBundle): PlanText | null {
+  const text = bundle.text
+  if (!text?.formats.length || !text.texts.length) return null
+  const channelSlug = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.slug ?? null
+  return {
+    formats: text.formats.map(format => ({
+      code: format.code,
+      name: format.name,
+      shots: format.shots.map((shot, index) => ({ ...shot, position: index + 1 }))
+    })),
+    texts: text.texts.map(entry => ({
+      code: entry.code,
+      source: entry.source,
+      channel: channelSlug(entry.cast_channel_id),
+      lines: Object.fromEntries(bundle.channels
+        .filter(channel => !entry.cast_channel_id || channel.id === entry.cast_channel_id)
+        .map((channel) => {
+          const hook = entry.source === 'hook'
+            ? bundle.items.find(item => item.kind === 'hook' && item.template_id === entry.template_id && item.channel_id === channel.id)
+            : undefined
+          const lines = hook
+            ? [{ ...entry.lines[0]!, text: (resolveItemScript(bundle, hook).text ?? entry.lines[0]!.text).replace(/\s+/g, ' ').trim() }, ...entry.lines.slice(1)]
+            : entry.lines.map(line => ({
+                ...line,
+                text: resolveItemScript(bundle, { kind: 'hook', channel_id: channel.id, script_snapshot: line.text, script_override: null, alternates: [] }).text ?? line.text
+              }))
+          return [channel.slug, lines]
+        }))
+    }))
+  }
+}
+
 export function buildShootsheet(bundle: ShootBundle) {
   const staticPlan = buildStaticPlan(bundle)
+  const texts = textPlan(bundle)
   const formats = new Map<string, NonNullable<BundleItem['format']>>()
   for (const item of bundle.items) if (item.format) formats.set(item.format.code, item.format)
 
@@ -905,7 +957,9 @@ export function buildShootsheet(bundle: ShootBundle) {
     // library b-roll the shoot ticked (contract v6): Klip brings each up to date while it edits
     ...(libraryPlan(bundle).length ? { library_broll: libraryPlan(bundle) } : {}),
     // static ads (statics spec): what Kanvas works from, when the shoot has static formats
-    ...(staticPlan ? { static: staticPlan } : {})
+    ...(staticPlan ? { static: staticPlan } : {}),
+    // text videos (contract §7b): only on shoots that make them, so other plans' hashes don't change
+    ...(texts ? { text: texts } : {})
   }
 }
 
@@ -1030,6 +1084,11 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * 8: the plan carries the treatments that are on (shoot sheet 7).
  * 7: VO clips are takes: `option` (which wording of the beat), `show` (face or broll) and, for a
  * standalone hook beat, `hook_type`; the plan follows shoot sheet 6.
+ * 19 (2026-12-04): text videos (contract v8 §7b). The plan has `text` (formats with their shots,
+ * text with its lines on each channel) and its text shots in `broll` (with `text_format`, `position`
+ * and `kind`); the Live manifest lists text shots' clips as b-roll clips in section
+ * `text:<format code>:<position>`, their stills in `text_stills` and each format's songs in
+ * `text_tracks`. Only shoots with text videos have any of it.
  * 18 (2026-12-02): no general product shots. B-roll only goes under its own beat (Joe): recipes no
  * longer top a beat (or a backdrop) up with product shots or other beats' clips when its own run
  * short; the speaker shows instead. Same shape.
@@ -1044,7 +1103,7 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * longer carry product_visible. 3: clips carry `feature` (VOs the feature they're about, b-roll its
  * feature folder or null).
  */
-export const MANIFEST_SCHEMA_VERSION = 18
+export const MANIFEST_SCHEMA_VERSION = 19
 
 /**
  * The manifest before the edits are in (spec §14): just the plan, version 0, no clips. Written
