@@ -1166,8 +1166,9 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
           </UCard>
         </div>
 
-        <!-- the plan's tabs: locked once Live -->
-        <fieldset v-else :disabled="live" class="m-0 min-w-0 border-0 p-0" :class="{ 'opacity-90': live }">
+        <!-- the plan's tabs: read only once Live. Each tab locks its own editing controls (a disabled
+             fieldset), leaving what only opens or expands (a format's VOs, a b-roll section) working. -->
+        <template v-else>
         <!-- Formats: the VO formats this shoot uses -->
         <UCard v-if="tab === 'formats'">
           <template #header>
@@ -1186,6 +1187,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
               />
             </div>
           </template>
+          <fieldset :disabled="live" class="m-0 min-w-0 border-0 p-0">
           <PlannerFormats
             :shoot-id="shoot.id"
             :product-id="shoot.product_id"
@@ -1195,6 +1197,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             :draft="isDraft"
             @changed="refresh"
           />
+          </fieldset>
         </UCard>
 
         <!-- Hooks or CTAs: filmed by everyone -->
@@ -1237,7 +1240,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
           <p v-if="!bundle.people.length" class="px-4 py-8 text-center text-sm text-muted">
             Add people in General first. Everyone films every {{ tab === 'hooks' ? 'hook' : 'CTA' }}.
           </p>
-          <div v-else class="divide-y divide-default">
+          <fieldset v-else :disabled="live" class="m-0 min-w-0 divide-y divide-default border-0 p-0">
             <PlannerShotRow
               v-for="group in groupsOf(tab === 'hooks' ? 'hook' : 'cta')"
               :key="group.key"
@@ -1252,7 +1255,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             <p v-if="!groupsOf(tab === 'hooks' ? 'hook' : 'cta').length" class="px-4 py-8 text-center text-sm text-muted">
               No {{ tab === 'hooks' ? 'hooks' : 'CTAs' }} yet. Write one here or add some from the Library.
             </p>
-          </div>
+          </fieldset>
         </UCard>
 
         <!-- VOs: written here, for this shoot's product, grouped by format -->
@@ -1315,7 +1318,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
                   @click="writeVo(format)"
                 />
               </div>
-              <div v-if="openFormats.has(format.id)" class="divide-y divide-default border-t border-default">
+              <fieldset v-if="openFormats.has(format.id)" :disabled="live" class="m-0 min-w-0 divide-y divide-default border-0 border-t border-default p-0">
                 <PlannerShotRow
                   v-for="group in vosOfFormat(format.id)"
                   :key="group.key"
@@ -1332,7 +1335,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
                   No {{ format.code }} VOs yet.
                   <UButton v-if="isDraft" :label="`Earlier ${format.code} VOs`" size="xs" color="neutral" variant="link" class="p-0" @click="openVoPicker(format)" />
                 </div>
-              </div>
+              </fieldset>
             </div>
             <p v-if="!shootFormats.length" class="px-4 py-8 text-center text-sm text-muted">
               No VOs yet. Write one (its format joins the plan), or pick formats in the Formats tab first.
@@ -1370,6 +1373,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             :formats="shootFormats"
             :text-formats="bundle.text?.formats ?? []"
             :draft="isDraft"
+            :locked="live"
             :filmed-on="(shot) => brollChannelIds(bundle, shot).map(id => bundle.channels.find(channel => channel.id === id)?.name ?? 'the shoot')"
             :channel-count="bundle.channels.length"
             :channel-ids="bundle.channels.map(channel => channel.id)"
@@ -1378,7 +1382,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             @changed="refresh"
           />
         </UCard>
-        </fieldset>
+        </template>
       </div>
 
       <USlideover v-model:open="calculatorOpen" title="Calculator" :ui="{ content: 'max-w-md' }">

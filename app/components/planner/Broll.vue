@@ -46,6 +46,8 @@ const props = defineProps<{
   shots: BrollShot[]
   formats: BrollFormat[]
   draft: boolean
+  /** a Live shoot's: read only (sections still open) */
+  locked?: boolean
   /** the channels that film a shot: those with a VO it can go under (its beat, its feature) */
   filmedOn: (shot: BrollShot) => string[]
   /** the shoot's channel count: a shot filmed on all of them says nothing */
@@ -382,6 +384,7 @@ async function remove(shot: Row<'broll_shots'>) {
       </template>
 
       <template #content="{ item }">
+        <fieldset :disabled="props.locked" class="m-0 min-w-0 border-0 p-0">
         <!-- the whole section's suggestions in one go -->
         <div
           v-if="sectionSuggestions(item as BrollSection).length"
@@ -565,6 +568,7 @@ async function remove(shot: Row<'broll_shots'>) {
             </p>
           </div>
         </div>
+        </fieldset>
       </template>
     </UAccordion>
 
