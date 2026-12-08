@@ -11,7 +11,7 @@ const db = useDb()
 const run = useAction()
 const toast = useToast()
 const { isAdmin } = useAccess()
-const { products, channels, features, formats, productOf, featureOptions } = useRefData()
+const { products, channels, features, formats, productOf, featureOptions, productOptions, channelOptions: activeChannels } = useRefData()
 
 type Clip = Row<'broll_library'>
 const rows = ref<Clip[]>([])
@@ -111,11 +111,123 @@ async function saveTags() {
   }
 }
 
+// --- uploading the team's own clips -----------------------------------------------------------
+// B-roll filmed outside a shoot (stock the team owns, an old shoot's footage) goes straight into a
+// library: only its raw file, at `<library>/raw/<channel or any>/UP<date>_<file>`. Its edited path
+// is where Klip will write the edit: the first shoot that uses the clip has Klip edit it from the
+// raw file (docs/contract.md §6b: a missing edit is made from raw_file).
+const uploadOpen = ref(false)
+const upload = reactive({
+  library: 'general',
+  channel: 'any',
+  description: '',
+  sections: [] as string[],
+  feature_ids: [] as string[],
+  files: [] as File[]
+})
+const uploading = ref(false)
+const progress = ref(new Map<string, number | 'done' | 'skipped' | 'failed'>())
+const uploadLibraryOptions = computed(() => [{ label: 'General (no product in it)', value: 'general' }, ...productOptions.value])
+const uploadChannelOptions = computed(() => [{ label: 'Any channel (hands only, a neutral shot)', value: 'any' }, ...activeChannels.value])
+const uploadFeatures = computed(() => upload.library === 'general' ? [] : featureOptions(upload.library))
+watch(() => upload.library, () => { upload.feature_ids = [] })
+function openUpload() {
+  Object.assign(upload, { description: '', sections: [], feature_ids: [], files: [] })
+  progress.value = new Map()
+  uploadOpen.value = true
+}
+function pickFiles(event: Event) {
+  const input = event.target as HTMLInputElement
+  upload.files = [...(input.files ?? [])].filter(file => file.type.startsWith('video/') || /\.(mov|mp4|m4v|webm)$/i.test(file.name))
+  progress.value = new Map()
+}
+function setUploadSections(value: string[]) {
+  upload.sections = [...new Set(value.map(entry => slugify(entry)).filter(Boolean))]
+}
+const fileState = (file: File) => {
+  const state = progress.value.get(file.name)
+  if (state === undefined) return ''
+  if (typeof state === 'number') return `${Math.round(state * 100)}%`
+  return { done: 'In the library', skipped: 'Already in the library', failed: 'Failed' }[state]
+}
+const setProgress = (file: File, state: number | 'done' | 'skipped' | 'failed') => {
+  progress.value = new Map(progress.value).set(file.name, state)
+}
+
+async function uploadClips() {
+  const description = upload.description.trim()
+  if (!description) {
+    toast.add({ title: 'Describe the clips', description: 'Later shoots match clips on their description.', color: 'warning' })
+    return
+  }
+  if (!upload.files.length) return
+  const product = upload.library === 'general' ? null : productOf(upload.library)
+  if (upload.library !== 'general' && !product) return
+  const channelRow = upload.channel === 'any' ? null : channels.value.find(entry => entry.id === upload.channel)
+  const library = product ? productBrollLibrary(product.brand.slug, product.slug) : GENERAL_BROLL_LIBRARY
+  const folder = channelRow?.slug ?? 'any'
+  const stamp = `UP${new Date().toISOString().slice(2, 10).replaceAll('-', '')}`
+  uploading.value = true
+  let added = 0
+  try {
+    const root = (await dropboxRoot()).toLowerCase()
+    const relative = (path: string) => path.toLowerCase().startsWith(`${root}/`) ? path.slice(root.length + 1) : path
+    for (const file of upload.files) {
+      if (progress.value.get(file.name) === 'done') continue
+      try {
+        setProgress(file, 0)
+        // the same file already in a library (from a shoot or an earlier upload): don't add it twice
+        const hash = await dropboxContentHash(file)
+        if (rows.value.some(row => row.raw_content_hash === hash || row.content_hash === hash)) {
+          setProgress(file, 'skipped')
+          continue
+        }
+        const duration = (await measureVideo(file).catch(() => null))?.duration ?? null
+        const name = file.name.replace(/[^\w.-]+/g, '_')
+        const result = await dropboxUploader.upload(file, libraryClipPath(library, 'raw', folder, stamp, name), true, value => setProgress(file, value))
+        const rawPath = relative(result.path ?? '')
+        // Klip names the edit for the raw file's stem, as an mp4, in the edited folder beside raw
+        // (Dropbox may have numbered it, "… (1).mov", when the name was taken)
+        const landed = rawPath.split('/').pop()!.replace(/\.[^.]+$/, '')
+        const editedPath = `${library}/edited/${folder}/${landed}.mp4`
+        const row = must(await db.from('broll_library').insert({
+          product_id: product?.id ?? null,
+          channel_id: channelRow?.id ?? null,
+          any_channel: !channelRow,
+          edited_path: editedPath,
+          raw_path: rawPath,
+          description,
+          sections: upload.sections,
+          feature_ids: product ? upload.feature_ids : [],
+          product_visible: !!product,
+          duration: duration === null ? null : Math.round(duration * 10) / 10,
+          raw_content_hash: hash
+        }).select('*').single())
+        if (row) rows.value.unshift(row)
+        setProgress(file, 'done')
+        added++
+      } catch (error) {
+        setProgress(file, 'failed')
+        toast.add({ title: `${file.name} didn't upload`, description: error instanceof Error ? error.message : 'Try again.', color: 'error' })
+      }
+    }
+  } finally {
+    uploading.value = false
+  }
+  if (added) toast.add({ title: added === 1 ? 'Clip added to the library' : `${added} clips added to the library`, description: 'Klip edits each one the first time a shoot uses it.', color: 'success' })
+  if ([...progress.value.values()].every(state => state === 'done' || state === 'skipped')) uploadOpen.value = false
+}
+
 const opening = ref<string | null>(null)
 async function view(row: Clip) {
   opening.value = row.id
   try {
-    const url = await dropboxViewLink(`${await dropboxRoot()}/${row.edited_path}`)
+    const root = await dropboxRoot()
+    // an uploaded clip has no edit until a shoot uses it: show its raw file
+    const url = await dropboxViewLink(`${root}/${row.edited_path}`).catch((error) => {
+      if (!row.raw_path) throw error
+      return dropboxViewLink(`${root}/${row.raw_path}`)
+    })
     window.open(url, '_blank', 'noopener')
   } catch {
     toast.add({ title: 'Couldn\'t open it in Dropbox', description: 'It may have been moved or the Dropbox connection needs a look (Settings → Dropbox).', color: 'warning' })
@@ -128,13 +240,14 @@ async function view(row: Clip) {
 <template>
   <div class="space-y-4">
     <p class="text-sm text-muted">
-      Every Live shoot's b-roll comes here: into its product's library, or the general one when the product isn't in it. Later shoots can use it instead of filming it again. A clip is only used on the channel that filmed it unless it's marked for any channel (hands only, a neutral pack shot).
+      Every Live shoot's b-roll comes here: into its product's library, or the general one when the product isn't in it. The team can also upload clips it already has. Later shoots can use it instead of filming it again. A clip is only used on the channel that filmed it unless it's marked for any channel (hands only, a neutral pack shot).
     </p>
     <div class="flex flex-wrap items-center gap-2">
       <UInput v-model="search" icon="i-lucide-search" placeholder="Search b-roll" class="w-full sm:w-64" />
       <USelect v-model="library" :items="libraryOptions" class="w-56" />
       <USelect v-model="channel" :items="channelOptions" class="w-44" />
       <USwitch v-model="showArchived" label="Archived" />
+      <UButton v-if="isAdmin" icon="i-lucide-upload" label="Upload clips" class="sm:ml-auto" @click="openUpload" />
     </div>
 
     <div v-if="loading" class="py-8 text-center text-sm text-muted">
@@ -146,7 +259,7 @@ async function view(row: Clip) {
         {{ rows.length ? 'No clips match' : 'No b-roll in the library yet' }}
       </p>
       <p class="mt-1 text-sm text-muted">
-        {{ rows.length ? 'Try another library, channel or search.' : 'A shoot\'s b-roll comes here when it goes Live. A shoot that\'s Live already has an Add to the library button on its page.' }}
+        {{ rows.length ? 'Try another library, channel or search.' : 'A shoot\'s b-roll comes here when it goes Live, or upload clips you already have.' }}
       </p>
     </div>
     <ul v-else class="divide-y divide-default rounded-lg border border-default">
@@ -162,6 +275,7 @@ async function view(row: Clip) {
             <span class="text-xs text-muted">
               <template v-if="channelName(row.channel_id)">{{ channelName(row.channel_id) }}</template>
               <template v-if="row.source_shoot_id && shootCodes.get(row.source_shoot_id)"> · {{ shootCodes.get(row.source_shoot_id) }}</template>
+              <template v-if="!row.source_shoot_id"> · Uploaded</template>
               <template v-if="seconds(row.duration)"> · {{ seconds(row.duration) }}</template>
             </span>
             <UBadge v-if="row.archived" label="Archived" color="neutral" variant="subtle" size="sm" />
@@ -190,6 +304,53 @@ async function view(row: Clip) {
       </li>
     </ul>
     <ListPager v-model:page="page" :total="visible.length" :page-size="pageSize" />
+
+    <USlideover v-model:open="uploadOpen" title="Upload b-roll" description="Clips you already have, for later shoots to use instead of filming them. Klip edits each one the first time a shoot uses it." :dismissible="!uploading" :ui="{ content: 'max-w-lg' }">
+      <template #body>
+        <div class="space-y-4">
+          <UFormField label="Clips" required help="Vertical video (9:16). Several at once is fine: they all get the tags below.">
+            <input type="file" accept="video/*,.mov,.mp4,.m4v" multiple :disabled="uploading" class="block w-full text-sm" @change="pickFiles">
+          </UFormField>
+          <ul v-if="upload.files.length" class="divide-y divide-default rounded-md border border-default text-sm">
+            <li v-for="file in upload.files" :key="file.name" class="flex items-center justify-between gap-2 px-3 py-1.5">
+              <span class="truncate">{{ file.name }}</span>
+              <span class="shrink-0 text-xs text-muted">{{ fileState(file) }}</span>
+            </li>
+          </ul>
+          <UFormField label="Library" help="A product's library when the product is in the clips; general when it isn't (usable for any product).">
+            <USelectMenu v-model="upload.library" :items="uploadLibraryOptions" value-key="value" class="w-full" :disabled="uploading" />
+          </UFormField>
+          <UFormField label="Channel" help="The channel it's for. Any channel only when nothing gives it away: hands only, a neutral shot.">
+            <USelectMenu v-model="upload.channel" :items="uploadChannelOptions" value-key="value" class="w-full" :disabled="uploading" />
+          </UFormField>
+          <UFormField label="Description" required>
+            <UTextarea v-model="upload.description" :rows="2" autoresize class="w-full" placeholder="What the clips show, e.g. pouring the powder into a glass of water" :disabled="uploading" />
+          </UFormField>
+          <UFormField label="Beats" help="The format beats it suits (problem, solution…), or general for product shots. Type to add one.">
+            <UInputMenu
+              :model-value="upload.sections"
+              :items="sectionOptions"
+              multiple
+              create-item
+              placeholder="Add beats…"
+              class="w-full"
+              :disabled="uploading"
+              @update:model-value="setUploadSections"
+              @create="setUploadSections([...upload.sections, $event])"
+            />
+          </UFormField>
+          <UFormField v-if="upload.library !== 'general'" label="Features" help="None: a generic clip, usable under any of the product's VOs.">
+            <USelectMenu v-model="upload.feature_ids" :items="uploadFeatures" value-key="value" multiple placeholder="Generic (no feature)" class="w-full" :disabled="uploading" />
+          </UFormField>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton label="Cancel" color="neutral" variant="ghost" :disabled="uploading" @click="uploadOpen = false" />
+          <UButton :label="upload.files.length > 1 ? `Upload ${upload.files.length} clips` : 'Upload'" icon="i-lucide-upload" :loading="uploading" :disabled="!upload.files.length" @click="uploadClips" />
+        </div>
+      </template>
+    </USlideover>
 
     <UModal
       :open="!!editing"
