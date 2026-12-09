@@ -135,7 +135,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     db.from('brand_kits').select('*').eq('brand_id', brand.id).maybeSingle(),
     db.from('product_features').select('id, slug, name').eq('product_id', product.id).order('sort_order'),
     db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration)').eq('shoot_id', shoot.id),
-    db.from('shoot_text_formats').select('shots, sort_order, format:text_formats(id, code, name, description, tracks:text_format_tracks(sort_order, track:music_tracks(id, title, path, duration, archived)))').eq('shoot_id', shoot.id),
+    db.from('shoot_text_formats').select('shots, sort_order, skipped_track_ids, format:text_formats(id, code, name, description, tracks:text_format_tracks(sort_order, track:music_tracks(id, title, path, duration, archived)))').eq('shoot_id', shoot.id),
     db.from('shoot_texts').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at')
   ])
 
@@ -175,30 +175,36 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
 type TextFormatRow = {
   shots: unknown
   sort_order: number
+  skipped_track_ids: string[]
   format: {
     id: string, code: string, name: string, description: string | null
     tracks: { sort_order: number, track: { id: string, title: string, path: string, duration: number, archived: boolean } | null }[]
   } | null
 }
 
-/** A shoot's text formats (with their shots as added, and their songs now) and its text. */
+/** A shoot's text formats (with their shots as added, and their songs now, less the ones it leaves out) and its text. */
 function textBundle(formats: TextFormatRow[], texts: Row<'shoot_texts'>[]): BundleText {
   return {
-    formats: formats.filter(row => !!row.format).sort((a, b) => a.sort_order - b.sort_order || a.format!.code.localeCompare(b.format!.code)).map(row => ({
-      id: row.format!.id,
-      code: row.format!.code,
-      name: row.format!.name,
-      description: row.format!.description,
-      shots: parseTextShots(row.shots),
-      tracks: [...row.format!.tracks].sort((a, b) => a.sort_order - b.sort_order).flatMap(link => link.track && !link.track.archived
+    formats: formats.filter(row => !!row.format).sort((a, b) => a.sort_order - b.sort_order || a.format!.code.localeCompare(b.format!.code)).map((row) => {
+      const all = [...row.format!.tracks].sort((a, b) => a.sort_order - b.sort_order).flatMap(link => link.track && !link.track.archived
         ? [{ id: link.track.id, title: link.track.title, path: link.track.path, duration: Number(link.track.duration) }]
         : [])
-    })),
+      return {
+        id: row.format!.id,
+        code: row.format!.code,
+        name: row.format!.name,
+        description: row.format!.description,
+        shots: parseTextShots(row.shots),
+        tracks: all.filter(track => !(row.skipped_track_ids ?? []).includes(track.id)),
+        all_tracks: all
+      }
+    }),
     texts: texts.map(row => ({
       id: row.id,
       code: row.code,
       source: row.hook_template_id ? 'hook' as const : 'text' as const,
       template_id: (row.hook_template_id ?? row.text_template_id)!,
+      format_id: row.text_format_id,
       lines: parseTextLines(row.lines),
       cast_channel_id: row.cast_channel_id
     }))

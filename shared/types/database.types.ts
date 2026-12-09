@@ -2959,6 +2959,7 @@ export type Database = {
           org_id: string
           source_url: string | null
           tags: string[]
+          text_format_id: string | null
           updated_at: string
         }
         Insert: {
@@ -2973,6 +2974,7 @@ export type Database = {
           org_id?: string
           source_url?: string | null
           tags?: string[]
+          text_format_id?: string | null
           updated_at?: string
         }
         Update: {
@@ -2987,6 +2989,7 @@ export type Database = {
           org_id?: string
           source_url?: string | null
           tags?: string[]
+          text_format_id?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -2997,6 +3000,7 @@ export type Database = {
           org_id: string
           shoot_id: string
           shots: Json
+          skipped_track_ids: string[]
           sort_order: number
           text_format_id: string
         }
@@ -3005,6 +3009,7 @@ export type Database = {
           org_id?: string
           shoot_id: string
           shots: Json
+          skipped_track_ids?: string[]
           sort_order?: number
           text_format_id: string
         }
@@ -3013,6 +3018,7 @@ export type Database = {
           org_id?: string
           shoot_id?: string
           shots?: Json
+          skipped_track_ids?: string[]
           sort_order?: number
           text_format_id?: string
         }
@@ -3030,6 +3036,7 @@ export type Database = {
           org_id: string
           shoot_id: string
           sort_order: number
+          text_format_id: string | null
           text_template_id: string | null
         }
         Insert: {
@@ -3043,6 +3050,7 @@ export type Database = {
           org_id?: string
           shoot_id: string
           sort_order?: number
+          text_format_id?: string | null
           text_template_id?: string | null
         }
         Update: {
@@ -3056,6 +3064,7 @@ export type Database = {
           org_id?: string
           shoot_id?: string
           sort_order?: number
+          text_format_id?: string | null
           text_template_id?: string | null
         }
         Relationships: []

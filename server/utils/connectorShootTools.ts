@@ -230,9 +230,9 @@ export function registerShootTools(kit: ShootToolKit) {
       remove_static_formats: z.array(z.string().max(20)).max(20).optional().describe('Static format codes to take off (their copy goes too)'),
       static_wording_mixes: z.number().int().min(0).max(50).optional().describe('Extra static ads per copy from mixing the other wordings of its slots (0 = first wordings only)'),
       static_batch_size_pct: z.number().min(0).max(100).optional().describe('The share of the shoot\'s valid static recipes each static batch submits, %'),
-      add_text_formats: z.array(z.string().max(20)).max(20).optional().describe('Text video format codes to add, e.g. ["TF02"] (get_text_videos). Their shots go on the b-roll list, filmed on every channel.'),
-      remove_text_formats: z.array(z.string().max(20)).max(20).optional().describe('Text video format codes to take off (their shots go too)'),
-      add_texts: z.array(z.string().max(20)).max(50).optional().describe('Text to add: Library text codes (T03) or the shoot\'s own hook codes (H01), shown as text and scored as that hook'),
+      add_text_formats: z.array(z.string().max(20)).max(20).optional().describe('Text video format codes to add, e.g. ["TF02"] (get_text_videos). Their shots go on the b-roll list, filmed on every channel; then pick their text with add_texts.'),
+      remove_text_formats: z.array(z.string().max(20)).max(20).optional().describe('Text video format codes to take off (their text and shots go too)'),
+      add_texts: z.array(z.string().max(20)).max(50).optional().describe('Library text to show, by code (T03), from the text suggested for each format (get_text_videos). Each plays only over its own format, which goes on the shoot too if it isn\'t yet.'),
       remove_texts: z.array(z.string().max(20)).max(50).optional().describe('Text codes on the shoot to take off (the Library keeps them)'),
       text_channels: z.record(z.string().max(20), z.string().max(120).nullable()).optional().describe('Make text only for one channel\'s videos, e.g. {"T03": "Mak"}; null: every channel'),
       organisation: organisationArg
@@ -362,20 +362,13 @@ export function registerShootTools(kit: ShootToolKit) {
     }
     if (input.add_texts?.length) {
       bundle = await loadShoot(db, bundle.shoot.code)
-      const codes = input.add_texts.map(entry => entry.trim().toUpperCase())
-      const hookCodes = codes.filter(code => /^H\d+$/.test(code))
-      const textCodes = codes.filter(code => !hookCodes.includes(code))
-      const hooks = shootHooks(bundle)
-      const missingHooks = hookCodes.filter(code => !hooks.some(hook => hook.code === code))
-      if (missingHooks.length) throw new Error(`${missingHooks.join(', ')} ${missingHooks.length === 1 ? 'isn\'t a hook' : 'aren\'t hooks'} on ${bundle.shoot.code}: only the shoot's own hooks can be used as text (add_to_shot_list puts one on).`)
-      const rows = textCodes.length ? list(await db.from('text_templates').select('id, code').in('code', textCodes)) : []
+      const textCodes = input.add_texts.map(entry => entry.trim().toUpperCase())
+      const hookCodes = textCodes.filter(code => /^H\d+$/.test(code))
+      if (hookCodes.length) throw new Error(`Hooks can't be used as text any more (${hookCodes.join(', ')}): add_text writes text for a format.`)
+      const rows = list(await db.from('text_templates').select('id, code').in('code', textCodes))
       const unknown = textCodes.filter(code => !rows.some(row => row.code === code))
       if (unknown.length) throw new Error(`These aren't Library text here: ${unknown.join(', ')} (get_text_videos).`)
-      if (rows.length) await addShootTexts(db, bundle, rows.map(row => row.id))
-      if (hookCodes.length) {
-        bundle = await loadShoot(db, bundle.shoot.code)
-        await addShootHookTexts(db, bundle, hooks.filter(hook => hookCodes.includes(hook.code)).map(hook => hook.template_id))
-      }
+      await addShootTexts(db, bundle, rows.map(row => row.id))
       changed.push('text')
     }
     if (input.remove_texts?.length || (input.text_channels && Object.keys(input.text_channels).length)) {

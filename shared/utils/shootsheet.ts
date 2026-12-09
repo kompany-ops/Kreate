@@ -1,6 +1,7 @@
 // Shoot codes, folder paths and the export builders (spec §10). Pure: shared by the
 // builder, the shot sheet and the Nitro export routes.
 import type { BundleText, TextLine, TextShot } from './textVideos'
+import { hasTextVideos } from './textVideos'
 import type { BundleStatics } from './statics'
 import type { LibraryTick } from './brollLibrary'
 import { libraryChannels } from './brollLibrary'
@@ -791,8 +792,10 @@ export interface PlanText {
   formats: { code: string, name: string, shots: (TextShot & { position: number })[] }[]
   texts: {
     code: string
-    /** text (T##) or one of the shoot's hooks used as text (H##, scored as that hook) */
+    /** text (T##) or, from before, one of the shoot's hooks used as text (H##, scored as that hook) */
     source: 'text' | 'hook'
+    /** the format code it plays over; absent (text from before formats held their text): every format */
+    format?: string | null
     /** only this channel's videos (its slug); null = every channel */
     channel: string | null
     /** the lines on each channel, slots filled (a channel's own words: its dog's name…) */
@@ -807,7 +810,7 @@ export interface PlanText {
  */
 export function textPlan(bundle: ShootBundle): PlanText | null {
   const text = bundle.text
-  if (!text?.formats.length || !text.texts.length) return null
+  if (!text || !hasTextVideos(text)) return null
   const channelSlug = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.slug ?? null
   return {
     formats: text.formats.map(format => ({
@@ -818,6 +821,8 @@ export function textPlan(bundle: ShootBundle): PlanText | null {
     texts: text.texts.map(entry => ({
       code: entry.code,
       source: entry.source,
+      // only when it has one, so plans made before formats held their text keep their hash
+      ...(entry.format_id ? { format: text.formats.find(format => format.id === entry.format_id)?.code ?? null } : {}),
       channel: channelSlug(entry.cast_channel_id),
       lines: Object.fromEntries(bundle.channels
         .filter(channel => !entry.cast_channel_id || channel.id === entry.cast_channel_id)

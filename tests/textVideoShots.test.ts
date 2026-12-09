@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ShootBundle } from '../shared/utils/shootsheet'
 import { brollChannelIds, brollFolder, brollReasonsFor, brollShortfalls, brollWanted, clipSpotInfo, isTextShot } from '../shared/utils/shootsheet'
-import { shootHooks } from '../shared/utils/textVideoPlan'
-import { hasTextVideos, hookAsLines, textBlockers } from '../shared/utils/textVideos'
+import { hasTextVideos, textBlockers } from '../shared/utils/textVideos'
 
 // Text videos on a shoot (docs/contract.md §7b): a text format's shots are b-roll shots, filmed on
 // every channel into their own folder, never under a VO.
@@ -31,7 +30,7 @@ describe('text format shots', () => {
     expect(brollWanted({ treatments: [] }, textShot)).toBe(true)
     expect(brollWanted({ treatments: [] }, { text_format_id: null })).toBe(false)
     expect(brollReasonsFor({ treatments: [] })).toEqual([])
-    expect(brollReasonsFor({ treatments: [], text: { formats: [{ id: 'tf1', code: 'TF01', name: 'Pan', description: null, shots: [], tracks: [] }], texts: [] } })).toEqual(['text videos'])
+    expect(brollReasonsFor({ treatments: [], text: { formats: [{ id: 'tf1', code: 'TF01', name: 'Pan', description: null, shots: [], tracks: [], all_tracks: [] }], texts: [] } })).toEqual(['text videos'])
   })
   it('never count as b-roll under a VO', () => {
     const vo = {
@@ -49,31 +48,21 @@ describe('text format shots', () => {
   })
 })
 
-describe('hooks as text', () => {
-  it('lists the shoot\'s hooks once each, with their code', () => {
-    const hook = (code: string, template_id: string, status = 'planned') => ({ kind: 'hook', code, template_id, status, script_snapshot: `Line ${code}` })
-    const items = [hook('H02', 'b'), hook('H01', 'a'), hook('H01', 'a'), hook('H03', 'c', 'skipped'), { kind: 'body', code: 'V01', template_id: 'v', status: 'planned', script_snapshot: [] }]
-    expect(shootHooks({ items } as never)).toEqual([
-      { template_id: 'a', code: 'H01', script: 'Line H01' },
-      { template_id: 'b', code: 'H02', script: 'Line H02' }
-    ])
-  })
-  it('makes a hook\'s script one hook line', () => {
-    expect(hookAsLines('  Stop   scrolling ')).toEqual([{ text: 'Stop scrolling', role: 'hook' }])
-    expect(hookAsLines(' ')).toEqual([])
-  })
-})
-
 describe('planning a shoot with text videos', () => {
-  const format = (tracks: number) => ({ id: 'tf1', code: 'TF01', name: 'Pan', description: null, shots: [], tracks: Array.from({ length: tracks }, (_, i) => ({ id: `m${i}`, title: 'Song', path: '_music/a.mp3', duration: 30 })) })
-  const text = { id: 't1', code: 'T01', source: 'text' as const, template_id: 'x', lines: [{ text: 'Hi' }], cast_channel_id: null }
-  it('needs text and a format with songs, or neither', () => {
+  const songs = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `m${i}`, title: 'Song', path: '_music/a.mp3', duration: 30 }))
+  const format = (tracks: number, id = 'tf1', code = 'TF01') => ({ id, code, name: 'Pan', description: null, shots: [], tracks: songs(tracks), all_tracks: songs(Math.max(tracks, 1)) })
+  const text = (format_id: string | null) => ({ id: 't1', code: 'T01', source: 'text' as const, template_id: 'x', format_id, lines: [{ text: 'Hi' }], cast_channel_id: null })
+  it('needs text and a song for every format, or no formats at all', () => {
     expect(textBlockers(undefined)).toEqual([])
     expect(textBlockers({ formats: [], texts: [] })).toEqual([])
-    expect(textBlockers({ formats: [format(1)], texts: [] })).toEqual(['Add text for your text videos (Text videos → Text)'])
-    expect(textBlockers({ formats: [], texts: [text] })).toEqual(['Add a text video format for your text (Text videos → Formats)'])
-    expect(textBlockers({ formats: [format(0)], texts: [text] })).toEqual(['Give TF01 some songs (Library → Text videos → Formats)'])
-    expect(textBlockers({ formats: [format(2)], texts: [text] })).toEqual([])
-    expect(hasTextVideos({ formats: [format(2)], texts: [text] })).toBe(true)
+    expect(textBlockers({ formats: [format(1)], texts: [] })).toEqual(['Pick or write text for TF01 (Text videos → Formats)'])
+    expect(textBlockers({ formats: [format(0)], texts: [text('tf1')] })).toEqual(['Give TF01 at least one song (Text videos → Formats)'])
+    expect(textBlockers({ formats: [format(2)], texts: [text('tf1')] })).toEqual([])
+    expect(hasTextVideos({ formats: [format(2)], texts: [text('tf1')] })).toBe(true)
+  })
+  it('plays a text only over its own format, and text from before over every format', () => {
+    const two = [format(1), format(1, 'tf2', 'TF02')]
+    expect(textBlockers({ formats: two, texts: [text('tf1')] })).toEqual(['Pick or write text for TF02 (Text videos → Formats)'])
+    expect(textBlockers({ formats: two, texts: [text(null)] })).toEqual([])
   })
 })

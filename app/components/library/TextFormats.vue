@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import type { Row } from '#shared/types/models'
 import type { Json } from '#shared/types/database.types'
-import { cleanTextShots, nextTextCode, parseTextShots, trackLength, type TextShot } from '#shared/utils/textVideos'
+import { cleanTextShots, nextTextCode, parseTextLines, parseTextShots, textPreview, trackLength, type TextShot } from '#shared/utils/textVideos'
 
-// Text video formats: the shots behind the text, in order (one or more; clips or stills), and the
-// songs that suit it (docs/contract.md §7b). Shots are filmed per channel, like b-roll; a still never
-// moves. Each recipe gets one of the format's songs, rotating through them.
+// Text video formats (docs/contract.md §7b): everything about a text video lives in its format (Joe,
+// 2026-12-09). Its shots behind the text, in order (one or more; clips or stills, filmed per channel
+// like b-roll; a still never moves), the text suggested for it (each plays only over this format)
+// and the songs that suit it (each recipe gets one, rotating). A shoot picks its text from here.
 const db = useDb()
 const run = useAction()
-const lib = useLibrary('text_formats', { text: row => `${row.code} ${row.name} ${row.description ?? ''} ${parseTextShots(row.shots).map(shot => shot.description).join(' ')}` })
+const lib = useLibrary('text_formats', { text: (row): string => `${row.code} ${row.name} ${row.description ?? ''} ${parseTextShots(row.shots).map(shot => shot.description).join(' ')} ${textsOf(row.id).map((entry: Row<'text_templates'>) => `${entry.code} ${textPreview(parseTextLines(entry.lines))}`).join(' ')}` })
 const list = computed(() => lib.visible())
 const page = computed(() => lib.paginate(list.value))
 
-// the music library and each format's songs
+// the music library, each format's songs and the text suggested for each
 const tracks = ref<Row<'music_tracks'>[]>([])
 const songs = ref<Record<string, string[]>>({})
+const texts = shallowRef<Row<'text_templates'>[]>([])
 async function loadSongs() {
   const [trackRows, links] = await Promise.all([
     db.from('music_tracks').select('*').order('title'),
@@ -25,7 +27,40 @@ async function loadSongs() {
   for (const link of must(links)) (byFormat[link.text_format_id] ??= []).push(link.track_id)
   songs.value = byFormat
 }
-run(loadSongs)
+async function loadTexts() {
+  texts.value = must(await db.from('text_templates').select('*').order('code'))
+}
+run(() => Promise.all([loadSongs(), loadTexts()]))
+function textsOf(formatId: string): Row<'text_templates'>[] {
+  return texts.value
+    .filter(entry => entry.text_format_id === formatId && (lib.showArchived.value || !entry.archived))
+    .sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }))
+}
+/** text from before formats held their text: waiting to be moved into a format (or archived) */
+const unfiled = computed(() => texts.value.filter(entry => !entry.text_format_id && !entry.archived))
+
+// --- a format's text ---------------------------------------------------------------------------
+const textOpen = ref(false)
+const textRow = ref<Row<'text_templates'> | null>(null)
+const textFormat = ref<string | null>(null)
+function editText(row: Row<'text_templates'> | null, formatId: string | null = null) {
+  textRow.value = row
+  textFormat.value = row?.text_format_id ?? formatId
+  textOpen.value = true
+}
+async function archiveText(row: Row<'text_templates'>, archived: boolean) {
+  await run(async () => {
+    must(await db.from('text_templates').update({ archived }).eq('id', row.id))
+    await loadTexts()
+  }, archived ? `${row.code} archived` : `${row.code} restored`)
+}
+
+// --- songs from the music library (uploaded or found there) --------------------------------------
+const musicOpen = ref(false)
+async function songAdded(id: string) {
+  if (!form.songs.includes(id)) form.songs.push(id)
+  await loadSongs()
+}
 const trackById = computed(() => new Map(tracks.value.map(track => [track.id, track])))
 const trackItems = computed(() => tracks.value
   .filter(track => !track.archived || form.songs.includes(track.id))
@@ -119,10 +154,33 @@ const shotSummary = (row: Row<'text_formats'>) => {
       Loading…
     </div>
     <p v-else-if="!list.length" class="rounded-lg border border-default px-4 py-10 text-center text-sm text-muted">
-      {{ lib.search.value || lib.showArchived.value ? 'Nothing matches.' : 'No text video formats yet. A format is the shots behind the text, in order, and the songs that suit it.' }}
+      {{ lib.search.value || lib.showArchived.value ? 'Nothing matches.' : 'No text video formats yet. A format is the shots behind the text, in order, the text that goes over them and the songs that suit it.' }}
     </p>
 
-    <div v-else class="divide-y divide-default rounded-lg border border-default">
+    <UAlert
+      v-if="unfiled.length"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-folder-input"
+      :title="`${unfiled.length} text${unfiled.length === 1 ? ' isn\'t' : 's aren\'t'} in a format yet`"
+      description="Text now belongs to the format it plays over. Open each one to pick its format, or archive it."
+    >
+      <template #actions>
+        <div class="flex flex-wrap gap-1.5">
+          <UButton
+            v-for="entry in unfiled"
+            :key="entry.id"
+            :label="`${entry.code} · ${textPreview(parseTextLines(entry.lines)).slice(0, 40)}`"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            @click="editText(entry)"
+          />
+        </div>
+      </template>
+    </UAlert>
+
+    <div v-if="list.length" class="divide-y divide-default rounded-lg border border-default">
       <div
         v-for="row in page"
         :key="row.id"
@@ -149,6 +207,29 @@ const shotSummary = (row: Row<'text_formats'>) => {
               />
             </li>
           </ol>
+          <div class="space-y-1 pt-1" @click.stop>
+            <p class="text-xs font-medium text-muted">
+              Text
+            </p>
+            <ul v-if="textsOf(row.id).length" class="space-y-0.5">
+              <li v-for="entry in textsOf(row.id)" :key="entry.id" class="group flex items-baseline gap-2 text-sm">
+                <button type="button" class="flex min-w-0 flex-1 items-baseline gap-2 text-left hover:text-highlighted" :class="{ 'opacity-60': entry.archived }" @click="editText(entry)">
+                  <span class="font-mono text-xs font-semibold">{{ entry.code }}</span>
+                  <span class="min-w-0 truncate">{{ textPreview(parseTextLines(entry.lines)) }}</span>
+                </button>
+                <UButton
+                  :icon="entry.archived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  class="opacity-0 group-hover:opacity-100 focus:opacity-100"
+                  :aria-label="entry.archived ? `Restore ${entry.code}` : `Archive ${entry.code}`"
+                  @click="archiveText(entry, !entry.archived)"
+                />
+              </li>
+            </ul>
+            <UButton label="Add text" icon="i-lucide-plus" size="xs" color="neutral" variant="link" class="px-0" @click="editText(null, row.id)" />
+          </div>
           <div class="flex flex-wrap items-center gap-1.5 text-xs text-muted">
             <span>{{ shotSummary(row) }}</span>
             <span>· {{ (songs[row.id] ?? []).map(id => trackById.get(id)?.title).filter(Boolean).join(', ') || 'no songs yet' }}</span>
@@ -208,8 +289,11 @@ const shotSummary = (row: Row<'text_formats'>) => {
               <UButton label="Add a shot" icon="i-lucide-plus" color="neutral" variant="outline" size="sm" :disabled="form.shots.length >= 20" @click="form.shots.push(blankShot())" />
             </div>
           </UFormField>
-          <UFormField label="Songs" help="The songs that suit this format, from Music. Each video gets one, rotating through them, so pick a few that run longer than its videos.">
-            <USelectMenu v-model="form.songs" :items="trackItems" value-key="value" multiple placeholder="Pick songs" class="w-full" />
+          <UFormField label="Songs" help="The songs that suit this format. Each video gets one, rotating through them, so pick a few that run longer than its videos.">
+            <div class="space-y-2">
+              <USelectMenu v-model="form.songs" :items="trackItems" value-key="value" multiple placeholder="Pick songs" class="w-full" />
+              <UButton label="Upload or find songs" icon="i-lucide-music" color="neutral" variant="outline" size="sm" @click="musicOpen = true" />
+            </div>
           </UFormField>
           <UFormField label="Tags">
             <UInputTags v-model="form.tags" class="w-full" />
@@ -223,5 +307,20 @@ const shotSummary = (row: Row<'text_formats'>) => {
         <UButton label="Save format" :loading="saving" :disabled="!canSave" @click="save" />
       </template>
     </USlideover>
+
+    <UModal v-model:open="musicOpen" title="Music" description="Every track must be cleared for paid ads with no attribution. One you upload or add here goes on this format." :ui="{ content: 'max-w-3xl' }">
+      <template #body>
+        <LibraryMusic @added="songAdded" />
+      </template>
+    </UModal>
+
+    <LibraryTextEditor
+      v-model:open="textOpen"
+      :text="textRow"
+      :format-id="textFormat"
+      :formats="lib.rows.value"
+      :codes="texts.map(entry => entry.code)"
+      @saved="loadTexts"
+    />
   </div>
 </template>

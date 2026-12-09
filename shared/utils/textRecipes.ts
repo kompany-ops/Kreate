@@ -1,13 +1,15 @@
 // Text video recipes and their batch loop (docs/contract.md §7b). A text recipe is one text over one
 // text format on one channel: the text's lines (as they show on that channel), the format's shots in
 // order (each a clip or still that channel filmed, never the same file twice in a video) and one of
-// the format's songs, rotating. The same text over different formats is deliberate (Joe, 2026-12-04):
-// it tests the footage. Text videos are batched apart from talking videos (TB01…), so their scores
-// never mix; a hook used as text is scored as that hook.
+// the format's songs, rotating. A text belongs to its format and plays only over it (Joe,
+// 2026-12-09); to test the same words over other footage, the text is copied into another format.
+// Text videos are batched apart from talking videos (TB01…), so their scores never mix; a hook used
+// as text (only on shoots from before) is scored as that hook.
 import type { Manifest, TextTrack } from './manifest'
 import { textSection } from './manifest'
 import type { PlanText } from './shootsheet'
 import type { BundleText, TextLine } from './textVideos'
+import { textsFor } from './textVideos'
 import type { ElementRecord } from './batchLoop'
 import { elementState } from './batchLoop'
 import { batchSize, hash } from './recipes'
@@ -73,6 +75,8 @@ export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'pl
       if (!lines?.length || (text.channel && text.channel !== channel)) continue
       const length = estimateTextSeconds(lines)
       for (const format of plan.formats) {
+        // a text plays only over its own format (text from before has none: every format)
+        if (text.format && text.format !== format.code) continue
         const songs = (manifest.text_tracks?.[format.code] ?? []).filter(track => track.duration >= length)
         if (!songs.length) {
           missing.add(`${format.code}: no song as long as ${text.code} (about ${Math.round(length)}s)`)
@@ -158,7 +162,7 @@ export function textBatchElements(recipes: TextRecipe[]) {
 /**
  * Choose a text batch (Best in Show): each channel gets its share (in proportion to its recipes),
  * then the least-used text, format, text + format pair and song first, then `favour`, ties on a
- * stable hash. One text over several formats is a deliberate test, so it isn't avoided, only spread.
+ * stable hash. One text over several formats (only on shoots from before) is spread, not avoided.
  */
 export function chooseTextBatch(recipes: TextRecipe[], options: { size: number, favour?: (recipe: TextRecipe) => number, after?: TextRecipe[] }): TextRecipe[] {
   const used = new Map<string, number>()
@@ -258,8 +262,8 @@ export function textBatchCsv(recipes: TextRecipe[]) {
 export const TEXT_KLIP_VERSION = 8
 
 /**
- * The planner's estimate of a shoot's text videos (spec §9 Calculator): per channel, each text for
- * it over each format with songs, in up to the shoot's b-roll variations. The most it can make: once
+ * The planner's estimate of a shoot's text videos (spec §9 Calculator): per channel, each format
+ * with songs times its text for that channel, in up to the shoot's b-roll variations. The most it can make: once
  * filmed, a format with fewer clips than variations makes fewer versions, and a song shorter than a
  * text leaves it out.
  */
@@ -269,12 +273,12 @@ export function estimateTextVideos(bundle: {
   text?: BundleText
 }): { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null {
   const text = bundle.text
-  if (!text?.formats.length || !text.texts.length) return null
+  if (!text?.formats.some(format => textsFor(text, format.id).length)) return null
   const variations = Math.max(1, Number(bundle.shoot.broll_variations) || 1)
-  const formats = text.formats.filter(format => format.tracks.length).length
+  const formats = text.formats.filter(format => format.tracks.length)
   const perChannel = bundle.channels.map(channel => ({
     name: channel.name,
-    recipes: text.texts.filter(entry => !entry.cast_channel_id || entry.cast_channel_id === channel.id).length * formats * variations
+    recipes: formats.reduce((sum, format) => sum + textsFor(text, format.id).filter(entry => !entry.cast_channel_id || entry.cast_channel_id === channel.id).length, 0) * variations
   }))
   const recipes = perChannel.reduce((sum, channel) => sum + channel.recipes, 0)
   return { recipes, perChannel, batch: batchSize(recipes, Number(bundle.shoot.submission_rate) || 0) }

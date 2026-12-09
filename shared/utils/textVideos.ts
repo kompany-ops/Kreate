@@ -1,6 +1,7 @@
 // Text videos (docs/contract.md §7b): lines of on-screen text over an ordered list of shots, with
-// music. No talent, no voiceover. Text (text_templates) and text formats (text_formats) are separate
-// and combined like hooks and VOs; a format carries the songs that suit it (text_format_tracks).
+// music. No talent, no voiceover. Everything about one lives in its format (Joe, 2026-12-09): a text
+// format (text_formats) holds its shots, the text suggested for it (text_templates.text_format_id)
+// and the songs that suit it (text_format_tracks). A text plays only over its own format.
 // Pure helpers shared by the Library, the shoot planner, recipes and the AI connector.
 
 export const TEXT_ROLES = ['hook', 'body', 'cta'] as const
@@ -192,6 +193,8 @@ export function trackLength(seconds: number): string {
 
 // --- on a shoot -------------------------------------------------------------------------------
 
+export interface BundleTrack { id: string, title: string, path: string, duration: number }
+
 /** A text format on a shoot: its shots as they were when added, and the format's songs now. */
 export interface BundleTextFormat {
   id: string
@@ -199,16 +202,25 @@ export interface BundleTextFormat {
   name: string
   description: string | null
   shots: TextShot[]
-  tracks: { id: string, title: string, path: string, duration: number }[]
+  /** the songs this shoot uses: the format's, less the ones it leaves out */
+  tracks: BundleTrack[]
+  /** every song the format has, used or not */
+  all_tracks: BundleTrack[]
 }
 
-/** Text on a shoot: a Library text (T##) or a Library hook used as text (H##, scored as that hook). */
+/**
+ * Text on a shoot: a Library text (T##) under one of the shoot's formats. Text from before formats
+ * held their text has no format and plays over every format on the shoot; some of it is a Library
+ * hook used as text (H##, scored as that hook), which can't be added any more.
+ */
 export interface BundleShootText {
   id: string
   code: string
   source: 'text' | 'hook'
   /** the Library text's or hook's id */
   template_id: string
+  /** the shoot's text format it plays over; null: text from before, over every format */
+  format_id: string | null
   lines: TextLine[]
   /** only for this channel's videos; null = every channel */
   cast_channel_id: string | null
@@ -219,22 +231,19 @@ export interface BundleText {
   texts: BundleShootText[]
 }
 
-/** A Library hook as text: its script as one line, the hook. */
-export function hookAsLines(script: string): TextLine[] {
-  const text = script.replace(/\s+/g, ' ').trim()
-  return text ? [{ text, role: 'hook' }] : []
-}
+/** The shoot's text that plays over a format: its own, and any from before (over every format). */
+export const textsFor = (text: BundleText, formatId: string) => text.texts.filter(entry => !entry.format_id || entry.format_id === formatId)
 
-/** What stops a draft with text videos being planned: text with nothing to go over, or the reverse, and formats with no songs. */
+/** What stops a draft with text videos being planned: a format with no text, or no songs. */
 export function textBlockers(text: BundleText | undefined): string[] {
-  if (!text || (!text.formats.length && !text.texts.length)) return []
+  if (!text?.formats.length) return []
   const list: string[] = []
-  if (!text.texts.length) list.push('Add text for your text videos (Text videos → Text)')
-  if (!text.formats.length) list.push('Add a text video format for your text (Text videos → Formats)')
+  const wordless = text.formats.filter(format => !textsFor(text, format.id).length)
+  if (wordless.length) list.push(`Pick or write text for ${wordless.map(format => format.code).join(', ')} (Text videos → Formats)`)
   const silent = text.formats.filter(format => !format.tracks.length)
-  if (silent.length) list.push(`Give ${silent.map(format => format.code).join(', ')} some songs (Library → Text videos → Formats)`)
+  if (silent.length) list.push(`Give ${silent.map(format => format.code).join(', ')} at least one song (Text videos → Formats)`)
   return list
 }
 
 /** Whether a shoot makes text videos. */
-export const hasTextVideos = (text: BundleText | undefined) => !!text?.formats.length && !!text.texts.length
+export const hasTextVideos = (text: BundleText | undefined) => !!text?.formats.some(format => textsFor(text, format.id).length)

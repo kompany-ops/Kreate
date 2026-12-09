@@ -46,25 +46,13 @@ const allTabs = [
 ]
 // The Library is split like the content it makes (Joe, 2026-12-04): Videos, either Structured
 // (hook + VO + CTA, said on camera) or Text (on-screen text over shots, with music), and Statics.
-// Hooks and B-roll serve both kinds of video, so they're in both groups.
+// Text videos have one tab (Joe, 2026-12-09): a format holds its shots, its text and its songs.
 const textTabs = [
-  {
-    label: 'Text',
-    value: 'text',
-    icon: 'i-lucide-type',
-    help: 'The words on screen in a text video, line by line. Library hooks can be used as text too, and are scored as that hook.'
-  },
   {
     label: 'Formats',
     value: 'text-formats',
     icon: 'i-lucide-layout-template',
-    help: 'A text video format is the shots behind the text, in order (clips or stills, filmed per channel like b-roll), and the songs that suit it. The same text can go over several formats.'
-  },
-  {
-    label: 'Music',
-    value: 'music',
-    icon: 'i-lucide-music',
-    help: 'Tracks for text videos. Every one must be cleared for paid ads with no attribution: licensed (with proof) or CC0 and public domain, which you can find here.'
+    help: 'A text video format is everything about a text video: the shots behind the text, in order (clips or stills, filmed per channel like b-roll), the text suggested for it (each plays only over its format) and the songs that suit it. A shoot picks its text from here.'
   }
 ]
 const tabOf = (value: string) => [...allTabs, ...textTabs].find(t => t.value === value)!
@@ -72,7 +60,7 @@ const tabOf = (value: string) => [...allTabs, ...textTabs].find(t => t.value ===
 // with partners yet: a brand account has neither
 const allGroups = [
   { label: 'Structured videos', value: 'structured', icon: 'i-lucide-clapperboard', tabs: ['hooks', 'formats', 'ctas', 'treatments', 'broll'] },
-  { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['hooks', 'text', 'text-formats', 'music', 'broll'] },
+  { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['text-formats'] },
   { label: 'Statics', value: 'statics', icon: 'i-lucide-image', tabs: ['statics'] }
 ]
 const groups = isPublisher.value
@@ -87,13 +75,14 @@ const hookViews = [
 
 // The open group, tab (and Hooks view) live in the URL so they survive reloads and can be linked.
 // Old links still work: a tab only one group has opens that group (?tab=statics), and the old
-// Angles and Hook types tabs open Hooks → Types.
+// Angles and Hook types tabs open Hooks → Types, and the old Text and Music tabs open text video Formats.
+const oldTextTab = computed(() => route.query.tab === 'text' || route.query.tab === 'music')
 const oldTypesTab = computed(() => route.query.tab === 'angles' || route.query.tab === 'hook-types')
 const group = computed({
   get: () => {
     const asked = groups.find(g => g.value === route.query.group)
     if (asked) return asked.value
-    const tabValue = String(route.query.tab ?? '')
+    const tabValue = oldTextTab.value ? 'text-formats' : String(route.query.tab ?? '')
     return (groups.find(g => g.tabs.includes(tabValue)) ?? groups[0]!).value
   },
   set: value => router.replace({ query: { group: value, tab: groups.find(g => g.value === value)!.tabs[0] } })
@@ -176,9 +165,7 @@ const hookView = computed({
       <LibraryCtas v-else-if="tab === 'ctas'" />
       <LibraryFormats v-else-if="tab === 'formats'" />
       <LibraryStatics v-else-if="tab === 'statics'" />
-      <LibraryTexts v-else-if="tab === 'text'" />
       <LibraryTextFormats v-else-if="tab === 'text-formats'" />
-      <LibraryMusic v-else-if="tab === 'music'" />
       <LibraryBroll v-else-if="tab === 'broll'" />
       <LibraryTreatments v-else-if="tab === 'treatments'" />
     </template>

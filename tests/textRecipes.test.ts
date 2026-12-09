@@ -173,3 +173,23 @@ describe('estimateTextVideos', () => {
     expect(estimateTextVideos({ shoot: {}, channels: [], text: { formats: [format('TF01', 1)], texts: [] } })).toBeNull()
   })
 })
+
+describe('text in its format (2026-12-09)', () => {
+  it('plays a text only over its own format; text from before plays over every format', () => {
+    const owned: PlanText = { ...text, texts: [{ ...text.texts[0]!, format: 'TF02' }, text.texts[1]!] }
+    const mak = buildTextRecipes(manifest({ plan: { shoot: { code: 'S020', broll_variations: 2 }, channels: [{ slug: 'mak' }, { slug: 'jo' }], text: owned } as unknown as Manifest['plan'] })).recipes
+      .filter(recipe => recipe.channel === 'mak')
+    expect(mak.map(recipe => `${recipe.text.code}/${recipe.format.code}`)).toEqual(['T01/TF02', 'H01/TF01', 'H01/TF01', 'H01/TF02'])
+  })
+  it('counts only each format\'s own text in the estimate', () => {
+    const format = (code: string) => ({ id: code, code, name: code, description: null, shots: [], tracks: [{ id: 'm', title: 'm', path: '', duration: 30 }], all_tracks: [] })
+    const own = (id: string, formatId: string) => ({ id, code: id, source: 'text' as const, template_id: id, format_id: formatId, lines: [{ text: 'Hi' }], cast_channel_id: null })
+    const estimate = estimateTextVideos({
+      shoot: { broll_variations: 1, submission_rate: 0.1 },
+      channels: [{ id: 'c1', name: 'Mak' }],
+      text: { formats: [format('TF01'), format('TF02')], texts: [own('T01', 'TF01'), own('T02', 'TF01'), own('T03', 'TF02')] }
+    })
+    // TF01: 2 texts, TF02: 1 text, not 3 × 2
+    expect(estimate?.recipes).toBe(3)
+  })
+})

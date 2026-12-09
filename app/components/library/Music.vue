@@ -6,7 +6,9 @@ import { dropboxRoot, dropboxUploader, dropboxViewLink } from '~/utils/dropboxUp
 // Music for text videos, in Dropbox (<root>/_music/). Every track has to be cleared for paid ads
 // with no attribution, so each carries proof: CC0 or public domain (found here through Openverse,
 // the open media search, with its source page), or licensed (with the licence or receipt, as a file
-// or a link). Text video formats pick their songs from here.
+// or a link). Text video formats pick their songs from here: it opens from a format's editor, and a
+// track uploaded or imported there is added to the format (the `added` event).
+const emit = defineEmits<{ added: [id: string] }>()
 const db = useDb()
 const run = useAction()
 const lib = useLibrary('music_tracks', { text: row => `${row.title} ${row.artist ?? ''} ${row.tags.join(' ')}` })
@@ -122,7 +124,7 @@ async function save() {
       fields.licence_proof_path = await relative(result.path!)
     }
     if (form.id) must(await db.from('music_tracks').update(fields).eq('id', form.id))
-    else must(await db.from('music_tracks').insert(fields as Row<'music_tracks'>))
+    else emit('added', mustOne(await db.from('music_tracks').insert(fields as Row<'music_tracks'>).select('id').single()).id)
     await lib.reload()
   }, 'Track saved')
   saving.value = false
@@ -155,9 +157,10 @@ const inLibrary = computed(() => new Set(lib.rows.value.map(row => row.source_ur
 async function importTrack(track: OpenverseTrack) {
   importing.value = track.id
   await run(async () => {
-    await $fetch('/api/music/import', { method: 'POST', body: { id: track.id } })
+    const row = await $fetch<{ id: string }>('/api/music/import', { method: 'POST', body: { id: track.id } })
+    emit('added', row.id)
     await lib.reload()
-  }, `${track.title} is in Music`)
+  }, `${track.title} added`)
   importing.value = null
 }
 </script>

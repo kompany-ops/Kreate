@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { Row } from '#shared/types/models'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
-import type { TextLine, TextRole } from '#shared/utils/textVideos'
+import type { BundleShootText, TextLine, TextRole } from '#shared/utils/textVideos'
 
-// A shoot's text videos (docs/contract.md §7b), in two tabs: its text (Library text, the shoot's own
-// hooks used as text, or new text written here, which goes into the Library too) and its text video
-// formats (the shots behind the text, filmed per channel on the B-roll tab, and their songs). Each
-// text goes over each format, so the same words can be tested over different footage. Changed while
-// the shoot is a draft, through shared/utils/textVideoPlan.ts; frozen once planned.
-const props = defineProps<{ bundle: LoadedShoot, draft: boolean, view: 'text' | 'formats' }>()
+// A shoot's text videos (docs/contract.md §7b), planned like scripting a structured format (Joe,
+// 2026-12-09): add text video formats from the Library, then for each pick the text to show from the
+// text suggested for it (or write new text, which is suggested for the format too), and leave out
+// any of its songs. A text plays only over its own format; its shots are filmed per channel on the
+// B-roll tab and the checklist. Changed while the shoot is a draft (shared/utils/textVideoPlan.ts),
+// frozen once planned. Text from before formats held their text has no format and plays over every
+// format on the shoot.
+const props = defineProps<{ bundle: LoadedShoot, draft: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const db = useDb()
@@ -18,28 +20,33 @@ const { confirmDialog } = useConfirm()
 const text = computed(() => props.bundle.text ?? { formats: [], texts: [] })
 const editable = computed(() => props.draft && isAdmin.value)
 const channelItems = computed(() => [{ label: 'Every channel', value: 'all' }, ...props.bundle.channels.map(channel => ({ label: channel.name, value: channel.id }))])
+const roleLabel = (role?: TextRole) => role === 'cta' ? 'CTA' : role ?? ''
 
-// --- the Library ---------------------------------------------------------------------------------
+// --- the Library -----------------------------------------------------------------------------------
 const libraryTexts = shallowRef<Row<'text_templates'>[]>([])
 const libraryFormats = shallowRef<Row<'text_formats'>[]>([])
-run(async () => {
+async function loadLibrary() {
   const [texts, formats] = await Promise.all([
-    db.from('text_templates').select('*').eq('archived', false).order('code'),
+    db.from('text_templates').select('*').eq('archived', false).not('text_format_id', 'is', null).order('code'),
     db.from('text_formats').select('*').eq('archived', false).order('code')
   ])
   libraryTexts.value = must(texts) ?? []
   libraryFormats.value = must(formats) ?? []
-})
+}
+run(loadLibrary)
 
 // --- formats ---------------------------------------------------------------------------------------
 const addableFormats = computed(() => libraryFormats.value
   .filter(format => !text.value.formats.some(entry => entry.id === format.id))
-  .map(format => ({ label: `${format.code} · ${format.name}`, value: format.id, description: `${parseTextShots(format.shots).length} shots` })))
+  .map((format) => {
+    const suggested = libraryTexts.value.filter(entry => entry.text_format_id === format.id).length
+    return { label: `${format.code} · ${format.name}`, value: format.id, description: `${parseTextShots(format.shots).length} shots · ${suggested} text${suggested === 1 ? '' : 's'}` }
+  }))
 const pickedFormats = ref<string[]>([])
 async function addFormats() {
   const ids = pickedFormats.value
   if (!ids.length) return
-  if (await run(() => addShootTextFormats(db, props.bundle, ids), `Added ${ids.length} format${ids.length === 1 ? '' : 's'}: film their shots on the B-roll tab`)) {
+  if (await run(() => addShootTextFormats(db, props.bundle, ids), `Added ${ids.length} format${ids.length === 1 ? '' : 's'}: pick their text below, and film their shots on the B-roll tab`)) {
     pickedFormats.value = []
     emit('changed')
   }
@@ -47,7 +54,7 @@ async function addFormats() {
 async function removeFormat(format: { id: string, code: string }) {
   if (!(await confirmDialog({
     title: `Take ${format.code} off the shoot?`,
-    description: 'Its shots come off the B-roll tab too.',
+    description: 'Its text and its shots come off too.',
     confirmLabel: 'Take it off',
     danger: true
   }))) return
@@ -55,130 +62,82 @@ async function removeFormat(format: { id: string, code: string }) {
 }
 const shotsOf = (formatId: string) => props.bundle.broll.filter(shot => shot.text_format_id === formatId).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
 
-// --- text ------------------------------------------------------------------------------------------
-const hooks = computed(() => shootHooks(props.bundle))
-const addableTexts = computed(() => [
-  ...libraryTexts.value
-    .filter(entry => !text.value.texts.some(item => item.source === 'text' && item.template_id === entry.id))
-    .map(entry => ({ label: `${entry.code} · ${textPreview(parseTextLines(entry.lines))}`, value: `text:${entry.id}` })),
-  ...hooks.value
-    .filter(hook => !text.value.texts.some(item => item.source === 'hook' && item.template_id === hook.template_id))
-    .map(hook => ({ label: `${hook.code} (hook) · ${hook.script}`, value: `hook:${hook.template_id}` }))
-])
-const pickedTexts = ref<string[]>([])
-async function addTexts() {
-  const picked = pickedTexts.value
-  if (!picked.length) return
-  const ok = await run(async () => {
-    const texts = picked.filter(value => value.startsWith('text:')).map(value => value.slice(5))
-    const hookIds = picked.filter(value => value.startsWith('hook:')).map(value => value.slice(5))
-    if (texts.length) await addShootTexts(db, props.bundle, texts)
-    if (hookIds.length) await addShootHookTexts(db, props.bundle, hookIds)
-  }, `Added ${picked.length} text${picked.length === 1 ? '' : 's'}`)
-  if (ok) {
-    pickedTexts.value = []
-    emit('changed')
-  }
+// --- songs -----------------------------------------------------------------------------------------
+async function toggleSong(formatId: string, trackId: string, on: boolean) {
+  const format = text.value.formats.find(entry => entry.id === formatId)
+  if (!format) return
+  const skipped = format.all_tracks.filter(track => !format.tracks.some(used => used.id === track.id)).map(track => track.id)
+  const next = on ? skipped.filter(id => id !== trackId) : [...skipped, trackId]
+  if (await run(() => setShootTextFormatSongs(db, props.bundle, formatId, next))) emit('changed')
 }
-async function removeText(id: string) {
-  if (await run(() => removeShootText(db, props.bundle, id), 'Taken off the shoot (it stays in the Library)')) emit('changed')
+const songOn = (formatId: string, trackId: string) => !!text.value.formats.find(entry => entry.id === formatId)?.tracks.some(track => track.id === trackId)
+
+// --- text ------------------------------------------------------------------------------------------
+const textsOn = (formatId: string) => text.value.texts.filter(entry => entry.format_id === formatId)
+/** text from before formats held their text: it plays over every format */
+const everyFormat = computed(() => text.value.texts.filter(entry => !entry.format_id))
+const suggestions = (formatId: string) => libraryTexts.value.filter(entry =>
+  entry.text_format_id === formatId && !text.value.texts.some(item => item.source === 'text' && item.template_id === entry.id))
+
+async function addTexts(ids: string[]) {
+  if (!ids.length) return
+  if (await run(() => addShootTexts(db, props.bundle, ids), `Added ${ids.length} text${ids.length === 1 ? '' : 's'}`)) emit('changed')
+}
+async function removeText(entry: BundleShootText) {
+  if (await run(() => removeShootText(db, props.bundle, entry.id), `${entry.code} taken off (it stays in the Library)`)) emit('changed')
 }
 async function setChannel(id: string, value: string) {
   if (await run(() => setShootTextChannel(db, props.bundle, id, value === 'all' ? null : value))) emit('changed')
 }
-const roleLabel = (role?: TextRole) => role === 'cta' ? 'CTA' : role ?? ''
-
-// writing new text here: it goes into the Library and onto the shoot
-const writing = ref(false)
-const saving = ref(false)
-const draftLines = ref<{ text: string, role: TextRole | 'none' }[]>([])
-function startWriting() {
-  draftLines.value = [{ text: '', role: 'hook' }, { text: '', role: 'none' }, { text: '', role: 'cta' }]
-  writing.value = true
+async function setFormat(id: string, formatId: string) {
+  if (await run(() => setShootTextFormat(db, props.bundle, id, formatId))) emit('changed')
 }
+const formatItems = computed(() => text.value.formats.map(format => ({ label: `Only over ${format.code}`, value: format.id })))
+
+// writing new text for a format (suggested for it in the Library too), or changing a text's wording on this shoot
 const roleItems = [{ label: 'No role', value: 'none' }, { label: 'Hook', value: 'hook' }, { label: 'Body', value: 'body' }, { label: 'CTA', value: 'cta' }]
+type DraftLine = Omit<TextLine, 'role'> & { role: TextRole | 'none' }
+const writing = ref<{ formatId: string, entry: BundleShootText | null } | null>(null)
+const saving = ref(false)
+const draftLines = ref<DraftLine[]>([])
+function startWriting(formatId: string, entry: BundleShootText | null = null) {
+  draftLines.value = entry
+    ? entry.lines.map(line => ({ ...line, role: line.role ?? 'none' }))
+    : [{ text: '', role: 'hook' }, { text: '', role: 'none' }, { text: '', role: 'cta' }]
+  writing.value = { formatId, entry }
+}
 async function saveWritten() {
+  const target = writing.value
+  if (!target) return
   saving.value = true
-  const lines: Partial<TextLine>[] = draftLines.value.map(line => ({ text: line.text, role: line.role === 'none' ? undefined : line.role }))
-  const ok = await run(() => writeShootText(db, props.bundle, lines), 'Text added: it\'s in the Library too')
+  const lines: Partial<TextLine>[] = draftLines.value.map(line => ({ ...line, role: line.role === 'none' ? undefined : line.role }))
+  const ok = target.entry
+    ? await run(() => setShootTextLines(db, props.bundle, target.entry!.id, lines), `${target.entry.code} changed for this shoot (the Library keeps its wording)`)
+    : await run(async () => {
+        await writeShootText(db, props.bundle, target.formatId, lines)
+        await loadLibrary()
+      }, 'Text added: it\'s suggested for the format in the Library too')
   saving.value = false
   if (ok) {
-    writing.value = false
+    writing.value = null
     emit('changed')
   }
 }
 
-const recipeCount = computed(() => text.value.texts.length * text.value.formats.length)
+const recipeCount = computed(() => text.value.formats.reduce((sum, format) => sum + textsFor(text.value, format.id).length, 0))
 </script>
 
 <template>
   <div class="space-y-4">
     <UAlert
-      v-if="text.texts.length && text.formats.length"
+      v-if="recipeCount"
       color="neutral"
       variant="subtle"
       icon="i-lucide-type"
-      :description="`Each text goes over each format, on every channel: ${recipeCount} combination${recipeCount === 1 ? '' : 's'} per channel, each with one of its format's songs.`"
+      :description="`Each text goes over its own format, on every channel: ${recipeCount} combination${recipeCount === 1 ? '' : 's'} per channel, each with one of its format's songs.`"
     />
 
-    <!-- text -->
-    <UCard v-if="props.view === 'text'">
-      <template #header>
-        <div class="flex flex-wrap items-center gap-2">
-          <div class="min-w-0 flex-1">
-            <h2 class="font-semibold text-highlighted">
-              Text
-            </h2>
-            <p class="text-sm text-muted">
-              The words on screen. The shoot's own hooks can be used as text too: they're scored as that hook.
-            </p>
-          </div>
-          <template v-if="editable">
-            <USelectMenu
-              v-model="pickedTexts"
-              :items="addableTexts"
-              value-key="value"
-              multiple
-              placeholder="Add from the Library"
-              :search-input="{ placeholder: 'Search text and hooks' }"
-              class="w-64"
-              :ui="{ content: 'min-w-96', itemLabel: 'whitespace-normal' }"
-            />
-            <UButton label="Add" icon="i-lucide-plus" :disabled="!pickedTexts.length" @click="addTexts" />
-            <UButton label="Write text" icon="i-lucide-pencil" color="neutral" variant="outline" @click="startWriting" />
-          </template>
-        </div>
-      </template>
-
-      <p v-if="!text.texts.length" class="py-4 text-center text-sm text-muted">
-        No text on this shoot yet.
-      </p>
-      <div class="-my-2 divide-y divide-default">
-        <div v-for="entry in text.texts" :key="entry.id" class="flex flex-wrap items-start gap-3 py-3">
-          <span class="font-mono text-sm font-semibold text-highlighted">{{ entry.code }}</span>
-          <UBadge v-if="entry.source === 'hook'" label="Hook" icon="i-lucide-anchor" color="neutral" variant="subtle" size="sm" />
-          <ol class="min-w-0 flex-1 space-y-0.5 text-sm">
-            <li v-for="(line, index) in entry.lines" :key="index" class="flex items-baseline gap-2">
-              <span class="w-10 shrink-0 text-xs text-dimmed">{{ roleLabel(line.role) }}</span>
-              <span>{{ line.text }}</span>
-            </li>
-          </ol>
-          <USelect
-            v-if="props.bundle.channels.length > 1"
-            :model-value="entry.cast_channel_id ?? 'all'"
-            :items="channelItems"
-            size="sm"
-            class="w-40"
-            :disabled="!editable"
-            @update:model-value="setChannel(entry.id, $event as string)"
-          />
-          <UButton v-if="editable" icon="i-lucide-x" color="neutral" variant="ghost" size="sm" aria-label="Take off the shoot" @click="removeText(entry.id)" />
-        </div>
-      </div>
-    </UCard>
-
-    <!-- formats -->
-    <UCard v-else>
+    <UCard>
       <template #header>
         <div class="flex flex-wrap items-center gap-2">
           <div class="min-w-0 flex-1">
@@ -186,7 +145,7 @@ const recipeCount = computed(() => text.value.texts.length * text.value.formats.
               Text video formats
             </h2>
             <p class="text-sm text-muted">
-              The shots behind the text, in order. Each channel films its own, on the B-roll tab and the checklist.
+              Add a format, then pick the text to show over it. Each channel films the format's shots, on the B-roll tab and the checklist.
             </p>
           </div>
           <template v-if="editable">
@@ -210,8 +169,9 @@ const recipeCount = computed(() => text.value.texts.length * text.value.formats.
           Make some in <NuxtLink to="/library?group=text&tab=text-formats" class="text-primary">Library → Text videos → Formats</NuxtLink> first.
         </template>
       </p>
+
       <div class="-my-2 divide-y divide-default">
-        <section v-for="format in text.formats" :key="format.id" class="space-y-2 py-4">
+        <section v-for="format in text.formats" :key="format.id" class="space-y-3 py-4">
           <div class="flex flex-wrap items-start gap-2">
             <div class="min-w-0 flex-1">
               <p class="text-highlighted">
@@ -224,6 +184,8 @@ const recipeCount = computed(() => text.value.texts.length * text.value.formats.
             </div>
             <UButton v-if="editable" icon="i-lucide-x" color="neutral" variant="ghost" size="sm" :aria-label="`Take ${format.code} off`" @click="removeFormat(format)" />
           </div>
+
+          <!-- shots -->
           <ol class="space-y-1 text-sm">
             <li v-for="shot in shotsOf(format.id)" :key="shot.id" class="flex items-center gap-2">
               <span class="w-5 text-dimmed">{{ shot.position }}.</span>
@@ -233,18 +195,139 @@ const recipeCount = computed(() => text.value.texts.length * text.value.formats.
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" color="neutral" variant="subtle" size="sm" />
             </li>
           </ol>
-          <p class="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-            <UIcon name="i-lucide-music" class="size-3.5" />
-            <template v-if="format.tracks.length">
-              {{ format.tracks.map(track => `${track.title} (${trackLength(track.duration)})`).join(', ') }}
-            </template>
-            <span v-else class="text-warning">No songs yet: add some to {{ format.code }} in Library → Text videos → Formats.</span>
-          </p>
+
+          <!-- text -->
+          <div class="space-y-2 rounded-lg border border-default p-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="flex-1 text-sm font-medium text-highlighted">
+                Text
+              </p>
+              <UButton v-if="editable" label="Write text" icon="i-lucide-pencil" size="xs" color="neutral" variant="outline" @click="startWriting(format.id)" />
+            </div>
+            <p v-if="!textsOn(format.id).length && !everyFormat.length" class="text-sm text-warning">
+              No text over {{ format.code }} yet: pick from its suggestions below, or write some.
+            </p>
+            <div v-for="entry in textsOn(format.id)" :key="entry.id" class="flex flex-wrap items-start gap-3 border-t border-default pt-2 first:border-t-0 first:pt-0">
+              <span class="font-mono text-sm font-semibold text-highlighted">{{ entry.code }}</span>
+              <ol class="min-w-0 flex-1 space-y-0.5 text-sm">
+                <li v-for="(line, index) in entry.lines" :key="index" class="flex items-baseline gap-2">
+                  <span class="w-10 shrink-0 text-xs text-dimmed">{{ roleLabel(line.role) }}</span>
+                  <span>{{ line.text }}</span>
+                </li>
+              </ol>
+              <USelect
+                v-if="props.bundle.channels.length > 1"
+                :model-value="entry.cast_channel_id ?? 'all'"
+                :items="channelItems"
+                size="sm"
+                class="w-40"
+                :disabled="!editable"
+                @update:model-value="setChannel(entry.id, $event as string)"
+              />
+              <template v-if="editable">
+                <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="sm" :aria-label="`Change ${entry.code}'s wording for this shoot`" title="Change the wording for this shoot" @click="startWriting(format.id, entry)" />
+                <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="sm" :aria-label="`Take ${entry.code} off`" @click="removeText(entry)" />
+              </template>
+            </div>
+
+            <div v-if="editable && suggestions(format.id).length" class="space-y-1.5 border-t border-dashed border-default pt-2">
+              <div class="flex items-center gap-2">
+                <p class="flex-1 text-xs font-medium text-muted">
+                  Suggested for {{ format.code }}
+                </p>
+                <UButton
+                  v-if="suggestions(format.id).length > 1"
+                  label="Add all"
+                  size="xs"
+                  color="neutral"
+                  variant="link"
+                  @click="addTexts(suggestions(format.id).map(entry => entry.id))"
+                />
+              </div>
+              <button
+                v-for="entry in suggestions(format.id)"
+                :key="entry.id"
+                type="button"
+                class="flex w-full items-baseline gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-elevated"
+                @click="addTexts([entry.id])"
+              >
+                <UIcon name="i-lucide-plus" class="size-3.5 shrink-0 self-center text-muted" />
+                <span class="font-mono text-xs font-semibold">{{ entry.code }}</span>
+                <span class="min-w-0 flex-1 text-muted">{{ textPreview(parseTextLines(entry.lines)) }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- songs -->
+          <div class="space-y-1.5">
+            <p class="flex items-center gap-1.5 text-xs font-medium text-muted">
+              <UIcon name="i-lucide-music" class="size-3.5" />
+              Songs
+            </p>
+            <p v-if="!format.all_tracks.length" class="text-xs text-warning">
+              {{ format.code }} has no songs yet: add some in Library → Text videos → Formats.
+            </p>
+            <div v-else class="flex flex-wrap gap-x-4 gap-y-1">
+              <UCheckbox
+                v-for="track in format.all_tracks"
+                :key="track.id"
+                :model-value="songOn(format.id, track.id)"
+                :label="`${track.title} (${trackLength(track.duration)})`"
+                :disabled="!editable"
+                size="sm"
+                @update:model-value="toggleSong(format.id, track.id, !!$event)"
+              />
+            </div>
+            <p v-if="format.all_tracks.length && !format.tracks.length" class="text-xs text-warning">
+              Turn on at least one song.
+            </p>
+          </div>
         </section>
       </div>
     </UCard>
 
-    <UModal v-model:open="writing" title="Write text" description="It goes onto this shoot and into the Library. Short lines, one screen each." :ui="{ content: 'max-w-xl' }">
+    <!-- text from before formats held their text -->
+    <UCard v-if="everyFormat.length">
+      <template #header>
+        <h2 class="font-semibold text-highlighted">
+          Text over every format
+        </h2>
+        <p class="text-sm text-muted">
+          Added before text belonged to a format, so it plays over every format on the shoot.<template v-if="editable"> Put each under one format, or take it off.</template>
+        </p>
+      </template>
+      <div class="-my-2 divide-y divide-default">
+        <div v-for="entry in everyFormat" :key="entry.id" class="flex flex-wrap items-start gap-3 py-3">
+          <span class="font-mono text-sm font-semibold text-highlighted">{{ entry.code }}</span>
+          <UBadge v-if="entry.source === 'hook'" label="Hook" icon="i-lucide-anchor" color="neutral" variant="subtle" size="sm" />
+          <ol class="min-w-0 flex-1 space-y-0.5 text-sm">
+            <li v-for="(line, index) in entry.lines" :key="index" class="flex items-baseline gap-2">
+              <span class="w-10 shrink-0 text-xs text-dimmed">{{ roleLabel(line.role) }}</span>
+              <span>{{ line.text }}</span>
+            </li>
+          </ol>
+          <template v-if="editable">
+            <USelect
+              v-if="entry.source === 'text' && formatItems.length"
+              :items="formatItems"
+              placeholder="Over every format"
+              size="sm"
+              class="w-44"
+              @update:model-value="setFormat(entry.id, $event as string)"
+            />
+            <UButton icon="i-lucide-x" color="neutral" variant="ghost" size="sm" :aria-label="`Take ${entry.code} off`" @click="removeText(entry)" />
+          </template>
+        </div>
+      </div>
+    </UCard>
+
+    <UModal
+      :open="!!writing"
+      :title="writing?.entry ? `${writing.entry.code} on this shoot` : 'Write text'"
+      :description="writing?.entry ? 'Change its wording for this shoot only: the Library keeps its own.' : 'It goes over this format on this shoot, and is suggested for the format in the Library. Short lines, one screen each.'"
+      :ui="{ content: 'max-w-xl' }"
+      @update:open="!$event && (writing = null)"
+    >
       <template #body>
         <div class="space-y-2">
           <div v-for="(line, index) in draftLines" :key="index" class="flex items-start gap-2">
@@ -257,8 +340,8 @@ const recipeCount = computed(() => text.value.texts.length * text.value.formats.
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton label="Cancel" color="neutral" variant="ghost" @click="writing = false" />
-          <UButton label="Add text" :loading="saving" :disabled="!draftLines.some(line => line.text.trim())" @click="saveWritten" />
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="writing = null" />
+          <UButton :label="writing?.entry ? 'Save for this shoot' : 'Add text'" :loading="saving" :disabled="!draftLines.some(line => line.text.trim())" @click="saveWritten" />
         </div>
       </template>
     </UModal>

@@ -61,20 +61,22 @@ const busy = ref(false)
 // (written here), CTAs, and B-roll; then Statics (static ads). A Live shoot opens on Batches. The open tab lives in the URL
 // so it survives reloads and can be linked.
 // The shoot is split like the Library (Joe, 2026-12-04): Structured videos (Formats, Hooks, VOs, CTAs),
-// Text videos (Text, Formats) and Statics, picked above the tabs. General, B-roll (which serves both
+// Text videos (one Formats tab: each format with its text and songs, Joe 2026-12-09) and Statics,
+// picked above the tabs. General, B-roll (which serves both
 // kinds of video) and, once Live, Batches are always there.
-const TAB_VALUES = ['batches', 'general', 'formats', 'hooks', 'vos', 'ctas', 'text', 'text-formats', 'broll', 'statics'] as const
+const TAB_VALUES = ['batches', 'general', 'formats', 'hooks', 'vos', 'ctas', 'text', 'broll', 'statics'] as const
 type ShootTab = typeof TAB_VALUES[number]
 const GROUPS: { label: string, value: string, icon: string, tabs: ShootTab[] }[] = [
   { label: 'Structured videos', value: 'structured', icon: 'i-lucide-clapperboard', tabs: ['formats', 'hooks', 'vos', 'ctas'] },
-  { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['text', 'text-formats'] },
+  { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['text'] },
   { label: 'Statics', value: 'statics', icon: 'i-lucide-image', tabs: ['statics'] }
 ]
 const defaultTab = computed<ShootTab>(() => live.value ? 'batches' : 'general')
 /** why the shoot needs b-roll (treatments that play it, or text videos); with none, the B-roll tab is greyed out */
 const brollReasons = computed(() => brollReasonsFor(bundle.value))
 const tab = computed<ShootTab>({
-  get: () => TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (brollReasons.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
+  // the old Text videos → Formats tab is the one Text videos tab now
+  get: () => route.query.tab === 'text-formats' ? 'text' : TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (brollReasons.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
   set: value => router.replace({ query: { ...route.query, tab: value === defaultTab.value ? undefined : value, group: GROUPS.find(entry => entry.tabs.includes(value))?.value ?? route.query.group } })
 })
 /** the group whose tabs show: the open tab's, or the one picked, or Structured */
@@ -87,7 +89,7 @@ const group = computed({
 })
 const groupItems = computed(() => GROUPS.map((entry) => {
   const count = entry.value === 'structured' ? shootFormats.value.length + groupsOf('hook').length + groupsOf('cta').length
-    : entry.value === 'text' ? (bundle.value.text?.texts.length ?? 0) + (bundle.value.text?.formats.length ?? 0)
+    : entry.value === 'text' ? bundle.value.text?.formats.length ?? 0
       : bundle.value.statics?.formats.length ?? 0
   return { label: entry.label, value: entry.value, icon: entry.icon, badge: count ? { label: String(count), color: 'neutral' as const, variant: 'subtle' as const } : undefined }
 }))
@@ -100,8 +102,7 @@ const tabItems = computed(() => {
       { label: 'CTAs', value: 'ctas', icon: 'i-lucide-megaphone', badge: groupsOf('cta').length || undefined }
     ],
     text: [
-      { label: 'Text', value: 'text', icon: 'i-lucide-type', badge: bundle.value.text?.texts.length || undefined },
-      { label: 'Formats', value: 'text-formats', icon: 'i-lucide-layout-template', badge: bundle.value.text?.formats.length || undefined }
+      { label: 'Formats', value: 'text', icon: 'i-lucide-layout-template', badge: bundle.value.text?.formats.length || undefined }
     ],
     statics: [
       { label: 'Statics', value: 'statics', icon: 'i-lucide-image', badge: bundle.value.statics?.formats.length || undefined }
@@ -1344,7 +1345,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
         </UCard>
 
         <!-- Statics: static formats, their copy, and the stills to take (docs/spec-statics.md) -->
-        <PlannerTextVideos v-else-if="tab === 'text' || tab === 'text-formats'" :bundle="bundle" :draft="isDraft" :view="tab === 'text' ? 'text' : 'formats'" @changed="refresh" />
+        <PlannerTextVideos v-else-if="tab === 'text'" :bundle="bundle" :draft="isDraft" @changed="refresh" />
         <PlannerStatics v-else-if="tab === 'statics'" :bundle="bundle" :draft="isDraft" :live="live" @changed="refresh" />
 
         <!-- B-roll: shots to film for each format's beats -->
