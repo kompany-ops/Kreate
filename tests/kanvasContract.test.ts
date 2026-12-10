@@ -29,13 +29,15 @@ describe('the Kanvas contract', () => {
     const { index, error } = parseKanvasIndex(example)
     expect(error).toBeUndefined()
     expect(index!.renders).toHaveLength(3)
-    expect(parseKanvasIndex({ ...example, schema_version: 2 }).error).toMatch(/contract version 2; Kreate reads version 1/)
+    expect(parseKanvasIndex({ ...example, schema_version: 1 }).error).toMatch(/contract version 1; Kreate reads version 2/)
+    expect(parseKanvasIndex({ ...example, renders: [{ ...example.renders[0], product: 'generated' }] }).error).toMatch(/isn't valid/)
     expect(parseKanvasIndex({ ...example, renders: [{ recipe: 'x' }] }).error).toMatch(/isn't valid/)
   })
 
-  it('blocks only on a product Kanvas drew', () => {
+  it('blocks on no flag: every flag is a warning (version 2)', () => {
     const { index } = parseKanvasIndex(example)
-    expect(index!.renders.map(render => blockingFlags(render).map(flag => flag.code))).toEqual([[], ['generated_product'], []])
+    expect(index!.renders.map(render => blockingFlags(render).length)).toEqual([0, 0, 0])
+    expect(index!.renders[1]!.flags.map(flag => flag.code)).toEqual(['text_mismatch', 'copy_too_long'])
   })
 
   it('files stills by channel (product) and person (avatar), relative to the shoot folder', () => {

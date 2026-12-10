@@ -248,7 +248,18 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
                   <dt class="text-xs font-medium text-muted">
                     {{ slotLabel(format, slot.slot) }}
                   </dt>
-                  <dd class="text-highlighted">
+                  <!-- a thread: shown as the conversation it is -->
+                  <dd v-if="slotOf(format, slot.slot)?.kind === 'thread'" class="max-w-sm space-y-1">
+                    <p
+                      v-for="(message, index) in threadMessages(slot.text)"
+                      :key="index"
+                      class="w-fit max-w-[80%] rounded-2xl px-3 py-1.5 whitespace-pre-line"
+                      :class="message.from === 'me' ? 'ml-auto bg-primary text-inverted' : 'bg-elevated text-highlighted'"
+                    >
+                      {{ message.text }}
+                    </p>
+                  </dd>
+                  <dd v-else class="text-highlighted">
                     {{ slot.text }}
                     <span v-if="slotOf(format, slot.slot) && slotOverLimit(slotOf(format, slot.slot)!, slot.text)" class="ml-1 text-xs text-warning">{{ slotOverLimit(slotOf(format, slot.slot)!, slot.text) }}</span>
                   </dd>
@@ -281,8 +292,15 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
                 :required="slotOf(format, slot.slot)?.required"
                 :help="[slotOf(format, slot.slot)?.guidance, slotOf(format, slot.slot)?.max_words ? `Up to ${slotOf(format, slot.slot)!.max_words} words` : null].filter(Boolean).join(' · ') || undefined"
                 :hint="slotOf(format, slot.slot) && slot.text ? slotOverLimit(slotOf(format, slot.slot)!, slot.text) ?? undefined : undefined"
+                :error="slotOf(format, slot.slot)?.kind === 'thread' ? threadProblems(slot.text, format.variants).join('. ') || undefined : undefined"
               >
-                <UTextarea v-model="slot.text" autoresize :rows="1" :placeholder="slotOf(format, slot.slot)?.example ?? ''" class="w-full" />
+                <UTextarea
+                  v-model="slot.text"
+                  autoresize
+                  :rows="slotOf(format, slot.slot)?.kind === 'thread' ? 4 : 1"
+                  :placeholder="slotOf(format, slot.slot)?.example ?? (slotOf(format, slot.slot)?.kind === 'thread' ? 'them: …\nme: …' : '')"
+                  :class="['w-full', { 'font-mono text-sm': slotOf(format, slot.slot)?.kind === 'thread' }]"
+                />
               </UFormField>
               <div v-for="(_alt, index) in slot.alternates" :key="index" class="flex items-start gap-2 pl-4">
                 <span class="mt-2 text-xs text-muted">[{{ index + 2 }}]</span>

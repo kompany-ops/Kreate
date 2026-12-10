@@ -51,7 +51,8 @@ describe('static recipes', () => {
       'nix|-|SF01.text|A01', 'nix|-|SF01.text_product|A01', 'nix|-|SF01.text|A01.2.1', 'nix|-|SF01.text_product|A01.2.1',
       // A02 is for nix only, a person variant: Joe has an avatar still, Mak has nothing to show
       'nix|joe|SF02.text_avatar|A02',
-      'whiskey|-|SF01.text|A01', 'whiskey|-|SF01.text_product|A01', 'whiskey|-|SF01.text|A01.2.1', 'whiskey|-|SF01.text_product|A01.2.1'
+      // whiskey has no product stills: no product variant there (Kanvas never draws the product)
+      'whiskey|-|SF01.text|A01', 'whiskey|-|SF01.text|A01.2.1'
     ])
   })
 
@@ -60,8 +61,8 @@ describe('static recipes', () => {
     const products = recipes.filter(recipe => recipe.channel === 'nix' && recipe.variant === 'text_product')
     expect(products.map(recipe => recipe.assets.product)).toEqual([['raw/nix/stills/product/1.jpg'], ['raw/nix/stills/product/2.jpg']])
     expect(products[1]!.copy.slots).toEqual({ headline: 'Dinner, solved', sub: 'Two chews' })
-    // no product stills on whiskey: still made, Kanvas draws the product
-    expect(recipes.find(recipe => recipe.channel === 'whiskey' && recipe.variant === 'text_product')!.assets).toEqual({})
+    // no product stills on whiskey: no product recipe
+    expect(recipes.some(recipe => recipe.channel === 'whiskey' && recipe.variant === 'text_product')).toBe(false)
     const avatar = recipes.find(recipe => recipe.person === 'joe')!
     expect(avatar.id).toMatch(/^S001_nix_joe_SF02\.text_avatar_A02_[0-9a-f]{8}$/)
     expect(products[1]!.id).toMatch(/^S001_nix_SF01\.text_product_A01\.2\.1_[0-9a-f]{8}$/)

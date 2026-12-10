@@ -2765,6 +2765,7 @@ export type Database = {
           slots: Json
           tags: string[]
           text_render: string
+          template: string | null
           updated_at: string
           variants: string[]
         }
@@ -2786,6 +2787,7 @@ export type Database = {
           slots?: Json
           tags?: string[]
           text_render?: string
+          template?: string | null
           updated_at?: string
           variants?: string[]
         }
@@ -2807,6 +2809,7 @@ export type Database = {
           slots?: Json
           tags?: string[]
           text_render?: string
+          template?: string | null
           updated_at?: string
           variants?: string[]
         }

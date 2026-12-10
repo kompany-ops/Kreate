@@ -22,8 +22,8 @@ export interface StaticRecipe {
   /** the copy: which wording of each slot (1 = the first), and the final text of each, filled for the channel */
   copy: { code: string, wordings: number[], slots: Record<string, string> }
   /**
-   * The photos picked, relative to the shoot folder: product stills (none: Kanvas draws the
-   * product, flagged for approval), and the person (an avatar still, or a hook or CTA take in edited/
+   * The photos picked, relative to the shoot folder: a product still (a product variant always has
+   * one), and the person (an avatar still, or a hook or CTA take in edited/
    * for Kanvas to take a frame from)
    */
   assets: { product?: string[], avatar?: string[] }
@@ -48,8 +48,8 @@ export const copyKey = (copy: StaticRecipe['copy']) => copy.wordings.some(option
 
 /**
  * Every valid static recipe (§6): one format, one variant, one copy (one wording of each slot), for
- * one channel. A variant is made where its ingredients are: text always; with the product always
- * (with the channel's product stills when there are any); with a person once per person on the
+ * one channel. A variant is made where its ingredients are: text always; with the product only when
+ * the channel has product stills (Kanvas never draws it, contract version 2); with a person once per person on the
  * channel who has an avatar still or a filmed hook or CTA. A copy with other wordings makes up to the
  * shoot's wording mixes more, each a different combination. Photos are picked in a fixed order,
  * varied across recipes.
@@ -73,6 +73,8 @@ export function buildStaticRecipes(input: StaticRecipeInput): StaticRecipe[] {
         const copyRef = { code: copy.code, wordings, slots }
         for (const variant of format.variants) {
           const needs = variantNeeds(variant)
+          // Kanvas never draws the product (contract version 2): no product still, no product recipe
+          if (needs.product && !products.length) continue
           const people = needs.avatar ? channel.people.filter(person => (input.avatars[`${channel.slug}|${person}`] ?? []).length) : [null]
           for (const person of people) {
             const assets: StaticRecipe['assets'] = {}

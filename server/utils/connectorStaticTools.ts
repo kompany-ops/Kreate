@@ -110,7 +110,8 @@ const formatInputs = {
     .describe('What it can be made with: text (copy only), text_product (with the product), text_avatar (with a person), text_product_avatar (both). Replaces the current list.'),
   rules: rulesInput.optional().describe('Always and never rules for the design; a list you pass replaces that list'),
   plate: z.boolean().optional().describe('true: the AI renders a background plate and Kanvas sets the rest over it'),
-  text_render: z.enum(STATIC_TEXT_RENDERS).optional().describe('ai: the image AI draws the text; overlay: Kanvas sets the text over the image in the brand\'s fonts'),
+  text_render: z.enum(['ai', 'overlay']).optional().describe('ai: the image AI draws the text; overlay: Kanvas sets the text over the image in the brand\'s fonts. For an iPhone screen use template instead.'),
+  template: z.enum(STATIC_TEMPLATES).nullable().optional().describe('Make it one of Kanvas\'s built-in iPhone screens, drawn by code with no image AI and no example ad needed: ios-notes (a Notes page: title, body; text only), ios-airdrop (an AirDrop request with the product photo: sender; with the product only), ios-messages (an iMessage conversation: contact, thread, where the thread is one message per line starting them: or me:, and a line [photo] is a picture of the product; text or with the product). It sets the slots, variants and sizes (9x16), so don\'t pass those. null: back to the image AI.'),
   sizes: z.array(z.enum(STATIC_SIZES)).min(1).max(3).optional().describe('Sizes to render: 4x5, 1x1, 9x16'),
   tags: z.array(z.string().min(1).max(40)).max(12).optional(),
   notes: z.string().max(4000).nullable().optional()
@@ -151,6 +152,7 @@ export function registerStaticTools(kit: StaticToolKit) {
       rules: parseStaticRules(row.rules),
       plate: row.plate,
       text_render: row.text_render,
+      ...(row.template ? { template: row.template } : {}),
       sizes: row.sizes,
       tags: row.tags,
       ai_draft: row.tags.includes(AI_DRAFT_TAG),
@@ -186,6 +188,7 @@ export function registerStaticTools(kit: StaticToolKit) {
     ...(input.rules !== undefined ? { rules: { ...parseStaticRules(current?.rules), ...input.rules } } : {}),
     ...(input.plate !== undefined ? { plate: input.plate } : {}),
     ...(input.text_render !== undefined ? { text_render: input.text_render } : {}),
+    ...(input.template !== undefined ? { template: input.template } : {}),
     ...(input.sizes !== undefined ? { sizes: input.sizes } : {}),
     ...(input.notes !== undefined ? { notes: input.notes } : {})
   })
@@ -216,7 +219,7 @@ export function registerStaticTools(kit: StaticToolKit) {
       })
       return { content: [...result.content, ...shown] }
     }
-    let query = db.from('static_formats').select('id, code, name, description, variants, sizes, text_render, plate, tags, archived, slots, reference_images').order('code')
+    let query = db.from('static_formats').select('id, code, name, description, variants, sizes, text_render, template, plate, tags, archived, slots, reference_images').order('code')
     if (!archived) query = query.eq('archived', false)
     const rows = check(await query) ?? []
     return text({
@@ -228,6 +231,7 @@ export function registerStaticTools(kit: StaticToolKit) {
         variants: row.variants,
         sizes: row.sizes,
         text_render: row.text_render,
+        ...(row.template ? { template: row.template } : {}),
         plate: row.plate,
         slots: parseStaticSlots(row.slots).map(slot => slot.key),
         example_ads: parseStaticReferences(row.reference_images).length,

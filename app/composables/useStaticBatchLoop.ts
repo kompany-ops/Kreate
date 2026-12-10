@@ -71,7 +71,7 @@ export function useStaticBatchLoop(bundle: Ref<LoadedShoot>) {
   /** Kanvas's renders of a batch, by recipe (from its index, once read) */
   const rendersOf = (batch: BatchRow): Map<string, KanvasRender> =>
     new Map((kanvas.value?.renders ?? []).filter(render => render.batch === batch.code).map(render => [render.recipe, render]))
-  /** a batch's ads still waiting on a decision (a product Kanvas drew), which stop it being submitted */
+  /** a batch's ads still waiting on a decision (a blocking flag: none since Kanvas contract version 2), which stop it being submitted */
   const undecided = (batch: BatchRow) => [...rendersOf(batch).values()]
     .filter(render => blockingFlags(render).length && !reviewOf(batch, render.recipe))
     .map(render => render.recipe)

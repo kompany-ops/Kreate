@@ -7,8 +7,9 @@ import type { StaticBatchLoop } from '~/composables/useStaticBatchLoop'
 
 // A Live shoot's static batches (statics spec §7), in the same loop as video's but apart from it:
 // SB01, SB02… go batched → rendering (Kanvas) → submitted → measured. Before a batch is submitted its
-// renders are reviewed from Kanvas's index: an ad whose product Kanvas drew must be approved or
-// rejected (rejected ones are left out and can be batched again); other flags are warnings. Making
+// renders are reviewed from Kanvas's index: its flags are warnings beside each ad. (Before Kanvas
+// contract version 2, an ad whose product Kanvas drew had to be approved or rejected; no flag blocks
+// now, since Kanvas never draws the product.) Making
 // one writes batches/SB01.json (+ CSV) and renders/SB01/<channel>/ for Kanvas; statics.json was
 // written when the shoot went Live (docs/contract-kanvas.md).
 const props = defineProps<{ bundle: LoadedShoot, loop: StaticBatchLoop }>()

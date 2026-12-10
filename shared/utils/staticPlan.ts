@@ -5,12 +5,13 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, Json } from '../types/database.types'
 import type { Row } from '../types/models'
 import type { LoadedShoot } from './loadShoot'
-import type { PlanStatic } from './kanvas'
+import type { KanvasTryFile, PlanStatic } from './kanvas'
+import { buildKanvasTryFile } from './kanvas'
 import type { KitColor, KitFont, KitLogo, StaticReference, StaticRules, StaticSlot, StillKind } from './statics'
 import {
   cleanCopySlots, cleanKitColors, cleanKitFonts, cleanStaticRules, cleanStaticSizes, cleanStaticSlots, cleanStaticVariants, KIT_LOGO_USES,
   nextStaticCopyCode, nextStaticFormatCode, parseBrandKit, parseStaticReferences, parseStaticSlots, STATIC_TEXT_RENDERS, STILL_KINDS,
-  stillsNeeded, suggestedStills
+  isStaticTemplate, STATIC_TEMPLATE_SPECS, STATIC_TEMPLATES, stillsNeeded, suggestedStills
 } from './statics'
 import { parseSlotValues } from './orgProfile'
 
@@ -49,6 +50,8 @@ export interface StaticFormatInput {
   rules?: Partial<StaticRules>
   plate?: boolean
   text_render?: string
+  /** a Kanvas template (docs/contract-kanvas.md §3a): fixes the slots, variants and sizes; null: made by the AI */
+  template?: string | null
   sizes?: string[]
   tags?: string[]
   notes?: string | null
@@ -76,10 +79,26 @@ export function staticFormatFields(input: StaticFormatInput) {
   if (input.rules !== undefined) fields.rules = cleanStaticRules(input.rules) as unknown as Json
   if (input.plate !== undefined) fields.plate = input.plate
   if (input.text_render !== undefined) {
-    if (!(STATIC_TEXT_RENDERS as readonly string[]).includes(input.text_render)) throw new Error('Text is drawn by the AI ("ai") or set over the image ("overlay").')
+    if (!(STATIC_TEXT_RENDERS as readonly string[]).includes(input.text_render)) throw new Error('Text is drawn by the AI ("ai"), set over the image ("overlay"), or a Kanvas template ("template", with a template).')
+    if (input.text_render === 'template' && !input.template) throw new Error(`Pick the template: ${STATIC_TEMPLATES.join(', ')}.`)
     fields.text_render = input.text_render
   }
   if (input.sizes !== undefined) fields.sizes = cleanStaticSizes(input.sizes)
+  if (input.template !== undefined) {
+    if (input.template === null) {
+      fields.template = null
+      if (fields.text_render === undefined || fields.text_render === 'template') fields.text_render = 'ai'
+    } else {
+      if (!isStaticTemplate(input.template)) throw new Error(`There's no Kanvas template "${input.template}". The templates are ${STATIC_TEMPLATES.join(', ')}.`)
+      // a template fixes the format's slots, variants and sizes to its own (§3a)
+      const spec = STATIC_TEMPLATE_SPECS[input.template]
+      fields.template = input.template
+      fields.text_render = 'template'
+      fields.slots = spec.slots as unknown as Json
+      fields.variants = [...spec.variants]
+      fields.sizes = [...spec.sizes]
+    }
+  }
   if (input.tags !== undefined) fields.tags = [...new Set(input.tags.map(tag => tag.trim().toLowerCase()).filter(Boolean))]
   if (input.notes !== undefined) fields.notes = input.notes?.trim() || null
   if (input.archived !== undefined) fields.archived = input.archived
@@ -202,6 +221,32 @@ export async function signedBrandKitFiles(db: Db, paths: string[], seconds = 360
   const { data, error } = await db.storage.from(BRAND_KITS_BUCKET).createSignedUrls(paths, seconds)
   if (error) throw new Error(error.message)
   return Object.fromEntries((data ?? []).flatMap(entry => entry.path && entry.signedUrl ? [[entry.path, entry.signedUrl] as const] : []))
+}
+
+/** How long a Try in Kanvas file's links last (docs/contract-kanvas.md §8). */
+export const TRY_LINK_SECONDS = 60 * 60 * 24 * 7
+
+/**
+ * A Try in Kanvas file for a format (docs/contract-kanvas.md §8), with a brand for its kit and,
+ * optionally, one of its products: example ads, logos and font files with signed links for 7 days.
+ */
+export async function kanvasTryFile(db: Db, format: Row<'static_formats'>, brand: { id: string, name: string } | null, product: { name: string } | null): Promise<KanvasTryFile> {
+  const kitRow = brand ? check(await db.from('brand_kits').select('*').eq('brand_id', brand.id).maybeSingle()) : null
+  const file = buildKanvasTryFile({ format, brand, product, kit: kitRow, generatedAt: new Date().toISOString() })
+  const references = await signedStaticReferences(db, file.format.references.map(ref => ref.path), TRY_LINK_SECONDS)
+  const kit = file.brand_kit
+  const kitLinks = kit ? await signedBrandKitFiles(db, [...kit.logos.map(logo => logo.path), ...kit.fonts.flatMap(font => font.file ? [font.file] : [])], TRY_LINK_SECONDS) : {}
+  return {
+    ...file,
+    format: { ...file.format, references: file.format.references.map(ref => ({ ...ref, url: references[ref.path] })) },
+    brand_kit: kit
+      ? {
+          ...kit,
+          logos: kit.logos.map(logo => ({ ...logo, url: kitLinks[logo.path] })),
+          fonts: kit.fonts.map(font => ({ ...font, url: font.file ? kitLinks[font.file] : undefined }))
+        }
+      : null
+  }
 }
 
 // --- a shoot's statics (§4, §5) ---------------------------------------------------------------

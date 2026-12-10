@@ -23,8 +23,12 @@ export const variantNeeds = (variant: StaticVariant) => ({ product: variant.incl
 
 export const STATIC_SIZES = ['4x5', '1x1', '9x16'] as const
 export type StaticSize = typeof STATIC_SIZES[number]
-export const STATIC_TEXT_RENDERS = ['ai', 'overlay'] as const
+export const STATIC_TEXT_RENDERS = ['ai', 'overlay', 'template'] as const
 export type StaticTextRender = typeof STATIC_TEXT_RENDERS[number]
+
+/** A slot's kind: text, or a text conversation (a thread: one message per line, them: or me:). */
+export const STATIC_SLOT_KINDS = ['text', 'thread'] as const
+export type StaticSlotKind = typeof STATIC_SLOT_KINDS[number]
 
 /** One piece of copy a format takes, in order: a headline, a sub-head, a note's body… */
 export interface StaticSlot {
@@ -34,6 +38,79 @@ export interface StaticSlot {
   guidance: string | null
   example: string | null
   required: boolean
+  /** text when absent; thread: a text conversation (docs/contract-kanvas.md §3a) */
+  kind?: StaticSlotKind
+}
+
+// --- template formats (docs/contract-kanvas.md §3a, version 2) --------------------------------
+// Kanvas's built-in iPhone screens, drawn by code and filled with the copy: no image model, no
+// example ad, no cost. A new one comes with a Kanvas release and a contract change. Picking one fixes
+// the format's slots, variants and sizes to these.
+
+export const STATIC_TEMPLATES = ['ios-notes', 'ios-airdrop', 'ios-messages'] as const
+export type StaticTemplate = typeof STATIC_TEMPLATES[number]
+
+export const STATIC_TEMPLATE_SPECS: Record<StaticTemplate, { label: string, shows: string, slots: StaticSlot[], variants: StaticVariant[], sizes: StaticSize[] }> = {
+  'ios-notes': {
+    label: 'iPhone Notes',
+    shows: 'An iPhone Notes page, no branding.',
+    slots: [
+      { key: 'title', label: 'Title', max_words: 14, guidance: 'About 80 characters at most.', example: null, required: true },
+      { key: 'body', label: 'Body', max_words: null, guidance: null, example: null, required: true }
+    ],
+    variants: ['text'],
+    sizes: ['9x16']
+  },
+  'ios-airdrop': {
+    label: 'iPhone AirDrop',
+    shows: 'An AirDrop request offering the product photo, over a blur of it.',
+    slots: [
+      { key: 'sender', label: 'Sender', max_words: 5, guidance: 'Who it\'s from, about 28 characters at most.', example: null, required: true }
+    ],
+    variants: ['text_product'],
+    sizes: ['9x16']
+  },
+  'ios-messages': {
+    label: 'iPhone Messages',
+    shows: 'An iMessage conversation.',
+    slots: [
+      { key: 'contact', label: 'Contact', max_words: 4, guidance: 'The name at the top, about 24 characters at most.', example: null, required: true },
+      { key: 'thread', label: 'Thread', max_words: null, guidance: 'One message per line, each starting them: or me:. A line that is only [photo] is a picture of the product (with the product variant only).', example: 'them: is that the stuff for joint pain?? 🐶\nme: yes!! 3 weeks in and he\'s running again', required: true, kind: 'thread' }
+    ],
+    variants: ['text', 'text_product'],
+    sizes: ['9x16']
+  }
+}
+
+export const isStaticTemplate = (value: unknown): value is StaticTemplate => STATIC_TEMPLATES.includes(value as StaticTemplate)
+
+/** A thread's messages, for showing it as a conversation: a line without them: or me: continues the one before. */
+export function threadMessages(value: string): { from: 'them' | 'me', text: string }[] {
+  const messages: { from: 'them' | 'me', text: string }[] = []
+  for (const raw of value.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const match = line.match(/^(them|me):\s*(.*)$/i)
+    if (match) messages.push({ from: match[1]!.toLowerCase() as 'them' | 'me', text: match[2]! })
+    else if (messages.length) messages[messages.length - 1]!.text += `\n${line}`
+    else messages.push({ from: 'them', text: line })
+  }
+  return messages
+}
+
+/**
+ * What's wrong with a thread slot's text (§3a), as messages for a person: each line starts them: or
+ * me: (a line without one continues the message before it, so only the first must), and a [photo]
+ * line only on a product variant. Empty when it's fine.
+ */
+export function threadProblems(value: string, variants: readonly string[] = []): string[] {
+  const lines = value.split('\n').map(line => line.trim()).filter(Boolean)
+  if (!lines.length) return []
+  const problems: string[] = []
+  if (!/^(them|me):/i.test(lines[0]!)) problems.push('Start the thread with them: or me:')
+  const photo = lines.some(line => /^(?:(?:them|me):\s*)?\[photo\]$/i.test(line))
+  if (photo && !variants.some(variant => variant.includes('product'))) problems.push('[photo] needs a product variant')
+  return problems
 }
 export interface StaticRules { always: string[], never: string[] }
 /** An example ad in the static-references bucket (<org id>/<format id>/<file>). */
@@ -63,7 +140,8 @@ export function parseStaticSlots(value: unknown): StaticSlot[] {
       max_words: Number.isFinite(words) && words > 0 ? Math.round(words) : null,
       guidance: text(slot.guidance),
       example: text(slot.example),
-      required: slot.required !== false
+      required: slot.required !== false,
+      ...(slot.kind === 'thread' ? { kind: 'thread' as const } : {})
     }]
   })
 }
@@ -84,7 +162,8 @@ export function cleanStaticSlots(slots: Partial<StaticSlot>[]): StaticSlot[] {
         max_words: Number.isFinite(words) && words > 0 ? Math.round(words) : null,
         guidance: slot.guidance?.trim() || null,
         example: slot.example?.trim() || null,
-        required: slot.required !== false
+        required: slot.required !== false,
+        ...(slot.kind === 'thread' ? { kind: 'thread' as const } : {})
       }
     })
   const seen = new Set<string>()
@@ -331,6 +410,11 @@ export function cleanCopySlots(formatSlots: StaticSlot[], input: { slot: string,
     const alternates = [...new Set((given?.alternates ?? [])
       .map(alt => (typeof alt === 'string' ? alt : alt.text ?? '').trim())
       .filter(alt => alt && alt !== first))].map(alt => ({ text: alt }))
+    if (slot.kind === 'thread') {
+      for (const wording of [first, ...alternates.map(alt => alt.text)]) {
+        if (!/^(them|me):/i.test(wording)) throw new Error(`"${slot.label}" is a conversation: start it with them: or me:, one message per line.`)
+      }
+    }
     return [{ slot: slot.key, text: first, alternates }]
   })
 }

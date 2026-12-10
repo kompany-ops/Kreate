@@ -43,9 +43,13 @@ Variants work like treatments: each has fixed **ingredients**, and a static reci
 | Variant | Shows | Ingredients |
 |---|---|---|
 | `text` | copy only | — |
-| `text_product` | copy and the product | a product still, a brand packshot, or none (Kanvas then draws the product, flagged for approval, §7) |
+| `text_product` | copy and the product | a product still on that channel; with none, the variant isn't made there (Kanvas never draws the product, contract version 2) |
 | `text_avatar` | copy and a person | an avatar still of that person, or a filmed hook or CTA take of theirs (Kanvas grabs a frame) |
 | `text_product_avatar` | copy, the product and a person | both of the above |
+
+**Made as** (Kanvas contract version 2, 2026-12-09): the image AI (from the example ads), or one of Kanvas's built-in **iPhone templates**, drawn by code with no example ad needed and no cost (`static_formats.text_render` `template`, `template`): `ios-notes` (title, body; text only), `ios-airdrop` (sender; with the product only) and `ios-messages` (contact and a **thread**; text or with the product), all 9:16. Picking a template fixes the format's slots, variants and sizes (`STATIC_TEMPLATE_SPECS`). A thread slot (`kind: "thread"`) is a text conversation, one message per line starting `them:` or `me:`, with `[photo]` for a picture of the product; the shoot's copy editor checks it and shows copy as a conversation.
+
+**Try in Kanvas** (the format editor, once saved): pick a brand (for its kit) and optionally a product, and Kreate saves `<code>.kanvas-try.json` (contract §8, links valid 7 days). Kanvas opens it and makes one draft ad, so a format can be checked before a shoot is planned around it.
 
 **UI** (as the other Library tabs [§7]):
 - List with search, filters (variant, tags, archived) and sort; each row shows the first reference as a thumbnail and "used in N shoots".
@@ -149,8 +153,7 @@ Static recipes are batched **separately from video**, in the same loop [§12b Ba
 - The **Batches** tab shows **Video** and **Statics** side by side, each with its own usage bar, next-batch button and history.
 - **Status** as video: Batched → Rendering (Kanvas) → Submitted → Measured.
 - **Review before submitting:** the batch reads `edited/_kanvas.json` and shows each ad with its sizes and flags.
-  - `generated_product` **blocks**: the ad must be **Approved** or **Rejected** before the batch can move to Submitted. A rejected ad is left out of the submission and its recipe can go in a later batch.
-  - `text_mismatch`, `rule_breach`, `composition`: warnings beside the ad; they never block (like Klip's `review.needed`).
+  - Every flag is a warning beside the ad and none blocks (Kanvas contract version 2): `text_mismatch`, `rule_breach`, `composition`, `copy_too_long` (like Klip's `review.needed`). Before version 2, `generated_product` (Kanvas drew the product) blocked until the ad was approved or rejected; Kanvas no longer draws products.
   - Approvals: `static_render_reviews` (`shortlist_id`, `recipe_id`, `decision` `approved` | `rejected`, `by`, `at`).
 - **Measuring** scores the elements a static batch used, in `batch_scores`, with new `element_kind`s: `static_format` (format code), `variant`, `static_copy` (copy code with wordings) and `person` (avatar variants). Winner / Mid / Loser by the same definitions.
 - **Exploit / Explore / Drop / Spread** as video, with format and variant counting double (as treatments, hooks and formats do for video). Spread: no two recipes in a static batch share a format + copy pair; then the least-used variant, person and format first.
