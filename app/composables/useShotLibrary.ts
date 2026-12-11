@@ -69,6 +69,12 @@ export function useShotLibrary(options: {
       viewing.value = null
     }
   }
-  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, setTicked, viewing, viewClip }
+  /** a clip's tags changed (the picker's Edit): matches are worked out again from them */
+  function updateClip(id: string, patch: Partial<Row<'broll_library'>>) {
+    clips.value = clips.value.map(clip => clip.id === id ? { ...clip, ...patch } : clip)
+  }
+  /** beats already used in the library, offered when editing a clip */
+  const knownSections = computed(() => [...new Set(clips.value.flatMap(clip => clip.sections))])
+  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, setTicked, viewing, viewClip, updateClip, knownSections }
 }
 export type ShotLibrary = ReturnType<typeof useShotLibrary>

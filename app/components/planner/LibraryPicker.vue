@@ -1,15 +1,22 @@
 <script setup lang="ts">
+import type { Row } from '#shared/types/models'
 import type { ShotLibrary } from '~/composables/useShotLibrary'
 
 // Library clips that fit a shot, best first, to tick instead of filming it again (useShotLibrary).
 // A search (description and beats) and filters (library, channel, same beat, ticked) narrow a long
-// list; they reset each time the picker opens for another shot.
+// list; they reset each time the picker opens for another shot. The team can fix a clip's tags here
+// (Edit), as in Library → B-roll.
 const props = defineProps<{
   library: ShotLibrary
   /** library clips can be ticked until the shoot goes to editing (Klip is given them then) */
   libraryOpen: boolean
 }>()
 const { channels } = useRefData()
+const { isAdmin } = useAccess()
+const editing = ref<Row<'broll_library'> | null>(null)
+function edited(patch: Pick<Row<'broll_library'>, 'description' | 'sections' | 'feature_ids'>) {
+  if (editing.value) props.library.updateClip(editing.value.id, patch)
+}
 const picking = computed(() => props.library.picking.value)
 const open = computed({ get: () => !!picking.value, set: (value: boolean) => { if (!value) props.library.picking.value = null } })
 const channelNameOf = (id: string | null) => channels.value.find(entry => entry.id === id)?.name ?? null
@@ -70,8 +77,11 @@ function clearFilters() {
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="picking ? `From the library: ${picking.description || 'this shot'}` : 'From the library'" description="Clips earlier shoots filmed that fit this shot, best first. Each one ticked fills it on the channel that filmed it (or every channel, for one marked for any channel), so those channels don't film it again." :ui="{ content: 'sm:max-w-2xl' }">
+  <UModal v-model:open="open" :title="'From the library'" :description="picking?.description || 'This shot'" :ui="{ content: 'sm:max-w-2xl', title: 'truncate', description: 'line-clamp-2' }">
     <template #body>
+      <p class="mb-3 text-xs text-muted">
+        Clips earlier shoots filmed that fit this shot, best first. Each one ticked fills it on the channel that filmed it (or every channel, for one marked for any channel), so they don't film it again.
+      </p>
       <div v-if="picking && matches.length" class="mb-3 space-y-2">
         <UInput v-model="search" icon="i-lucide-search" placeholder="Search descriptions and beats" class="w-full" autofocus />
         <div class="flex flex-wrap items-center gap-2">
@@ -106,6 +116,7 @@ function clearFilters() {
               <span class="text-xs text-muted">{{ match.clip.sections.join(', ') }}<template v-if="match.clip.duration"> · {{ Math.round(Number(match.clip.duration) * 10) / 10 }}s</template></span>
             </div>
           </div>
+          <UButton v-if="isAdmin" icon="i-lucide-tag" size="xs" color="neutral" variant="ghost" aria-label="Edit this clip's tags" title="Fix its description, beats and features" @click="editing = match.clip" />
           <UButton icon="i-lucide-play" size="xs" color="neutral" variant="ghost" aria-label="View in Dropbox" :loading="props.library.viewing.value === match.clip.id" @click="props.library.viewClip(match.clip)" />
         </li>
       </ul>
@@ -122,4 +133,5 @@ function clearFilters() {
       </p>
     </template>
   </UModal>
+  <LibraryClipEditor v-model:clip="editing" :known-sections="props.library.knownSections.value" @saved="edited" />
 </template>
