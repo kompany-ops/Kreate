@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ClipPatch } from '~/components/library/ClipEditor.vue'
 import type { AccordionItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { BrollShot } from '#shared/utils/loadShoot'
@@ -57,7 +58,8 @@ const run = useAction()
 // where a shot's clips go when the shoot goes Live: its product's b-roll library, or the general one
 const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
 const noProductTitle = 'No product in this shot: its clips go to the general b-roll library, for any product. Click if the product is in it.'
-const { settings, featureOptions } = useRefData()
+const { settings, featureOptions, channels } = useRefData()
+const { isAdmin } = useAccess()
 const features = computed(() => featureOptions(props.productId))
 export interface BrollSection extends AccordionItem {
   value: string
@@ -132,8 +134,26 @@ const library = useShotLibrary({
   productId: () => props.productId,
   channelIds: () => props.channelIds,
   ticks: () => props.libraryTicks,
-  changed: () => emit('changed')
+  changed: () => emit('changed'),
+  nextOrder
 })
+// A library shot (from_library) is a library clip on the list as a shot of its own: its clip is
+// shown, viewed and edited (description, channel, beats, features) here, and nobody films it.
+const libraryClipOf = (shot: Row<'broll_shots'>) => library.tickedFor(shot)[0]?.clip ?? null
+const editingClip = ref<Row<'broll_library'> | null>(null)
+async function clipEdited(patch: ClipPatch) {
+  const clip = editingClip.value
+  if (!clip) return
+  library.updateClip(clip.id, patch)
+  // its shots here take its new description
+  const ids = props.libraryTicks.filter(tick => tick.clip.id === clip.id).map(tick => tick.shot_id)
+  const shots = props.shots.filter(shot => shot.from_library && ids.includes(shot.id)).map(shot => shot.id)
+  await run(async () => {
+    if (shots.length) must(await db.from('broll_shots').update({ description: patch.description }).in('id', shots))
+    emit('changed')
+  })
+}
+const libraryOpenHere = computed(() => props.libraryOpen && !props.locked)
 
 async function update(shot: Row<'broll_shots'>, patch: Update<'broll_shots'>) {
   await run(async () => {
@@ -211,13 +231,66 @@ async function remove(shot: Row<'broll_shots'>) {
               </template>
             </UPopover>
             <div class="ml-auto flex gap-1">
+              <UButton
+                v-if="(item as BrollSection).formatId && libraryOpenHere"
+                label="From the library"
+                icon="i-lucide-library"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                title="Add clips earlier shoots filmed as shots of their own: nobody films them"
+                @click="library.pickNew({ beat, format_id: (item as BrollSection).formatId })"
+              />
               <UButton v-if="(item as BrollSection).formatId && !props.locked" label="Add shot" icon="i-lucide-plus" size="xs" color="neutral" variant="subtle" @click="add(item as BrollSection, beat)" />
             </div>
           </div>
 
           <div class="space-y-1.5">
             <div v-for="shot in shotsFor(item as BrollSection, beat)" :key="shot.id" class="space-y-1">
-            <div class="flex flex-wrap items-center gap-2">
+            <!-- a library clip, on the list as a shot of its own -->
+            <div v-if="shot.from_library" class="flex flex-wrap items-center gap-2 rounded-md bg-primary/5 px-2 py-1">
+              <UIcon name="i-lucide-library" class="size-4 shrink-0 text-primary" />
+              <span class="min-w-48 flex-1 text-sm text-default" :title="shot.description">{{ libraryClipOf(shot)?.description || shot.description || 'Library clip' }}</span>
+              <UBadge label="Library" color="primary" variant="subtle" size="sm" title="A clip an earlier shoot filmed: nobody films it" />
+              <UBadge
+                v-if="libraryClipOf(shot)"
+                :label="libraryClipOf(shot)!.any_channel ? 'Any channel' : channels.find(entry => entry.id === libraryClipOf(shot)!.channel_id)?.name ?? 'Its channel'"
+                color="neutral"
+                variant="outline"
+                size="sm"
+              />
+              <UButton
+                v-if="isAdmin && libraryClipOf(shot) && library.clipById(libraryClipOf(shot)!.id)"
+                icon="i-lucide-tag"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                aria-label="Edit this library clip"
+                title="Edit the clip: its channel, description, beats and features"
+                @click="editingClip = library.clipById(libraryClipOf(shot)!.id)"
+              />
+              <UButton
+                v-if="libraryClipOf(shot)"
+                icon="i-lucide-play"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                aria-label="View in Dropbox"
+                :loading="library.viewing.value === libraryClipOf(shot)!.id"
+                @click="library.viewClip(libraryClipOf(shot)!)"
+              />
+              <UButton
+                v-if="props.draft && libraryOpenHere"
+                icon="i-lucide-x"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                aria-label="Remove this library shot"
+                title="Take it off the list (it stays in the library)"
+                @click="remove(shot)"
+              />
+            </div>
+            <div v-else class="flex flex-wrap items-center gap-2">
               <UInput
                 :model-value="shot.description"
                 placeholder="Describe the shot"
@@ -271,14 +344,14 @@ async function remove(shot: Row<'broll_shots'>) {
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
               <!-- clips earlier shoots filmed that fit: tick them instead of filming it again -->
               <UButton
-                v-if="library.offers(shot)"
+                v-if="libraryOpenHere && library.offers(shot)"
                 :label="library.labelFor(shot)"
                 icon="i-lucide-library"
                 size="xs"
                 :color="library.tickedFor(shot).length || library.suggestedFor(shot) ? 'primary' : 'neutral'"
                 variant="subtle"
-                title="B-roll earlier shoots filmed that fits this shot: tick it instead of filming it again"
-                @click="library.picking.value = shot"
+                title="B-roll earlier shoots filmed that fits this shot: add it as a shot of its own instead of filming it"
+                @click="library.pickNew({ beat: shot.beat, format_id: shot.format_id, description: shot.description, feature_id: shot.feature_id })"
               />
               <UButton
                 v-if="props.draft"
@@ -290,8 +363,8 @@ async function remove(shot: Row<'broll_shots'>) {
                 @click="remove(shot)"
               />
             </div>
-            <!-- the library clips added to it from the picker -->
-            <PlannerShotLibraryClips :shot="shot" :library="library" :library-open="props.libraryOpen && !props.locked" />
+            <!-- clips ticked on a filmed shot before library clips were shots of their own (a Live shoot's) -->
+            <PlannerShotLibraryClips v-if="!shot.from_library" :shot="shot" :library="library" :library-open="libraryOpenHere" />
             </div>
             <p v-if="!shotsFor(item as BrollSection, beat).length" class="text-xs text-dimmed">
               No shots yet.
@@ -303,5 +376,6 @@ async function remove(shot: Row<'broll_shots'>) {
     </UAccordion>
 
     <PlannerLibraryPicker :library="library" :library-open="props.libraryOpen" />
+    <LibraryClipEditor v-model:clip="editingClip" :known-sections="library.knownSections.value" @saved="clipEdited" />
   </div>
 </template>

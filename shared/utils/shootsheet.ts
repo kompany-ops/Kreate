@@ -654,7 +654,9 @@ export function brollNeeds(bundle: { treatments?: BundleTreatment[] }): string[]
  * Whether a b-roll shot is filmed: a text format's shot always (its text videos are its footage), a
  * structured format's only when a treatment on the shoot plays b-roll (brollNeeds).
  */
-export function brollWanted(bundle: { treatments?: BundleTreatment[] }, shot: Pick<BundleBroll, 'text_format_id'>): boolean {
+export function brollWanted(bundle: { treatments?: BundleTreatment[] }, shot: Pick<BundleBroll, 'text_format_id'> & { from_library?: boolean }): boolean {
+  // a shot that is a library clip is never filmed (Joe, 2026-12-11)
+  if (shot.from_library) return false
   return isTextShot(shot) || brollNeeds(bundle).length > 0
 }
 

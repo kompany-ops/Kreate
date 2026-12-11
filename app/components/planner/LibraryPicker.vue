@@ -20,6 +20,10 @@ function edited(patch: ClipPatch) {
   if (editing.value) props.library.updateClip(editing.value.id, patch)
 }
 const picking = computed(() => props.library.picking.value)
+/** choosing clips to add as shots of their own under a beat (the B-roll tab), not for one shot */
+const asShots = computed(() => props.library.adding.value)
+/** a clip already on the shoot can't be added as another shot */
+const taken = (id: string) => asShots.value && props.library.onShoot.value.has(id)
 const open = computed({ get: () => !!picking.value, set: (value: boolean) => { if (!value) props.library.picking.value = null } })
 const channelNameOf = (id: string | null) => channels.value.find(entry => entry.id === id)?.name ?? null
 
@@ -78,10 +82,12 @@ function choose(id: string, on: boolean) {
   else next.delete(id)
   chosen.value = next
 }
-const onShot = computed(() => new Set(picking.value ? props.library.tickedFor(picking.value).map(tick => tick.clip.id) : []))
+const onShot = computed(() => new Set(picking.value && !asShots.value ? props.library.tickedFor(picking.value).map(tick => tick.clip.id) : []))
 const adding = computed(() => [...chosen.value].filter(id => !onShot.value.has(id)).length)
 const removing = computed(() => [...onShot.value].filter(id => !chosen.value.has(id)).length)
-const saveLabel = computed(() => adding.value && !removing.value
+const saveLabel = computed(() => asShots.value
+  ? `Add ${adding.value || ''} as shot${adding.value === 1 ? '' : 's'}`.replace('  ', ' ')
+  : adding.value && !removing.value
   ? `Add ${adding.value} clip${adding.value === 1 ? '' : 's'} to the shot`
   : removing.value && !adding.value ? `Take ${removing.value} off the shot` : 'Save')
 const saving = ref(false)
@@ -89,7 +95,9 @@ async function save() {
   const shot = picking.value
   if (!shot) return
   saving.value = true
-  const done = await props.library.setTicks(shot, [...chosen.value])
+  const done = asShots.value
+    ? await props.library.addShots(shot, [...chosen.value])
+    : await props.library.setTicks(shot, [...chosen.value])
   saving.value = false
   if (done) props.library.picking.value = null
 }
@@ -103,10 +111,15 @@ function clearFilters() {
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="'From the library'" :description="picking?.description || 'This shot'" :ui="{ content: 'sm:max-w-2xl', title: 'truncate', description: 'line-clamp-2' }">
+  <UModal v-model:open="open" :title="'From the library'" :description="asShots ? `New shots under ${picking?.beat}` : picking?.description || 'This shot'" :ui="{ content: 'sm:max-w-2xl', title: 'truncate', description: 'line-clamp-2' }">
     <template #body>
       <p class="mb-3 text-xs text-muted">
-        Clips earlier shoots filmed that fit this shot, best first. Choose the ones to use, then add them: each fills the shot on the channel that filmed it (or every channel, for one marked for any channel), so they don't film it again.
+        <template v-if="asShots">
+          Clips earlier shoots filmed that fit this beat, best first. Choose the ones to use, then add them: each becomes a shot of its own on the list, used on the channel that filmed it (or every channel, for one marked for any channel), and nobody films it.
+        </template>
+        <template v-else>
+          Clips earlier shoots filmed that fit this shot, best first. Choose the ones to use, then add them: each fills the shot on the channel that filmed it (or every channel, for one marked for any channel), so they don't film it again.
+        </template>
       </p>
       <div v-if="picking && matches.length" class="mb-3 space-y-2">
         <UInput v-model="search" icon="i-lucide-search" placeholder="Search descriptions and beats" class="w-full" autofocus />
@@ -124,8 +137,8 @@ function clearFilters() {
       <ul v-if="picking" class="divide-y divide-default">
         <li v-for="match in pageMatches" :key="match.clip.id" class="flex items-start gap-3 py-2">
           <UCheckbox
-            :model-value="chosen.has(match.clip.id)"
-            :disabled="!props.libraryOpen"
+            :model-value="chosen.has(match.clip.id) || taken(match.clip.id)"
+            :disabled="!props.libraryOpen || taken(match.clip.id)"
             :aria-label="`Choose ${match.clip.description || 'this clip'}`"
             class="mt-0.5"
             @update:model-value="choose(match.clip.id, !!$event)"
@@ -135,6 +148,7 @@ function clearFilters() {
               {{ match.clip.description || 'No description' }}
             </p>
             <div class="flex flex-wrap items-center gap-1.5">
+              <UBadge v-if="taken(match.clip.id)" label="On the shoot" icon="i-lucide-check" color="success" variant="subtle" size="sm" />
               <UBadge v-if="match.sameSection" label="Same beat" color="primary" variant="subtle" size="sm" />
               <UBadge v-else-if="match.likeness >= 0.34" label="Similar" color="primary" variant="subtle" size="sm" />
               <UBadge :label="match.clip.product_id ? 'This product' : 'General'" color="neutral" variant="subtle" size="sm" />

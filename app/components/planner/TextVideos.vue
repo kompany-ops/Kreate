@@ -249,7 +249,7 @@ const recipeCount = computed(() => text.value.formats.reduce((sum, format) => su
                   :color="library.tickedFor(shot).length || library.suggestedFor(shot) ? 'primary' : 'neutral'"
                   variant="subtle"
                   title="B-roll earlier shoots filmed that fits this shot: tick it instead of filming it again"
-                  @click="library.picking.value = shot"
+                  @click="library.pickFor(shot)"
                 />
                 <PlannerShotLibraryClips :shot="shot" :library="library" :library-open="libraryOpen && shotsEditable" class="basis-full" />
               </li>

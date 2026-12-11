@@ -602,6 +602,7 @@ export type Database = {
           description: string
           feature_id: string | null
           format_id: string | null
+          from_library: boolean
           id: string
           org_id: string
           product_visible: boolean
@@ -622,6 +623,7 @@ export type Database = {
           description?: string
           feature_id?: string | null
           format_id?: string | null
+          from_library?: boolean
           id?: string
           org_id?: string
           product_visible?: boolean
@@ -642,6 +644,7 @@ export type Database = {
           description?: string
           feature_id?: string | null
           format_id?: string | null
+          from_library?: boolean
           id?: string
           org_id?: string
           product_visible?: boolean
