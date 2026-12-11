@@ -294,7 +294,12 @@ interface TextRecipe {
 }
 ```
 
-- **Timing.** Klip times each line from reading speed (with a minimum hold), and `hold` overrides it. The video's length is the sum of the holds. Shots share that length in order, evenly unless one gives `seconds`. Klip moves a cut to the nearest line change when it's within about 0.5 s.
+- **Timing.** Klip times each line from reading speed (with a minimum hold), and `hold` overrides it. The video's length is the sum of the holds. Shots share that length in order, evenly unless one gives `seconds`. Klip moves a cut to the nearest line change when it's within about 0.5 s. Both sides compute the length exactly this way, so Kreate can choose songs and footage long enough:
+  1. A line over 48 characters is split at word breaks into the fewest, most even pieces of up to 48 characters. Each piece is its own screen line with the line's role; a `hold` is shared out between the pieces by character length.
+  2. Each screen line is held for its `hold` when that's over 0. Otherwise it's held for max(1.6, 0.6 + 0.32 × words) seconds, plus 0.6 for role `cta`.
+  3. Each hold is rounded to frames at 60 fps (at least 1), and the frames are summed.
+  
+  Kreate keeps 0.5 s of margin on songs (track duration and Klip's probe can differ slightly). Where no shot is a still, Kreate also checks that the clips together cover the length: each counts as (min(`to`, its duration) − `from`) less one frame.
 - **Never a frozen frame.** A clip shorter than its slot ends early and its time goes to the later shots (or the earlier ones, for the last shot). A still fills any slot and is shown completely still: no push, pull, punch or other movement. If all the shots together are shorter than the video, the recipe fails ("not enough shot footage").
 - **Music.** Kreate picks one track per recipe from the format's songs, rotating through them. The track must run at least the video's length from `start`: a short one fails the recipe (never looped). Klip fades in (about 0.1 s) and out (about 1 s) and normalises to the speech target (-14 LUFS). Paths are absolute, so the manifest needn't list them. Every track has licence proof in Kreate, uploaded by the team or from a free database that allows commercial use in paid ads without attribution.
 - **Stills** are jpg, png or webp (Kreate flags a HEIC photo on upload and asks for a JPEG), at least 1080 px on the short side (Kreate warns below that; Klip scales up), and are cropped to fill 9:16 around the centre. They're never in `plan.library_broll` or the takes Klip edits, and need no sidecar.

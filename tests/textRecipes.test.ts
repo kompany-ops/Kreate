@@ -3,7 +3,7 @@ import type { Manifest } from '../shared/utils/manifest'
 import { textSection, textStillAssets } from '../shared/utils/manifest'
 import type { PlanText, ShootBundle } from '../shared/utils/shootsheet'
 import { textPlan } from '../shared/utils/shootsheet'
-import { buildTextRecipes, chooseTextBatch, estimateTextSeconds, estimateTextVideos, nextTextBatchCode, pickTextBatch, textBatchCsv, textRecipeElements, textRecipeForFile } from '../shared/utils/textRecipes'
+import { buildTextRecipes, chooseTextBatch, estimateTextSeconds, estimateTextVideos, nextTextBatchCode, pickTextBatch, screenLines, textBatchCsv, textRecipeElements, textRecipeForFile } from '../shared/utils/textRecipes'
 import { elementRecords } from '../shared/utils/batchLoop'
 
 const text: PlanText = {
@@ -16,7 +16,7 @@ const text: PlanText = {
     { code: 'H01', source: 'hook', channel: 'mak', lines: { mak: [{ text: 'My dog loves it', role: 'hook' }] } }
   ]
 }
-const clip = (channel: string, section: string, file: string) => ({ kind: 'broll' as const, channel, section, feature: null, file, raw_file: null, duration: 3, shot: null })
+const clip = (channel: string, section: string, file: string, duration = 3) => ({ kind: 'broll' as const, channel, section, feature: null, file, raw_file: null, duration, shot: null })
 const song = (title: string, duration: number) => ({ id: title, title, path: `/UGC/_music/${title}.mp3`, duration })
 function manifest(overrides: Partial<Manifest> = {}): Manifest {
   return {
@@ -27,7 +27,7 @@ function manifest(overrides: Partial<Manifest> = {}): Manifest {
     clips: [
       clip('mak', textSection('TF01', 1), 'mak/b-roll/_text/TF01/1/a.mp4'),
       clip('mak', textSection('TF01', 1), 'mak/b-roll/_text/TF01/1/b.mp4'),
-      clip('mak', textSection('TF02', 1), 'mak/b-roll/_text/TF02/1/c.mp4'),
+      clip('mak', textSection('TF02', 1), 'mak/b-roll/_text/TF02/1/c.mp4', 10),
       clip('jo', textSection('TF01', 1), 'jo/b-roll/_text/TF01/1/d.mp4'),
       // a structured beat's b-roll never goes in a text video
       clip('mak', 'problem', 'mak/b-roll/problem/x.mp4')
@@ -83,8 +83,41 @@ describe('buildTextRecipes', () => {
     expect(textRecipeForFile(recipe)).not.toHaveProperty('track')
     expect(textRecipeForFile(recipe).music).toEqual({ path: '/UGC/_music/calm.mp3' })
   })
-  it('estimates a video\'s length from holds and reading time', () => {
-    expect(estimateTextSeconds([{ text: 'one two three', hold: 4 }, { text: 'a' }])).toBe(5.5)
+  it('times a video as Klip does: holds, reading time, CTAs, long lines split, frames at 60 fps', () => {
+    expect(estimateTextSeconds([{ text: 'one two three', hold: 4 }, { text: 'a' }])).toBe(5.6)
+    // 0.6 + 6 × 0.32 + 0.6 for a CTA = 3.12 s: 187 frames
+    expect(estimateTextSeconds([{ text: 'one two three four five six', role: 'cta' }])).toBe(187 / 60)
+    // a hold of 0 is reading time; 1.005 s rounds to 60 frames
+    expect(estimateTextSeconds([{ text: 'a', hold: 0 }, { text: 'b', hold: 1.005 }])).toBeCloseTo(2.6, 5)
+    // 59 characters: two screen lines, each timed on its own
+    const long = 'this line is much too long to fit on one screen line at all'
+    expect(screenLines({ text: long }).map(line => line.text)).toEqual(['this line is much too long to', 'fit on one screen line at all'])
+    expect(estimateTextSeconds([{ text: long }])).toBe(340 / 60)
+    // a hold is shared out between the pieces
+    expect(screenLines({ text: long, hold: 6 }).reduce((sum, line) => sum + line.hold!, 0)).toBeCloseTo(6, 5)
+  })
+  it('needs a song half a second longer than the video', () => {
+    // T01 runs 3.2 s: 3.5 s is too short, 3.8 s will do
+    const { recipes, missing } = buildTextRecipes(manifest({ text_tracks: { TF01: [song('calm', 3.5), song('upbeat', 3.8)], TF02: [song('short', 3.6)] } }))
+    expect(recipes.filter(recipe => recipe.format.code === 'TF01' && recipe.text.code === 'T01').map(recipe => recipe.track)).toEqual(['upbeat', 'upbeat'])
+    expect(missing).toContain('TF02: no song as long as T01 (about 4s)')
+  })
+  it('makes clips without a still cover the video, swapping a short one for a longer one', () => {
+    const build = (clips: ReturnType<typeof clip>[]) => buildTextRecipes(manifest({
+      plan: { ...manifest().plan, text: {
+        formats: [{ code: 'TF03', name: 'Two', shots: [{ description: 'a', kind: 'clip', position: 1 }, { description: 'b', kind: 'clip', position: 2 }] }],
+        texts: [{ code: 'T01', source: 'text', channel: null, lines: { mak: [{ text: 'Stop scrolling', role: 'hook' }, { text: 'Try this' }] } }]
+      } } as unknown as Manifest['plan'],
+      clips,
+      text_tracks: { TF03: [song('calm', 30)] }
+    }))
+    // 1 s and 1 s don't cover 3.2 s
+    const short = build([clip('mak', textSection('TF03', 1), 'a.mp4', 1), clip('mak', textSection('TF03', 2), 'b.mp4', 1)])
+    expect(short.recipes).toEqual([])
+    expect(short.missing).toContain('TF03 on mak: the clips are too short for T01 (about 4s)')
+    // a longer clip for shot 2 is swapped in
+    const swapped = build([clip('mak', textSection('TF03', 1), 'a.mp4', 1), clip('mak', textSection('TF03', 2), 'b.mp4', 1), clip('mak', textSection('TF03', 2), 'c.mp4', 5)])
+    expect(swapped.recipes.map(recipe => recipe.shots.map(shot => shot.path))).toEqual([['a.mp4', 'c.mp4']])
   })
 })
 

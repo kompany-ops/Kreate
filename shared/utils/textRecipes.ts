@@ -39,19 +39,61 @@ export interface TextRecipe {
   track?: string
 }
 
-/** Roughly how long a text video runs: each line's hold, or reading time (about 3 words a second, at least 1.5 s). */
-export function estimateTextSeconds(lines: TextLine[]): number {
-  return lines.reduce((total, line) => total + (line.hold ?? Math.max(1.5, line.text.split(/\s+/).filter(Boolean).length / 3 + 0.5)), 0)
+// How Klip times a text video (contract §7b Timing; Klip's packages/core/src/remotion/text-timing.ts),
+// copied exactly: a song or footage shorter than this fails the recipe in Klip.
+const KLIP_FPS = 60
+const READING = { base: 0.6, perWord: 0.32, min: 1.6, ctaExtra: 0.6 }
+const MAX_LINE_CHARS = 48
+/** Song durations from Kreate and Klip's probe can differ a little. */
+export const TEXT_SONG_MARGIN = 0.5
+const words = (text: string) => text.trim().split(/\s+/).filter(Boolean)
+
+/** A line over 48 characters as Klip shows it: split at word breaks into as few, as even pieces as fit; a hold is shared out by length. */
+export function screenLines(line: TextLine, max = MAX_LINE_CHARS): TextLine[] {
+  const all = words(line.text)
+  const text = all.join(' ')
+  if (text.length <= max) return [{ ...line, text }]
+  const pieces = Math.ceil(text.length / max)
+  const target = text.length / pieces
+  const out: string[][] = [[]]
+  let length = 0
+  for (const word of all) {
+    const current = out[out.length - 1]!
+    if (current.length && length + word.length / 2 > target * out.length && out.length < pieces) out.push([word])
+    else current.push(word)
+    length += word.length + 1
+  }
+  const parts = out.map(piece => piece.join(' '))
+  const total = parts.reduce((sum, part) => sum + part.length, 0)
+  return parts.map(part => ({ ...line, text: part, hold: line.hold === undefined ? undefined : (line.hold * part.length) / total }))
 }
+
+/**
+ * How long Klip makes a text video, in seconds: each screen line's hold (when over 0), or reading
+ * time (0.6 s plus 0.32 s a word, at least 1.6 s; a CTA 0.6 s more), each rounded to frames at 60 fps.
+ */
+export function estimateTextSeconds(lines: TextLine[]): number {
+  let frames = 0
+  for (const line of lines.flatMap(entry => screenLines(entry))) {
+    const reading = Math.max(READING.min, READING.base + words(line.text).length * READING.perWord) + (line.role === 'cta' ? READING.ctaExtra : 0)
+    const seconds = line.hold !== undefined && line.hold > 0 ? line.hold : reading
+    frames += Math.max(1, Math.round(seconds * KLIP_FPS))
+  }
+  return frames / KLIP_FPS
+}
+
+/** How much of a video a clip can cover in Klip: its length less one frame (unknown length: none). */
+const clipCover = (duration: number | null | undefined) => Math.max(0, (duration ?? 0) - 1 / KLIP_FPS)
 
 const shortHash = (text: string) => hash(text).toString(16).padStart(8, '0')
 
 /**
  * Every text recipe a Live manifest (19+) can make. For each channel, each text it shows and each
  * format: up to `broll_variations` versions with different footage (the format's shots filled from
- * that channel's clips and stills, least used first, no file twice in a video), each with one of the
- * format's songs long enough for it, rotating. A combination missing footage or a long-enough song
- * isn't made; `missing` says why.
+ * that channel's clips and stills, least used first, no file twice in a video, and with no still the
+ * clips long enough together to cover the video), each with one of the format's songs long enough
+ * for it (with a margin), rotating. Lengths are Klip's (`estimateTextSeconds`). A combination missing
+ * footage or a long-enough song isn't made; `missing` says why.
  */
 export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'plan' | 'clips' | 'text_stills' | 'text_tracks'>): { recipes: TextRecipe[], missing: string[] } {
   const plan = (manifest.plan as { text?: PlanText }).text
@@ -65,9 +107,30 @@ export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'pl
   for (const channel of channels) {
     // footage for each format shot on this channel, and how often each file has been used so far
     const used = new Map<string, number>()
+    const seconds = new Map<string, number>()
+    for (const clip of manifest.clips) if (clip.kind === 'broll' && clip.channel === channel) seconds.set(clip.file, clipCover(clip.duration))
     const footage = (formatCode: string, position: number, kind: 'clip' | 'still') => kind === 'still'
       ? [...(manifest.text_stills?.[channel]?.[`${formatCode}:${position}`] ?? [])]
       : [...new Set(manifest.clips.filter(clip => clip.kind === 'broll' && clip.channel === channel && clip.section === textSection(formatCode, position)).map(clip => clip.file))]
+    // clips too short together: swap a pick for a longer clip at its place (the biggest gain first)
+    // until they cover the video; false when they can't
+    const lengthen = (shots: TextRecipeShot[], format: { code: string, shots: { position: number }[] }, length: number) => {
+      const cover = () => shots.reduce((sum, shot) => sum + (seconds.get(shot.path) ?? 0), 0)
+      while (cover() < length) {
+        const inVideo = new Set(shots.map(shot => shot.path))
+        let best: { index: number, path: string, gain: number } | null = null
+        format.shots.forEach((shot, index) => {
+          for (const path of footage(format.code, shot.position, 'clip')) {
+            const gain = (seconds.get(path) ?? 0) - (seconds.get(shots[index]!.path) ?? 0)
+            if (!inVideo.has(path) && gain > (best?.gain ?? 0)) best = { index, path, gain }
+          }
+        })
+        if (!best) return false
+        const { index, path } = best as { index: number, path: string }
+        shots[index] = { ...shots[index]!, path }
+      }
+      return true
+    }
     const songTurn = new Map<string, number>()
 
     for (const text of plan.texts) {
@@ -77,11 +140,13 @@ export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'pl
       for (const format of plan.formats) {
         // a text plays only over its own format (text from before has none: every format)
         if (text.format && text.format !== format.code) continue
-        const songs = (manifest.text_tracks?.[format.code] ?? []).filter(track => track.duration >= length)
+        const songs = (manifest.text_tracks?.[format.code] ?? []).filter(track => track.duration >= length + TEXT_SONG_MARGIN)
         if (!songs.length) {
-          missing.add(`${format.code}: no song as long as ${text.code} (about ${Math.round(length)}s)`)
+          missing.add(`${format.code}: no song as long as ${text.code} (about ${Math.ceil(length + TEXT_SONG_MARGIN)}s)`)
           continue
         }
+        // a still covers any length; otherwise the clips together must (Klip: "not enough shot footage")
+        const anyStill = format.shots.some(shot => shot.kind === 'still')
         const seen = new Set<string>()
         for (let version = 0; version < variations; version++) {
           const inVideo = new Set<string>()
@@ -97,6 +162,10 @@ export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'pl
           }
           if (shots.length < format.shots.length) {
             if (!version) missing.add(`${format.code} on ${channel}: shot ${shots.length + 1} has no ${format.shots[shots.length]!.kind === 'still' ? 'photo' : 'clip'}`)
+            break
+          }
+          if (!anyStill && !lengthen(shots, format, length)) {
+            if (!version) missing.add(`${format.code} on ${channel}: the clips are too short for ${text.code} (about ${Math.ceil(length)}s)`)
             break
           }
           const signature = shots.map(shot => shot.path).join('|')
