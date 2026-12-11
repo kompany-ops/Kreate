@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ClipPatch } from '~/components/library/ClipEditor.vue'
 import type { Row } from '#shared/types/models'
 
 // B-roll libraries (spec "B-roll libraries"): b-roll that outlives its shoot. Each Live shoot's
@@ -82,7 +83,7 @@ const sectionOptions = computed(() => [...new Set([
   ...formats.value.flatMap(format => format.beats.map(beat => slugify(beat))),
   ...knownSections.value
 ].filter(Boolean))].sort((a, b) => a.localeCompare(b)))
-function saved(patch: Pick<Clip, 'description' | 'sections' | 'feature_ids'>) {
+function saved(patch: ClipPatch) {
   const row = rows.value.find(entry => entry.id === editing.value?.id)
   if (row) Object.assign(row, patch)
 }

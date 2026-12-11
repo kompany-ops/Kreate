@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ClipPatch } from '~/components/library/ClipEditor.vue'
 import type { Row } from '#shared/types/models'
 import type { ShotLibrary } from '~/composables/useShotLibrary'
 
@@ -14,7 +15,7 @@ const props = defineProps<{
 const { channels } = useRefData()
 const { isAdmin } = useAccess()
 const editing = ref<Row<'broll_library'> | null>(null)
-function edited(patch: Pick<Row<'broll_library'>, 'description' | 'sections' | 'feature_ids'>) {
+function edited(patch: ClipPatch) {
   if (editing.value) props.library.updateClip(editing.value.id, patch)
 }
 const picking = computed(() => props.library.picking.value)
