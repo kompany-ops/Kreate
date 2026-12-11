@@ -292,6 +292,8 @@ const shotSummary = (row: Row<'text_formats'>) => {
           <UFormField label="Songs" help="The songs that suit this format. Each video gets one, rotating through them, so pick a few that run longer than its videos.">
             <div class="space-y-2">
               <USelectMenu v-model="form.songs" :items="trackItems" value-key="value" multiple placeholder="Pick songs" class="w-full" />
+              <!-- the picked songs, in order: play one to review it -->
+              <LibrarySongList :ids="form.songs" :tracks="trackById" removable @remove="form.songs = form.songs.filter(id => id !== $event)" />
               <UButton label="Upload or find songs" icon="i-lucide-music" color="neutral" variant="outline" size="sm" @click="musicOpen = true" />
             </div>
           </UFormField>

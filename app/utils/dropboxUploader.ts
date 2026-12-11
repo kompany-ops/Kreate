@@ -213,6 +213,19 @@ export async function dropboxViewLink(path: string): Promise<string> {
   }
 }
 
+/**
+ * A direct link to a file (its full Dropbox path) that the browser can stream, such as a song to
+ * play in place. Dropbox keeps it working for about four hours.
+ */
+export async function dropboxStreamLink(path: string): Promise<string> {
+  const result = await withRetries(token => $fetch<{ link: string }>('https://api.dropboxapi.com/2/files/get_temporary_link', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: { path }
+  }))
+  return result.link
+}
+
 /** Create a folder (relative to the root); fine if it's already there. */
 export async function dropboxEnsureFolder(folder: string) {
   const { root } = await getAccess()

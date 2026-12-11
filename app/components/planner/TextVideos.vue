@@ -96,6 +96,8 @@ async function toggleSong(formatId: string, trackId: string, on: boolean) {
   if (await run(() => setShootTextFormatSongs(db, props.bundle, formatId, next))) emit('changed')
 }
 const songOn = (formatId: string, trackId: string) => !!text.value.formats.find(entry => entry.id === formatId)?.tracks.some(track => track.id === trackId)
+// songs play here to review them, one at a time (never in a new window)
+const player = useSongPlayer()
 
 // --- text ------------------------------------------------------------------------------------------
 const textsOn = (formatId: string) => text.value.texts.filter(entry => entry.format_id === formatId)
@@ -329,15 +331,24 @@ const recipeCount = computed(() => text.value.formats.reduce((sum, format) => su
               {{ format.code }} has no songs yet: add some in Library → Text videos → Formats.
             </p>
             <div v-else class="flex flex-wrap gap-x-4 gap-y-1">
-              <UCheckbox
-                v-for="track in format.all_tracks"
-                :key="track.id"
-                :model-value="songOn(format.id, track.id)"
-                :label="`${track.title} (${trackLength(track.duration)})`"
-                :disabled="!editable"
-                size="sm"
-                @update:model-value="toggleSong(format.id, track.id, !!$event)"
-              />
+              <div v-for="track in format.all_tracks" :key="track.id" class="flex items-center gap-1">
+                <UButton
+                  :icon="player.playing.value === track.id ? 'i-lucide-pause' : 'i-lucide-play'"
+                  :loading="player.loading.value === track.id"
+                  :color="player.playing.value === track.id ? 'primary' : 'neutral'"
+                  variant="ghost"
+                  size="xs"
+                  :aria-label="player.playing.value === track.id ? `Pause ${track.title}` : `Play ${track.title}`"
+                  @click="player.toggle(track)"
+                />
+                <UCheckbox
+                  :model-value="songOn(format.id, track.id)"
+                  :label="`${track.title} (${trackLength(track.duration)})`"
+                  :disabled="!editable"
+                  size="sm"
+                  @update:model-value="toggleSong(format.id, track.id, !!$event)"
+                />
+              </div>
             </div>
             <p v-if="format.all_tracks.length && !format.tracks.length" class="text-xs text-warning">
               Turn on at least one song.

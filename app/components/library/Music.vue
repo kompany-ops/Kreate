@@ -24,11 +24,8 @@ async function relative(path: string) {
   return path.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? path.slice(root.length + 1) : path
 }
 
-async function listen(row: Row<'music_tracks'>) {
-  await run(async () => {
-    window.open(await dropboxViewLink(`${await dropboxRoot()}/${row.path}`), '_blank', 'noopener')
-  })
-}
+// tracks play here, one at a time (never in a new window)
+const player = useSongPlayer()
 async function proof(row: Row<'music_tracks'>) {
   await run(async () => {
     const url = row.licence_proof_path ? await dropboxViewLink(`${await dropboxRoot()}/${row.licence_proof_path}`) : row.licence_url
@@ -189,7 +186,14 @@ async function importTrack(track: OpenverseTrack) {
 
     <div v-else class="divide-y divide-default rounded-lg border border-default">
       <div v-for="row in page" :key="row.id" class="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-elevated/50" @click="edit(row)">
-        <UButton icon="i-lucide-play" color="neutral" variant="soft" aria-label="Listen" @click.stop="listen(row)" />
+        <UButton
+          :icon="player.playing.value === row.id ? 'i-lucide-pause' : 'i-lucide-play'"
+          :loading="player.loading.value === row.id"
+          :color="player.playing.value === row.id ? 'primary' : 'neutral'"
+          variant="soft"
+          :aria-label="player.playing.value === row.id ? `Pause ${row.title}` : `Play ${row.title}`"
+          @click.stop="player.toggle(row)"
+        />
         <div class="min-w-0 flex-1">
           <p class="truncate font-medium text-highlighted">
             {{ row.title }}
