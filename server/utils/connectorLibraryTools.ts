@@ -24,8 +24,7 @@ const beatInput = z.object({
   beat: z.string().min(1).max(60).describe('The beat\'s name, e.g. problem, product, result (lowercase). A standalone format\'s first beat is always "hook" and its last "cta": they\'re added if you leave them out.'),
   guidance: z.string().max(1000).optional().describe('What to write in this beat'),
   example: z.string().max(1000).optional().describe('An example line'),
-  show: z.enum(SHOW_VALUES).optional().describe('face: filmed (the default; the shoot\'s treatments decide how it\'s shown: on camera, over b-roll, greenscreen…), screen (a text message, not filmed) or voice_note'),
-  broll: z.array(z.string().min(1).max(300)).max(20).optional().describe('Suggested b-roll shots for this beat')
+  show: z.enum(SHOW_VALUES).optional().describe('face: filmed (the default; the shoot\'s treatments decide how it\'s shown: on camera, over b-roll, greenscreen…), screen (a text message, not filmed) or voice_note')
 })
 type BeatInput = z.infer<typeof beatInput>
 
@@ -33,7 +32,7 @@ const formatInputs = {
   name: z.string().min(1).max(120).optional(),
   description: z.string().max(2000).nullable().optional().describe('What the format is (null clears)'),
   kind: z.enum(['modular', 'standalone']).optional().describe('modular: a Library hook + this VO + a Library CTA (the default). standalone: opens and closes itself with its own hook and cta beats.'),
-  beats: z.array(beatInput).min(1).max(20).optional().describe('Every beat, in order, replacing the current ones. A beat you name that the format already has keeps its guidance, example, show and b-roll unless you give new ones.'),
+  beats: z.array(beatInput).min(1).max(20).optional().describe('Every beat, in order, replacing the current ones. A beat you name that the format already has keeps its guidance, example and show unless you give new ones.'),
   target_seconds: z.number().int().min(1).max(600).nullable().optional().describe('How long a video in it should run'),
   source_url: z.string().url().max(500).nullable().optional().describe('Where the idea came from'),
   brand_id: z.string().uuid().nullable().optional().describe('Only for this brand\'s shoots (from list_brands); null makes it general')
@@ -59,7 +58,7 @@ export function registerLibraryTools(kit: LibraryToolKit) {
   // --- formats ------------------------------------------------------------------------------------
   server.registerTool('add_format', {
     title: 'Add format',
-    description: 'Add a format (a VO structure) to the Library: its beats in order, with what to write in each, an example line, how it\'s shown and suggested b-roll. Check get_library (kind formats) first so it isn\'t a duplicate. Follow the voice and script rules from get_workspace in the guidance and examples.',
+    description: 'Add a format (a VO structure) to the Library: its beats in order, with what to write in each, an example line and how it\'s shown. Check get_library (kind formats) first so it isn\'t a duplicate. Follow the voice and script rules from get_workspace in the guidance and examples.',
     inputSchema: z.object({
       code: z.string().regex(/^[Ff]\d{1,4}$/).optional().describe('Its code, e.g. F07. Leave out for the next free one.'),
       ...formatInputs,

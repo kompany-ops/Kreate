@@ -209,7 +209,8 @@ export const libraryChannels = (clip: Pick<LibraryClipLike, 'channel_id' | 'any_
 export interface LibraryTick {
   id: string
   shot_id: string
-  clip: LibraryClipLike & { edited_path: string, raw_path: string | null, duration: number | null }
+  /** where it came from (a shoot, or uploaded) and Klip's edit: View opens its raw file until it has one */
+  clip: LibraryClipLike & { edited_path: string, raw_path: string | null, duration: number | null, source_shoot_id?: string | null, edit_version?: string | null }
 }
 
 /**

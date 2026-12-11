@@ -57,11 +57,11 @@ function requireNotLive(bundle: LoadedShoot) {
 
 /** Formats on the plan: added by hand, plus every format the shoot's VOs use. */
 function planFormats(bundle: LoadedShoot) {
-  const formats = new Map(bundle.plannedFormats.map(format => [format.id, { id: format.id, code: format.code, name: format.name, kind: format.kind, beats: format.beats, beat_display: format.beat_display, beat_broll: format.beat_broll, planned: true }]))
+  const formats = new Map(bundle.plannedFormats.map(format => [format.id, { id: format.id, code: format.code, name: format.name, kind: format.kind, beats: format.beats, beat_display: format.beat_display, planned: true }]))
   for (const group of groupShotList(bundle.items).filter(entry => entry.kind === 'body')) {
     const format = group.items[0]!.format
     if (!format?.id || formats.has(format.id)) continue
-    formats.set(format.id, { id: format.id, code: format.code, name: format.name ?? format.code, kind: format.kind ?? 'modular', beats: format.beats, beat_display: format.beat_display ?? null, beat_broll: format.beat_broll, planned: false })
+    formats.set(format.id, { id: format.id, code: format.code, name: format.name ?? format.code, kind: format.kind ?? 'modular', beats: format.beats, beat_display: format.beat_display ?? null, planned: false })
   }
   return [...formats.values()].sort((a, b) => a.code.localeCompare(b.code))
 }
@@ -682,20 +682,19 @@ export function registerShootTools(kit: ShootToolKit) {
   function sectionOf(bundle: LoadedShoot, section: string, adding = false) {
     // b-roll is only ever a format beat's (Joe, 2026-12-02): "general" names older shots, never new ones
     if (same(section, 'general') && adding) throw new Error(`B-roll goes under a format's beat, never in "general": product shots there would fill gaps in any beat. Use one of ${bundle.shoot.code}'s formats (${planFormats(bundle).map(entry => entry.code).join(', ') || 'none yet'}); a format can have a beat for product shots.`)
-    if (same(section, 'general')) return { formatId: null as string | null, code: 'general', beats: null as string[] | null, suggestions: null as Record<string, { description: string }[]> | null }
+    if (same(section, 'general')) return { formatId: null as string | null, code: 'general', beats: null as string[] | null }
     const format = planFormats(bundle).find(entry => same(entry.code, section))
     if (!format) throw new Error(`${section.toUpperCase()} isn't on ${bundle.shoot.code}'s plan. Sections are its formats (${planFormats(bundle).map(entry => entry.code).join(', ') || 'none yet'}) and "general".`)
     return {
       formatId: format.id,
       code: format.code,
-      beats: brollBeats(format),
-      suggestions: parseBeatSuggestions(format.beat_broll)
+      beats: brollBeats(format)
     }
   }
 
   server.registerTool('add_broll', {
     title: 'Add b-roll',
-    description: 'Add b-roll shots to a shoot\'s b-roll list (shared by every channel): in a format\'s section, under one of its beats (b-roll only ever goes under a format\'s beat: there are no general product shots). A shot can be for one product feature: it then only goes under VOs about it. Or add the team\'s suggested shots for a section or beat. ' + BROLL_SHARING,
+    description: 'Add b-roll shots to a shoot\'s b-roll list (shared by every channel): in a format\'s section, under one of its beats (b-roll only ever goes under a format\'s beat: there are no general product shots). A shot can be for one product feature: it then only goes under VOs about it. ' + BROLL_SHARING,
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
@@ -703,32 +702,25 @@ export function registerShootTools(kit: ShootToolKit) {
         beat: z.string().max(60).optional().describe('The beat it goes under'),
         description: z.string().min(1).max(500).describe('What to film'),
         feature: z.string().max(120).optional().describe('The product feature it shows, by name (draft only)')
-      })).max(50).optional(),
-      suggested: z.array(z.object({
-        section: z.string().max(20).describe('A format code on the plan'),
-        beat: z.string().max(60).optional().describe('Only this beat\'s suggestions (default every beat)')
-      })).max(20).optional().describe('Add the suggested shots written on the format that aren\'t on the list yet'),
+      })).min(1).max(50),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ shoot: code, shots, suggested }: {
-    shoot: string, shots?: { section: string, beat?: string, description: string, feature?: string }[], suggested?: { section: string, beat?: string }[], organisation?: string
+  }, guarded(async ({ shoot: code, shots }: {
+    shoot: string, shots: { section: string, beat?: string, description: string, feature?: string }[], organisation?: string
   }, org, db) => {
     const bundle = await loadShoot(db, code)
     requireNotLive(bundle)
-    if (!shots?.length && !suggested?.length) return failure('Nothing to add: pass shots or suggested.')
     const features = list(await db.from('product_features').select('id, name').eq('product_id', bundle.shoot.product_id))
     let order = Math.max(0, ...bundle.broll.map(shot => shot.sort_order))
     const rows: { shoot_id: string, channel_id: null, format_id: string | null, beat: string, description: string, feature_id: string | null, sort_order: number }[] = []
-    const has = (formatId: string | null, beat: string, description: string) =>
-      [...bundle.broll, ...rows].some(shot => shot.format_id === formatId && shot.beat === beat && same(shot.description, description))
     const beatIn = (section: ReturnType<typeof sectionOf>, beat: string | undefined) => {
       if (!section.beats) return beat?.trim() || 'product'
       const name = section.beats.find(entry => same(entry, beat ?? ''))
       if (!name) throw new Error(`${section.code}'s beats shown over b-roll are ${section.beats.join(', ') || 'none'}${beat ? `, not "${beat}"` : ': say which'}.`)
       return name
     }
-    for (const shot of shots ?? []) {
+    for (const shot of shots) {
       const section = sectionOf(bundle, shot.section, true)
       const beat = beatIn(section, shot.beat)
       let featureId: string | null = null
@@ -738,24 +730,6 @@ export function registerShootTools(kit: ShootToolKit) {
       }
       rows.push({ shoot_id: bundle.shoot.id, channel_id: null, format_id: section.formatId, beat, description: shot.description.trim(), feature_id: featureId, sort_order: ++order })
     }
-    let general: { description: string }[] | null = null
-    for (const ask of suggested ?? []) {
-      const section = sectionOf(bundle, ask.section, true)
-      let lists: [string, { description: string }[]][]
-      if (section.suggestions) {
-        const beats = ask.beat ? [beatIn(section, ask.beat)] : section.beats!
-        lists = beats.map(beat => [beat, section.suggestions![beat] ?? []])
-      } else {
-        general ??= parseSuggestions(check(await db.from('settings').select('general_broll').limit(1).maybeSingle())?.general_broll)
-        lists = [['product', general]]
-      }
-      for (const [beat, list] of lists) {
-        for (const suggestion of list) {
-          if (!has(section.formatId, beat, suggestion.description)) rows.push({ shoot_id: bundle.shoot.id, channel_id: null, format_id: section.formatId, beat, description: suggestion.description, feature_id: null, sort_order: ++order })
-        }
-      }
-    }
-    if (!rows.length) return failure('Nothing new to add: those suggestions are already on the list (or there are none; they\'re written on the format\'s beats in Library → Formats, and in Settings → Defaults for general).')
     const added = list(await db.from('broll_shots').insert(rows).select('id, format_id, beat, description'))
     const codeOf = (formatId: string | null) => planFormats(bundle).find(format => format.id === formatId)?.code ?? 'general'
     return text({

@@ -6,7 +6,8 @@ import type { ShotLibrary } from '~/composables/useShotLibrary'
 // Library clips that fit a shot, best first, to tick instead of filming it again (useShotLibrary).
 // A search (description and beats) and filters (library, channel, same beat, ticked) narrow a long
 // list; they reset each time the picker opens for another shot. The team can fix a clip's tags here
-// (Edit), as in Library → B-roll.
+// (Edit), as in Library → B-roll. Ticking only chooses: the choice is added to the shot (and what was
+// unticked taken off) with the footer's button, and the shot lists its library clips in its section.
 const props = defineProps<{
   library: ShotLibrary
   /** library clips can be ticked until the shoot goes to editing (Klip is given them then) */
@@ -28,7 +29,10 @@ const source = ref<'all' | 'product' | 'general'>('all')
 const channel = ref('all')
 const sameBeat = ref(false)
 const tickedOnly = ref(false)
+// the clips chosen for the shot: what it has now, changed here, saved with "Add to the shot"
+const chosen = ref(new Set<string>())
 watch(() => picking.value?.id, () => {
+  chosen.value = new Set(picking.value ? props.library.tickedFor(picking.value).map(tick => tick.clip.id) : [])
   search.value = ''
   source.value = 'all'
   channel.value = 'all'
@@ -58,7 +62,7 @@ const visible = computed(() => matches.value.filter((match) => {
   if (channel.value === 'any' && !clip.any_channel) return false
   if (channel.value !== 'all' && channel.value !== 'any' && (clip.any_channel || clip.channel_id !== channel.value)) return false
   if (sameBeat.value && !match.sameSection) return false
-  if (tickedOnly.value && picking.value && !props.library.isTicked(picking.value, clip.id)) return false
+  if (tickedOnly.value && !chosen.value.has(clip.id)) return false
   const text = `${clip.description} ${clip.sections.join(' ')}`.toLowerCase()
   return words.value.every(word => text.includes(word))
 }))
@@ -68,6 +72,27 @@ const pageSize = 25
 const pageMatches = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 watch([search, source, channel, sameBeat, tickedOnly, () => picking.value?.id], () => { page.value = 1 })
 const filtered = computed(() => !!words.value.length || source.value !== 'all' || channel.value !== 'all' || sameBeat.value || tickedOnly.value)
+function choose(id: string, on: boolean) {
+  const next = new Set(chosen.value)
+  if (on) next.add(id)
+  else next.delete(id)
+  chosen.value = next
+}
+const onShot = computed(() => new Set(picking.value ? props.library.tickedFor(picking.value).map(tick => tick.clip.id) : []))
+const adding = computed(() => [...chosen.value].filter(id => !onShot.value.has(id)).length)
+const removing = computed(() => [...onShot.value].filter(id => !chosen.value.has(id)).length)
+const saveLabel = computed(() => adding.value && !removing.value
+  ? `Add ${adding.value} clip${adding.value === 1 ? '' : 's'} to the shot`
+  : removing.value && !adding.value ? `Take ${removing.value} off the shot` : 'Save')
+const saving = ref(false)
+async function save() {
+  const shot = picking.value
+  if (!shot) return
+  saving.value = true
+  const done = await props.library.setTicks(shot, [...chosen.value])
+  saving.value = false
+  if (done) props.library.picking.value = null
+}
 function clearFilters() {
   search.value = ''
   source.value = 'all'
@@ -81,7 +106,7 @@ function clearFilters() {
   <UModal v-model:open="open" :title="'From the library'" :description="picking?.description || 'This shot'" :ui="{ content: 'sm:max-w-2xl', title: 'truncate', description: 'line-clamp-2' }">
     <template #body>
       <p class="mb-3 text-xs text-muted">
-        Clips earlier shoots filmed that fit this shot, best first. Each one ticked fills it on the channel that filmed it (or every channel, for one marked for any channel), so they don't film it again.
+        Clips earlier shoots filmed that fit this shot, best first. Choose the ones to use, then add them: each fills the shot on the channel that filmed it (or every channel, for one marked for any channel), so they don't film it again.
       </p>
       <div v-if="picking && matches.length" class="mb-3 space-y-2">
         <UInput v-model="search" icon="i-lucide-search" placeholder="Search descriptions and beats" class="w-full" autofocus />
@@ -89,7 +114,7 @@ function clearFilters() {
           <USelect v-model="source" :items="sourceItems" size="sm" class="w-40" aria-label="Library" />
           <USelect v-if="channelItems.length > 2" v-model="channel" :items="channelItems" size="sm" class="w-40" aria-label="Channel" />
           <USwitch v-model="sameBeat" label="Same beat" size="sm" />
-          <USwitch v-model="tickedOnly" label="Ticked" size="sm" />
+          <USwitch v-model="tickedOnly" label="Chosen" size="sm" />
           <span class="ml-auto text-xs text-muted">
             {{ visible.length === matches.length ? `${matches.length} clip${matches.length === 1 ? '' : 's'}` : `${visible.length} of ${matches.length}` }}
           </span>
@@ -99,11 +124,11 @@ function clearFilters() {
       <ul v-if="picking" class="divide-y divide-default">
         <li v-for="match in pageMatches" :key="match.clip.id" class="flex items-start gap-3 py-2">
           <UCheckbox
-            :model-value="props.library.isTicked(picking, match.clip.id)"
+            :model-value="chosen.has(match.clip.id)"
             :disabled="!props.libraryOpen"
-            :aria-label="`Use ${match.clip.description || 'this clip'}`"
+            :aria-label="`Choose ${match.clip.description || 'this clip'}`"
             class="mt-0.5"
-            @update:model-value="props.library.setTicked(picking!, match.clip.id, !!$event)"
+            @update:model-value="choose(match.clip.id, !!$event)"
           />
           <div class="min-w-0 flex-1 space-y-1">
             <p class="text-sm text-highlighted">
@@ -132,6 +157,15 @@ function clearFilters() {
       <p v-if="!props.libraryOpen" class="mt-3 text-xs text-muted">
         The shoot has gone to editing, so its library clips are set.
       </p>
+    </template>
+    <template #footer>
+      <div class="flex w-full flex-wrap items-center justify-between gap-2">
+        <span class="text-xs text-muted">{{ chosen.size }} chosen</span>
+        <div class="flex gap-2">
+          <UButton label="Cancel" color="neutral" variant="ghost" @click="open = false" />
+          <UButton :label="saveLabel" icon="i-lucide-library" :loading="saving" :disabled="!props.libraryOpen || (!adding && !removing)" @click="save" />
+        </div>
+      </div>
     </template>
   </UModal>
   <LibraryClipEditor v-model:clip="editing" :known-sections="props.library.knownSections.value" @saved="edited" />

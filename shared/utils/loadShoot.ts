@@ -42,7 +42,6 @@ export interface PlannedFormat {
   beat_descriptions: Record<string, string> | null
   beat_examples: Record<string, string> | null
   /** beat -> suggested b-roll shots */
-  beat_broll: unknown
   /** modular or standalone */
   kind: string
   /** beat -> face or broll */
@@ -63,7 +62,7 @@ export type ItemRow = Row<'shoot_items'> & {
     source_url: string | null
     format: {
       id: string, code: string, name: string, description: string | null, cta_modes: string[], beats: string[]
-      beat_descriptions: Record<string, string> | null, beat_examples: Record<string, string> | null, beat_broll: unknown
+      beat_descriptions: Record<string, string> | null, beat_examples: Record<string, string> | null
       kind: string, beat_display: Record<string, string> | null, source_url: string | null
     } | null
   } | null
@@ -73,7 +72,7 @@ export type ItemRow = Row<'shoot_items'> & {
 export const ITEM_SELECT = `*,
   hook:hook_templates(filming_notes, source_url, shoot_id, product_id, hook_type:angles(name)),
   cta:cta_templates(source_url, shoot_id, product_id),
-  body:body_templates(cast_channel_id, hook_links:vo_hook_links(hook_template_id), cta_links:vo_cta_links(cta_template_id), title, feature:product_features(name, slug), person_id, source_url, format:formats(id, code, name, description, cta_modes, beats, beat_descriptions, beat_examples, beat_broll, kind, beat_display, source_url))`
+  body:body_templates(cast_channel_id, hook_links:vo_hook_links(hook_template_id), cta_links:vo_cta_links(cta_template_id), title, feature:product_features(name, slug), person_id, source_url, format:formats(id, code, name, description, cta_modes, beats, beat_descriptions, beat_examples, kind, beat_display, source_url))`
 
 function unwrap<T>(result: { data: T | null, error: { message: string } | null }): T {
   if (result.error) throw new Error(result.error.message)
@@ -127,7 +126,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     db.from('shoot_items').select(ITEM_SELECT).eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
     db.from('broll_shots').select('*, feature:product_features(slug, name)').eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
     db.from('person_channels').select('person_id, channel_id'),
-    db.from('shoot_formats').select('format:formats(id, code, name, description, beats, beat_descriptions, beat_examples, beat_broll, kind, beat_display, source_url)').eq('shoot_id', shoot.id),
+    db.from('shoot_formats').select('format:formats(id, code, name, description, beats, beat_descriptions, beat_examples, kind, beat_display, source_url)').eq('shoot_id', shoot.id),
     loadTreatmentRows(db),
     db.from('settings').select('channel_slots').limit(1).maybeSingle(),
     db.from('shoot_static_formats').select('format:static_formats(*)').eq('shoot_id', shoot.id),
@@ -135,7 +134,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     db.from('still_shots').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
     db.from('brand_kits').select('*').eq('brand_id', brand.id).maybeSingle(),
     db.from('product_features').select('id, slug, name').eq('product_id', product.id).order('sort_order'),
-    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration)').eq('shoot_id', shoot.id),
+    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration, source_shoot_id, edit_version)').eq('shoot_id', shoot.id),
     db.from('shoot_text_formats').select('shots, sort_order, skipped_track_ids, format:text_formats(id, code, name, description, tracks:text_format_tracks(sort_order, track:music_tracks(id, title, path, duration, archived)))').eq('shoot_id', shoot.id),
     db.from('shoot_texts').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at')
   ])

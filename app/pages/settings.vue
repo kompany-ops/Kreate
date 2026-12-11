@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { Row } from '#shared/types/models'
-import type { Json } from '#shared/types/database.types'
 
 const db = useDb()
 const run = useAction()
@@ -296,11 +295,6 @@ const defaults = reactive({
   productive_hours_per_day: 6,
   words_per_second: 2.5
 })
-/**
- * General product shots suggested on every shoot: no longer edited or used (2026-12-02, b-roll is
- * only a format beat's; product shots are suggested on a format's beat). Kept as saved.
- */
-const generalBroll = ref<BrollSuggestion[]>([])
 /** Presets for the sanity checks on clips submitted from the checklist. VO shares are shown as %. */
 const clipChecks = reactive({
   clip_aspect_width: DEFAULT_CLIP_RULES.aspectWidth,
@@ -325,7 +319,6 @@ watch(settings, (value) => {
     productive_hours_per_day: Number(value.productive_hours_per_day),
     words_per_second: Number(value.words_per_second)
   })
-  generalBroll.value = parseSuggestions(value.general_broll)
   const rules = clipRulesFrom(value)
   Object.assign(clipChecks, {
     clip_aspect_width: rules.aspectWidth,
@@ -396,7 +389,6 @@ async function saveDefaults() {
       ...defaults,
       default_submission_rate: defaults.default_submission_rate / 100,
       default_static_submission_rate: defaults.default_static_submission_rate / 100,
-      general_broll: parseSuggestions(generalBroll.value) as unknown as Json,
       ...clipChecks,
       vo_min_share: clipChecks.vo_min_share / 100,
       vo_max_share: clipChecks.vo_max_share / 100

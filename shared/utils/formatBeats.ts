@@ -1,4 +1,3 @@
-import { parseBeatSuggestions, parseSuggestions } from './broll'
 import type { BeatShow } from './shootsheet'
 import { DEFAULT_BEATS } from './shootsheet'
 
@@ -8,7 +7,6 @@ export interface FormatBeatInput {
   guidance?: string
   example?: string
   show?: BeatShow
-  broll?: string[]
 }
 
 /** The beat columns of a format as stored. */
@@ -18,7 +16,6 @@ export interface FormatBeatRow {
   beat_descriptions: unknown
   beat_examples: unknown
   beat_display: unknown
-  beat_broll: unknown
 }
 
 const HOOK = 'hook'
@@ -29,7 +26,7 @@ const asMap = <T>(value: unknown): Record<string, T> =>
 /**
  * The beat columns a format saves, as the format editor writes them: beats lowercase and unique;
  * a standalone format opens with "hook" and closes with "cta" (never over b-roll) and has a beat
- * between; guidance, examples and b-roll only for beats it has; how every beat is shown written out
+ * between; guidance and examples only for beats it has; how every beat is shown written out
  * in full. `beats` replaces the beats (each keeping what `current` had for it unless given anew);
  * left out, the current beats stay (switching class adds or drops the hook and cta).
  */
@@ -46,8 +43,7 @@ export function formatBeatColumns(kind: 'modular' | 'standalone', beats: FormatB
   const was = {
     descriptions: asMap<string>(current?.beat_descriptions),
     examples: asMap<string>(current?.beat_examples),
-    display: asMap<BeatShow>(current?.beat_display),
-    broll: parseBeatSuggestions(current?.beat_broll)
+    display: asMap<BeatShow>(current?.beat_display)
   }
   // footage-agnostic: a filmed beat is face (the shoot's treatments decide how it's shown)
   const show = (name: string): BeatShow => {
@@ -60,12 +56,6 @@ export function formatBeatColumns(kind: 'modular' | 'standalone', beats: FormatB
     beats: names,
     beat_descriptions: Object.fromEntries(names.map(name => [name, pick(name, 'guidance', was.descriptions)]).filter(([, value]) => value)),
     beat_examples: Object.fromEntries(names.map(name => [name, pick(name, 'example', was.examples)]).filter(([, value]) => value)),
-    beat_display: Object.fromEntries(names.map(name => [name, show(name)])) as Record<string, BeatShow>,
-    beat_broll: Object.fromEntries(names
-      .map((name) => {
-        const asked = given.get(name)?.broll
-        return [name, asked ? parseSuggestions(asked.map(description => ({ description }))) : was.broll[name] ?? []] as const
-      })
-      .filter(([, shots]) => shots.length))
+    beat_display: Object.fromEntries(names.map(name => [name, show(name)])) as Record<string, BeatShow>
   }
 }

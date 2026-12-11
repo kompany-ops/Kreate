@@ -49,8 +49,26 @@ export function useShotLibrary(options: {
       options.changed()
     })
   }
+  /**
+   * The picker's choice for a shot, saved in one go: clips chosen and not on it yet are added, clips
+   * on it and no longer chosen come off. Returns how many were added and removed.
+   */
+  async function setTicks(shot: Row<'broll_shots'>, clipIds: string[]) {
+    const now = new Set(tickedFor(shot).map(tick => tick.clip.id))
+    const wanted = new Set(clipIds)
+    const adding = [...wanted].filter(id => !now.has(id))
+    const removing = [...now].filter(id => !wanted.has(id))
+    if (!adding.length && !removing.length) return { added: 0, removed: 0 }
+    const ok = await run(async () => {
+      if (adding.length) must(await db.from('shoot_library_broll').insert(adding.map(id => ({ shoot_id: options.shootId(), shot_id: shot.id, library_clip_id: id }))))
+      if (removing.length) must(await db.from('shoot_library_broll').delete().eq('shot_id', shot.id).in('library_clip_id', removing))
+      options.changed()
+    })
+    return ok ? { added: adding.length, removed: removing.length } : null
+  }
   const viewing = ref<string | null>(null)
-  async function viewClip(clip: Row<'broll_library'>) {
+  type Viewable = Pick<Row<'broll_library'>, 'id' | 'edited_path' | 'raw_path'> & { source_shoot_id?: string | null, edit_version?: string | null }
+  async function viewClip(clip: Viewable) {
     viewing.value = clip.id
     try {
       const root = await dropboxRoot()
@@ -75,6 +93,6 @@ export function useShotLibrary(options: {
   }
   /** beats already used in the library, offered when editing a clip */
   const knownSections = computed(() => [...new Set(clips.value.flatMap(clip => clip.sections))])
-  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, setTicked, viewing, viewClip, updateClip, knownSections }
+  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, setTicked, setTicks, viewing, viewClip, updateClip, knownSections }
 }
 export type ShotLibrary = ReturnType<typeof useShotLibrary>

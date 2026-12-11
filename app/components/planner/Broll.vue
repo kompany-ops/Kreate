@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AccordionItem, DropdownMenuItem } from '@nuxt/ui'
+import type { AccordionItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { BrollShot } from '#shared/utils/loadShoot'
 import type { LibraryTick } from '#shared/utils/brollLibrary'
@@ -20,8 +20,6 @@ export interface BrollFormat {
   description: string | null
   beats: string[]
   beat_descriptions: Record<string, string> | null
-  /** beat -> suggested b-roll shots, written on the format */
-  beat_broll: unknown
   /** modular or standalone, and beat -> face or broll: beats shown face to camera need no b-roll */
   kind?: string
   beat_display?: Record<string, string> | null
@@ -68,8 +66,6 @@ export interface BrollSection extends AccordionItem {
   formatId: string | null
   beats: string[]
   beatDescriptions: Record<string, string>
-  /** beat -> suggested shots (from the format, or Settings for general product shots) */
-  suggestions: Record<string, BrollSuggestion[]>
 }
 
 const formatIds = computed(() => props.formats.map(format => format.id))
@@ -90,8 +86,7 @@ const sections = computed<BrollSection[]>(() => {
       formatId: format.id as string | null,
       // the filmed VO beats: b-roll goes under them when a treatment plays it
       beats: brollBeats(format),
-      beatDescriptions: format.beat_descriptions ?? {},
-      suggestions: parseBeatSuggestions(format.beat_broll)
+      beatDescriptions: format.beat_descriptions ?? {}
     })),
     ...(strayBeats.length
       ? [{
@@ -100,8 +95,7 @@ const sections = computed<BrollSection[]>(() => {
           description: 'In a format no VO on this shoot uses any more: remove them, or add a VO in their format again.',
           formatId: null,
           beats: strayBeats,
-          beatDescriptions: {},
-          suggestions: {}
+          beatDescriptions: {}
         }]
       : [])
   ]
@@ -115,75 +109,21 @@ const sectionShots = (section: BrollSection) => section.beats.flatMap(beat => sh
 const count = (shots: Row<'broll_shots'>[]) => shots.filter(shot => shot.status !== 'skipped').length
 const totalShots = computed(() => count(props.shots.filter(shot => !shot.text_format_id)))
 
-/** Suggestions are written by the team, on each format's beats. */
-const presetsFor = (section: BrollSection, beat: string) => section.suggestions[beat] ?? []
-/** Suggestions for a beat that haven't been added yet. */
-const suggestionsFor = (section: BrollSection, beat: string) => {
-  const existing = shotsFor(section, beat).map(shot => shot.description)
-  return presetsFor(section, beat).filter(preset => !existing.includes(preset.description))
-}
-
 const nextOrder = () => Math.max(0, ...props.shots.map(shot => shot.sort_order)) + 1
 
-async function add(section: BrollSection, beat: string, preset?: BrollSuggestion) {
+/** A new shot under a format's beat, described in place (b-roll is written on the shoot, Joe 2026-12-11). */
+async function add(section: BrollSection, beat: string) {
   await run(async () => {
     must(await db.from('broll_shots').insert({
       shoot_id: props.shootId,
       channel_id: null,
       format_id: section.formatId,
       beat,
-      description: preset?.description ?? '',
+      description: '',
       sort_order: nextOrder()
     }))
     emit('changed')
   })
-}
-
-/** Suggestions not yet added, across every beat of a section. */
-const sectionSuggestions = (section: BrollSection) =>
-  section.beats.flatMap(beat => suggestionsFor(section, beat).map(suggestion => ({ beat, ...suggestion })))
-
-async function addSectionSuggestions(section: BrollSection) {
-  const missing = sectionSuggestions(section)
-  if (!missing.length) return
-  const start = nextOrder()
-  await run(async () => {
-    must(await db.from('broll_shots').insert(missing.map((suggestion, index) => ({
-      shoot_id: props.shootId,
-      channel_id: null,
-      format_id: section.formatId,
-      beat: suggestion.beat,
-      description: suggestion.description,
-      sort_order: start + index
-    }))))
-    emit('changed')
-  }, `Added ${missing.length} suggested shot${missing.length === 1 ? '' : 's'}`)
-}
-
-async function addPresets(section: BrollSection, beat: string) {
-  const missing = suggestionsFor(section, beat)
-  if (!missing.length) return
-  const start = nextOrder()
-  await run(async () => {
-    must(await db.from('broll_shots').insert(missing.map((preset, index) => ({
-      shoot_id: props.shootId,
-      channel_id: null,
-      format_id: section.formatId,
-      beat,
-      description: preset.description,
-      sort_order: start + index
-    }))))
-    emit('changed')
-  })
-}
-
-/** A beat's Suggested dropdown: every suggestion not added yet, and all of them at once. */
-function suggestionMenu(section: BrollSection, beat: string): DropdownMenuItem[][] {
-  const missing = suggestionsFor(section, beat)
-  return [
-    missing.map(suggestion => ({ label: suggestion.description, icon: 'i-lucide-plus', onSelect: () => add(section, beat, suggestion) })),
-    ...(missing.length > 1 ? [[{ label: `Add all ${missing.length}`, icon: 'i-lucide-wand', onSelect: () => addPresets(section, beat) }]] : [])
-  ]
 }
 
 // --- from the libraries (useShotLibrary) -----------------------------------------------------
@@ -253,23 +193,6 @@ async function remove(shot: Row<'broll_shots'>) {
 
       <template #content="{ item }">
         <fieldset :disabled="props.locked" class="m-0 min-w-0 border-0 p-0">
-        <!-- the whole section's suggestions in one go -->
-        <div
-          v-if="sectionSuggestions(item as BrollSection).length"
-          class="flex flex-wrap items-center justify-between gap-2 border-b border-default bg-elevated/20 px-4 py-2"
-        >
-          <span class="text-xs text-muted">
-            {{ sectionSuggestions(item as BrollSection).length }} suggested shot{{ sectionSuggestions(item as BrollSection).length === 1 ? '' : 's' }} not added yet
-          </span>
-          <UButton
-            :label="`Add all suggestions${(item as BrollSection).formatId ? ` for ${(item as BrollSection).label.split(' · ')[0]}` : ''}`"
-            icon="i-lucide-wand"
-            size="xs"
-            color="neutral"
-            variant="subtle"
-            @click="addSectionSuggestions(item as BrollSection)"
-          />
-        </div>
         <div
           v-for="beat in (item as BrollSection).beats"
           :key="beat"
@@ -288,32 +211,13 @@ async function remove(shot: Row<'broll_shots'>) {
               </template>
             </UPopover>
             <div class="ml-auto flex gap-1">
-              <!-- the beat's suggested shots, one tap each (or all at once), in a dropdown -->
-              <UDropdownMenu
-                v-if="suggestionsFor(item as BrollSection, beat).length"
-                :items="suggestionMenu(item as BrollSection, beat)"
-                :content="{ align: 'end' }"
-                :ui="{ content: 'max-w-sm', itemLabel: 'whitespace-normal' }"
-              >
-                <UButton
-                  :label="`Suggested (${suggestionsFor(item as BrollSection, beat).length})`"
-                  icon="i-lucide-wand"
-                  trailing-icon="i-lucide-chevron-down"
-                  size="xs"
-                  color="neutral"
-                  variant="ghost"
-                />
-              </UDropdownMenu>
-              <UButton v-if="(item as BrollSection).formatId" label="Custom shot" icon="i-lucide-plus" size="xs" color="neutral" variant="subtle" @click="add(item as BrollSection, beat)" />
+              <UButton v-if="(item as BrollSection).formatId && !props.locked" label="Add shot" icon="i-lucide-plus" size="xs" color="neutral" variant="subtle" @click="add(item as BrollSection, beat)" />
             </div>
           </div>
 
-          <p v-if="!presetsFor(item as BrollSection, beat).length" class="mb-2 text-xs text-dimmed">
-            No suggested shots yet. Add them {{ (item as BrollSection).formatId ? 'to this beat on the format in Library → Formats' : 'in Settings → Defaults' }}.
-          </p>
-
           <div class="space-y-1.5">
-            <div v-for="shot in shotsFor(item as BrollSection, beat)" :key="shot.id" class="flex flex-wrap items-center gap-2">
+            <div v-for="shot in shotsFor(item as BrollSection, beat)" :key="shot.id" class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
               <UInput
                 :model-value="shot.description"
                 placeholder="Describe the shot"
@@ -385,6 +289,9 @@ async function remove(shot: Row<'broll_shots'>) {
                 aria-label="Remove shot"
                 @click="remove(shot)"
               />
+            </div>
+            <!-- the library clips added to it from the picker -->
+            <PlannerShotLibraryClips :shot="shot" :library="library" :library-open="props.libraryOpen && !props.locked" />
             </div>
             <p v-if="!shotsFor(item as BrollSection, beat).length" class="text-xs text-dimmed">
               No shots yet.

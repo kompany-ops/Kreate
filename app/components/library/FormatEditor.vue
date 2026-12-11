@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { BeatShow } from '#shared/utils/shootsheet'
 import type { Row } from '#shared/types/models'
-import type { Json } from '#shared/types/database.types'
 
 // Slide-over editor for a format. Open it with `edit(row)`, or `edit()` for a new one.
 // Modular formats are a VO between a Library hook and CTA. Standalone formats open and close
@@ -27,7 +26,6 @@ const form = reactive({
   beat_descriptions: {} as Record<string, string>,
   beat_examples: {} as Record<string, string>,
   beat_display: {} as Record<string, BeatShow>,
-  beat_broll: {} as Record<string, BrollSuggestion[]>,
   target_seconds: undefined as number | undefined,
   source_url: ''
 })
@@ -49,7 +47,6 @@ function edit(row?: Row<'formats'>, duplicate = false) {
     beat_descriptions: { ...((row?.beat_descriptions ?? {}) as Record<string, string>) },
     beat_examples: { ...((row?.beat_examples ?? {}) as Record<string, string>) },
     beat_display: { ...((row?.beat_display ?? {}) as Record<string, BeatShow>) },
-    beat_broll: parseBeatSuggestions(row?.beat_broll),
     target_seconds: row?.target_seconds ?? undefined,
     source_url: row?.source_url ?? ''
   })
@@ -116,10 +113,6 @@ async function save() {
         .filter(([beat, text]) => beat && text)),
       // how every beat is shown, written out in full so it doesn't depend on defaults later
       beat_display: Object.fromEntries(form.beats.map(beat => [beat.trim().toLowerCase(), showOf(beat)])),
-      // suggested b-roll per beat, for the beats the format still has
-      beat_broll: Object.fromEntries(form.beats
-        .map(beat => [beat.trim().toLowerCase(), parseSuggestions(form.beat_broll[beat])] as const)
-        .filter(([beat, shots]) => beat && shots.length)) as unknown as Json,
       target_seconds: form.target_seconds || null,
       source_url: normalizeUrl(form.source_url)
     }
@@ -194,13 +187,6 @@ async function save() {
                 icon="i-lucide-quote"
                 :placeholder="`An example ${beat} line`"
                 class="w-full"
-              />
-              <p class="text-xs font-medium text-muted">
-                Suggested b-roll
-              </p>
-              <BrollSuggestionsEditor
-                :model-value="form.beat_broll[beat] ?? []"
-                @update:model-value="form.beat_broll[beat] = $event"
               />
             </div>
           </div>

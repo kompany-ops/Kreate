@@ -98,7 +98,6 @@ export interface BundleItem {
     /** beat -> an example line */
     beat_examples?: Record<string, string> | null
     /** beat -> suggested b-roll shots */
-    beat_broll?: unknown
     /** modular (Library hook + VO + CTA) or standalone (its first beat is the hook, its last the CTA) */
     kind?: string
     /** beat -> face (the speaker on camera) or broll (their voice over b-roll) */

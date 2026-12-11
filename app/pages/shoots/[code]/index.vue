@@ -534,7 +534,6 @@ const shootFormats = computed<BrollFormat[]>(() => {
       description: format.description ?? null,
       beats: format.beats,
       beat_descriptions: format.beat_descriptions ?? null,
-      beat_broll: format.beat_broll ?? null,
       kind: format.kind,
       beat_display: format.beat_display ?? null,
       usedBy: [],

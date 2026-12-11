@@ -926,7 +926,6 @@ export type Database = {
       formats: {
         Row: {
           archived: boolean
-          beat_broll: Json
           beat_descriptions: Json
           beat_display: Json
           beat_examples: Json
@@ -949,7 +948,6 @@ export type Database = {
         }
         Insert: {
           archived?: boolean
-          beat_broll?: Json
           beat_descriptions?: Json
           beat_display?: Json
           beat_examples?: Json
@@ -972,7 +970,6 @@ export type Database = {
         }
         Update: {
           archived?: boolean
-          beat_broll?: Json
           beat_descriptions?: Json
           beat_display?: Json
           beat_examples?: Json
@@ -1901,7 +1898,6 @@ export type Database = {
           created_by: string | null
           default_submission_rate: number
           default_static_submission_rate: number
-          general_broll: Json
           id: string
           minutes_per_cta_sync: number
           minutes_per_cta_vo: number
@@ -1930,7 +1926,6 @@ export type Database = {
           created_by?: string | null
           default_submission_rate?: number
           default_static_submission_rate?: number
-          general_broll?: Json
           id?: string
           minutes_per_cta_sync?: number
           minutes_per_cta_vo?: number
@@ -1959,7 +1954,6 @@ export type Database = {
           created_by?: string | null
           default_submission_rate?: number
           default_static_submission_rate?: number
-          general_broll?: Json
           id?: string
           minutes_per_cta_sync?: number
           minutes_per_cta_vo?: number
