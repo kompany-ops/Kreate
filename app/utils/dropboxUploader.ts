@@ -56,7 +56,9 @@ async function withRetries<T>(run: (token: string) => Promise<T>): Promise<T> {
     try {
       return await run(accessToken)
     } catch (error) {
-      const status = error instanceof DropboxError ? error.status : 0
+      // $fetch's errors carry the status too: a 409 (not found, conflict) is an answer, not a hiccup to retry
+      const fetched = error as { status?: number, statusCode?: number }
+      const status = error instanceof DropboxError ? error.status : fetched.status ?? fetched.statusCode ?? 0
       if (status === 401 && !renewed) {
         renewed = true
         await getAccess(true)
@@ -143,10 +145,10 @@ export const dropboxUploader: ClipUploader = {
 // (edited/_klip.json, docs/contract.md).
 
 /** Every file under a folder (relative to the root), as paths relative to it, with sizes; none if it isn't there. */
-export async function dropboxListFiles(folder: string): Promise<{ path: string, size: number }[]> {
+export async function dropboxListFiles(folder: string): Promise<{ path: string, size: number, contentHash: string | null }[]> {
   const { root } = await getAccess()
   const full = `${root}/${folder}`
-  type Page = { entries: { '.tag': string, path_display: string, size?: number }[], cursor: string, has_more: boolean }
+  type Page = { entries: { '.tag': string, path_display: string, size?: number, content_hash?: string }[], cursor: string, has_more: boolean }
   const call = (route: string, body: object) => withRetries(token => $fetch<Page>(`https://api.dropboxapi.com/2/files/${route}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
@@ -160,11 +162,11 @@ export async function dropboxListFiles(folder: string): Promise<{ path: string, 
     throw error
   }
   const prefix = `${full.toLowerCase()}/`
-  const files: { path: string, size: number }[] = []
+  const files: { path: string, size: number, contentHash: string | null }[] = []
   for (;;) {
     for (const entry of page.entries) {
       if (entry['.tag'] === 'file' && entry.path_display.toLowerCase().startsWith(prefix)) {
-        files.push({ path: entry.path_display.slice(prefix.length), size: entry.size ?? 0 })
+        files.push({ path: entry.path_display.slice(prefix.length), size: entry.size ?? 0, contentHash: entry.content_hash ?? null })
       }
     }
     if (!page.has_more) break

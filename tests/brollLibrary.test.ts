@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Manifest } from '../shared/utils/manifest'
 import type { LibraryTick } from '../shared/utils/brollLibrary'
-import { GENERAL_BROLL_LIBRARY, descriptionLikeness, libraryCoveredChannels, libraryEntries, libraryFits, libraryMatches } from '../shared/utils/brollLibrary'
+import { GENERAL_BROLL_LIBRARY, beatsFromFolders, descriptionFromPath, descriptionLikeness, libraryCoveredChannels, libraryEntries, libraryFits, libraryMatches } from '../shared/utils/brollLibrary'
 import { slugify } from '../shared/utils/slots'
 
 const shoot = {
@@ -43,6 +43,44 @@ describe('libraryEntries', () => {
     expect(couch).toMatchObject({ product_id: null, product_visible: false, edited_path: `${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_2.mp4` })
     // dropped in by hand: no shot, so it shows the product
     expect(loose).toMatchObject({ product_id: 'p1', product_visible: true, source_shot_id: null })
+  })
+
+  it('brings earlier shoots into the general library, generic, with their beats', () => {
+    const manifest = { clips: [
+      clip('IMG_1', 'hood'),
+      { ...clip('IMG_1', 'coffee', 'how', 'pockets'), file: 'wellbymak/b-roll/why/IMG_1.mp4' }
+    ] } as unknown as Pick<Manifest, 'clips'>
+    const [hood] = libraryEntries(shoot, manifest, 'popflex/cloud-hoodie/shoots/S008', { general: true, generic: true })
+    expect(hood).toMatchObject({
+      product_id: null, product_visible: true, sections: ['why', 'how'], feature_ids: [],
+      edited_path: `${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_1.mp4`, raw_path: `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_IMG_1.mov`
+    })
+  })
+})
+
+describe('library names', () => {
+  it('give two files with one name on a channel their folder too, raw and edited alike', () => {
+    const manifest = { clips: [clip('IMG_9', 'hood', 'why'), clip('IMG_9', 'coffee', 'how'), clip('IMG_8', 'couch', 'why')] } as unknown as Pick<Manifest, 'clips'>
+    const entries = libraryEntries(shoot, manifest, 'popflex/cloud-hoodie/shoots/S008', { general: true })
+    expect(entries.map(entry => [entry.edited_path, entry.raw_path])).toEqual([
+      [`${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_why_IMG_9.mp4`, `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_why_IMG_9.mov`],
+      [`${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_how_IMG_9.mp4`, `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_how_IMG_9.mov`],
+      [`${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_8.mp4`, `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_IMG_8.mov`]
+    ])
+  })
+})
+
+describe('footage from before Kreate', () => {
+  it('takes its beats from folders named after them', () => {
+    const beats = ['Problem', 'Solution', 'Product']
+    expect(beatsFromFolders('June/Problem/IMG_1.mov', beats, slugify)).toEqual(['problem'])
+    expect(beatsFromFolders('june/problem-shots/solution/IMG_1.mov', beats, slugify)).toEqual(['problem', 'solution'])
+    // the file's own name doesn't count
+    expect(beatsFromFolders('june/problem.mov', beats, slugify)).toEqual([])
+  })
+  it('describes a clip by its folders and name, to retag later', () => {
+    expect(descriptionFromPath('2025/june_shoot/dog-scratching_ear.mov')).toBe('2025 / june shoot: dog scratching ear')
+    expect(descriptionFromPath('IMG_0042.MOV')).toBe('IMG 0042')
   })
 })
 

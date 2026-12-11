@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { ShotLibrary } from '~/composables/useShotLibrary'
 
-// Library clips that fit a shot, to tick instead of filming it again (useShotLibrary).
+// Library clips that fit a shot, best first, to tick instead of filming it again (useShotLibrary).
+// A search (description and beats) and filters (library, channel, same beat, ticked) narrow a long
+// list; they reset each time the picker opens for another shot.
 const props = defineProps<{
   library: ShotLibrary
   /** library clips can be ticked until the shoot goes to editing (Klip is given them then) */
@@ -11,13 +13,80 @@ const { channels } = useRefData()
 const picking = computed(() => props.library.picking.value)
 const open = computed({ get: () => !!picking.value, set: (value: boolean) => { if (!value) props.library.picking.value = null } })
 const channelNameOf = (id: string | null) => channels.value.find(entry => entry.id === id)?.name ?? null
+
+// --- search and filters ------------------------------------------------------------------------
+const search = ref('')
+const source = ref<'all' | 'product' | 'general'>('all')
+const channel = ref('all')
+const sameBeat = ref(false)
+const tickedOnly = ref(false)
+watch(() => picking.value?.id, () => {
+  search.value = ''
+  source.value = 'all'
+  channel.value = 'all'
+  sameBeat.value = false
+  tickedOnly.value = false
+})
+
+const matches = computed(() => picking.value ? props.library.matchesFor(picking.value) : [])
+const sourceItems = [
+  { label: 'Every library', value: 'all' },
+  { label: 'This product', value: 'product' },
+  { label: 'General', value: 'general' }
+]
+const channelItems = computed(() => {
+  const ids = [...new Set(matches.value.filter(match => !match.clip.any_channel).map(match => match.clip.channel_id).filter((id): id is string => !!id))]
+  return [
+    { label: 'Every channel', value: 'all' },
+    ...(matches.value.some(match => match.clip.any_channel) ? [{ label: 'Any channel', value: 'any' }] : []),
+    ...ids.map(id => ({ label: channelNameOf(id) ?? 'A channel', value: id }))
+  ]
+})
+const words = computed(() => search.value.toLowerCase().split(/\s+/).filter(Boolean))
+const visible = computed(() => matches.value.filter((match) => {
+  const clip = match.clip
+  if (source.value === 'product' && !clip.product_id) return false
+  if (source.value === 'general' && clip.product_id) return false
+  if (channel.value === 'any' && !clip.any_channel) return false
+  if (channel.value !== 'all' && channel.value !== 'any' && (clip.any_channel || clip.channel_id !== channel.value)) return false
+  if (sameBeat.value && !match.sameSection) return false
+  if (tickedOnly.value && picking.value && !props.library.isTicked(picking.value, clip.id)) return false
+  const text = `${clip.description} ${clip.sections.join(' ')}`.toLowerCase()
+  return words.value.every(word => text.includes(word))
+}))
+// a page at a time, as Library → B-roll lists them
+const page = ref(1)
+const pageSize = 25
+const pageMatches = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+watch([search, source, channel, sameBeat, tickedOnly, () => picking.value?.id], () => { page.value = 1 })
+const filtered = computed(() => !!words.value.length || source.value !== 'all' || channel.value !== 'all' || sameBeat.value || tickedOnly.value)
+function clearFilters() {
+  search.value = ''
+  source.value = 'all'
+  channel.value = 'all'
+  sameBeat.value = false
+  tickedOnly.value = false
+}
 </script>
 
 <template>
   <UModal v-model:open="open" :title="picking ? `From the library: ${picking.description || 'this shot'}` : 'From the library'" description="Clips earlier shoots filmed that fit this shot, best first. Each one ticked fills it on the channel that filmed it (or every channel, for one marked for any channel), so those channels don't film it again." :ui="{ content: 'sm:max-w-2xl' }">
     <template #body>
+      <div v-if="picking && matches.length" class="mb-3 space-y-2">
+        <UInput v-model="search" icon="i-lucide-search" placeholder="Search descriptions and beats" class="w-full" autofocus />
+        <div class="flex flex-wrap items-center gap-2">
+          <USelect v-model="source" :items="sourceItems" size="sm" class="w-40" aria-label="Library" />
+          <USelect v-if="channelItems.length > 2" v-model="channel" :items="channelItems" size="sm" class="w-40" aria-label="Channel" />
+          <USwitch v-model="sameBeat" label="Same beat" size="sm" />
+          <USwitch v-model="tickedOnly" label="Ticked" size="sm" />
+          <span class="ml-auto text-xs text-muted">
+            {{ visible.length === matches.length ? `${matches.length} clip${matches.length === 1 ? '' : 's'}` : `${visible.length} of ${matches.length}` }}
+          </span>
+        </div>
+      </div>
+
       <ul v-if="picking" class="divide-y divide-default">
-        <li v-for="match in props.library.matchesFor(picking)" :key="match.clip.id" class="flex items-start gap-3 py-2">
+        <li v-for="match in pageMatches" :key="match.clip.id" class="flex items-start gap-3 py-2">
           <UCheckbox
             :model-value="props.library.isTicked(picking, match.clip.id)"
             :disabled="!props.libraryOpen"
@@ -40,8 +109,13 @@ const channelNameOf = (id: string | null) => channels.value.find(entry => entry.
           <UButton icon="i-lucide-play" size="xs" color="neutral" variant="ghost" aria-label="View in Dropbox" :loading="props.library.viewing.value === match.clip.id" @click="props.library.viewClip(match.clip)" />
         </li>
       </ul>
-      <p v-if="picking && !props.library.matchesFor(picking).length" class="text-sm text-muted">
+      <ListPager v-if="picking" v-model:page="page" :total="visible.length" :page-size="pageSize" class="mt-2" />
+      <p v-if="picking && !matches.length" class="text-sm text-muted">
         Nothing in the library fits this shot.
+      </p>
+      <p v-else-if="picking && !visible.length" class="text-sm text-muted">
+        Nothing matches.
+        <UButton v-if="filtered" label="Clear the search and filters" size="xs" color="neutral" variant="link" @click="clearFilters" />
       </p>
       <p v-if="!props.libraryOpen" class="mt-3 text-xs text-muted">
         The shoot has gone to editing, so its library clips are set.

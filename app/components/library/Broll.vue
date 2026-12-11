@@ -218,15 +218,21 @@ async function uploadClips() {
   if ([...progress.value.values()].every(state => state === 'done' || state === 'skipped')) uploadOpen.value = false
 }
 
+// --- earlier b-roll: Live shoots from before the libraries, and footage from before Kreate ---
+const backfillOpen = ref(false)
+
 const opening = ref<string | null>(null)
 async function view(row: Clip) {
   opening.value = row.id
   try {
     const root = await dropboxRoot()
-    // an uploaded clip has no edit until a shoot uses it: show its raw file
-    const url = await dropboxViewLink(`${root}/${row.edited_path}`).catch((error) => {
-      if (!row.raw_path) throw error
-      return dropboxViewLink(`${root}/${row.raw_path}`)
+    // a clip from a shoot, or one Klip has edited, has its edit; an uploaded or brought-in clip has
+    // none until a shoot uses it: show its raw file straight away (and the other one if that's missing)
+    const edited = !!row.source_shoot_id || !!row.edit_version || !row.raw_path
+    const [first, second] = edited ? [row.edited_path, row.raw_path] : [row.raw_path!, row.edited_path]
+    const url = await dropboxViewLink(`${root}/${first}`).catch((error) => {
+      if (!second) throw error
+      return dropboxViewLink(`${root}/${second}`)
     })
     window.open(url, '_blank', 'noopener')
   } catch {
@@ -247,7 +253,8 @@ async function view(row: Clip) {
       <USelect v-model="library" :items="libraryOptions" class="w-56" />
       <USelect v-model="channel" :items="channelOptions" class="w-44" />
       <USwitch v-model="showArchived" label="Archived" />
-      <UButton v-if="isAdmin" icon="i-lucide-upload" label="Upload clips" class="sm:ml-auto" @click="openUpload" />
+      <UButton v-if="isAdmin" icon="i-lucide-history" label="Bring in earlier b-roll" color="neutral" variant="subtle" class="sm:ml-auto" @click="backfillOpen = true" />
+      <UButton v-if="isAdmin" icon="i-lucide-upload" label="Upload clips" @click="openUpload" />
     </div>
 
     <div v-if="loading" class="py-8 text-center text-sm text-muted">
@@ -351,6 +358,8 @@ async function view(row: Clip) {
         </div>
       </template>
     </USlideover>
+
+    <LibraryBrollBackfill v-model:open="backfillOpen" @added="load" />
 
     <UModal
       :open="!!editing"

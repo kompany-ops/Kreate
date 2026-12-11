@@ -53,7 +53,16 @@ export function useShotLibrary(options: {
   async function viewClip(clip: Row<'broll_library'>) {
     viewing.value = clip.id
     try {
-      window.open(await dropboxViewLink(`${await dropboxRoot()}/${clip.edited_path}`), '_blank', 'noopener')
+      const root = await dropboxRoot()
+      // a clip from a shoot (or one Klip has edited) has its edit; one uploaded or brought in has
+      // only its raw file until a shoot uses it
+      const edited = !!clip.source_shoot_id || !!clip.edit_version || !clip.raw_path
+      const [first, second] = edited ? [clip.edited_path, clip.raw_path] : [clip.raw_path!, clip.edited_path]
+      const url = await dropboxViewLink(`${root}/${first}`).catch((error) => {
+        if (!second) throw error
+        return dropboxViewLink(`${root}/${second}`)
+      })
+      window.open(url, '_blank', 'noopener')
     } catch {
       toast.add({ title: 'Couldn\'t open it in Dropbox', color: 'warning' })
     } finally {

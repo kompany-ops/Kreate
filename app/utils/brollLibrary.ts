@@ -10,7 +10,7 @@ import { dropboxCopyFile, dropboxRoot } from './dropboxUploader'
  * again: files already copied are kept, and clips already in the library keep their channel and archiving. Returns
  * how many clips the shoot has in the libraries.
  */
-export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundle: LoadedShoot, manifest: Pick<Manifest, 'clips'>): Promise<number> {
+export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundle: LoadedShoot, manifest: Pick<Manifest, 'clips'>, options: { general?: boolean, generic?: boolean } = {}): Promise<number> {
   const root = (await dropboxRoot()).toLowerCase()
   // back to a path relative to the root, in Dropbox's case
   const relative = (path: string) => path.toLowerCase().startsWith(`${root}/`) ? path.slice(root.length + 1) : path
@@ -21,7 +21,7 @@ export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundl
     channels: bundle.channels,
     broll: bundle.broll,
     features: bundle.statics?.features ?? []
-  }, manifest, shootFolder(bundle))
+  }, manifest, shootFolder(bundle), options)
   const rows = []
   for (const entry of entries) {
     const edited = await dropboxCopyFile(entry.from.edited, entry.edited_path)

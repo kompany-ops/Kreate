@@ -15,6 +15,24 @@ export const productBrollLibrary = (brandSlug: string, productSlug: string) => `
 const baseName = (path: string) => path.split('/').pop() ?? path
 
 /**
+ * Footage from before Kreate (Joe, 2026-12-11), in a Dropbox folder: the beats a file's folders name
+ * (a folder called "Problem" or "problem-shots" under a known beat), lowercased slugs. None: untagged.
+ */
+export function beatsFromFolders(path: string, beats: readonly string[], slug: (text: string) => string): string[] {
+  const folders = path.split('/').slice(0, -1).map(slug)
+  return [...new Set(beats.map(slug).filter(beat => beat && folders.some(folder => folder === beat || folder.split('-').includes(beat))))]
+}
+
+/** A description for footage from before Kreate, from its file and folder names, to be retagged later. */
+export function descriptionFromPath(path: string): string {
+  const parts = path.split('/')
+  const name = (parts.pop() ?? '').replace(/\.[^.]+$/, '')
+  const words = (text: string) => text.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const where = parts.slice(-2).map(words).filter(Boolean).join(' / ')
+  return [where, words(name)].filter(Boolean).join(': ') || 'Earlier footage'
+}
+
+/**
  * Where a shoot's b-roll file goes in a library: `<library>/<stage>/<channel>/<shoot>_<file>`.
  * The raw and edited copies share the `<shoot>_<file>` stem, so Klip sees the clip as edited.
  */
@@ -50,32 +68,43 @@ export interface LibraryShoot {
 /**
  * The library clips a Live shoot's manifest makes: one per edited b-roll file (a file that filled
  * several shots, sections or features is listed under each in the manifest), in the product's
- * library unless no shot it was filmed for shows the product.
+ * library unless no shot it was filmed for shows the product. Bringing in earlier shoots (Joe,
+ * 2026-12-11) puts every clip in the general library (`general`) with no features (`generic`).
  */
-export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'clips'>, shootFolder: string): LibraryEntry[] {
+export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'clips'>, shootFolder: string, options: { general?: boolean, generic?: boolean } = {}): LibraryEntry[] {
   const byFile = new Map<string, BrollClip[]>()
   for (const clip of manifest.clips) {
     if (clip.kind !== 'broll') continue
     byFile.set(clip.file, [...(byFile.get(clip.file) ?? []), clip])
   }
+  // two files with one name on a channel (in different beat folders) would land on one library
+  // path: those take their folder's name too, e.g. S008_result_IMG_1446.mp4
+  // (decided by the edited file, and the raw file gets the same prefix, so the two keep one stem)
+  const named = new Map<string, number>()
+  const nameKey = (channel: string, file: string) => `${channel}/${baseName(file)}`
+  for (const [file, places] of byFile) named.set(nameKey(places[0]!.channel, file), (named.get(nameKey(places[0]!.channel, file)) ?? 0) + 1)
+  const prefixOf = (channel: string, file: string) => (named.get(nameKey(channel, file)) ?? 0) > 1
+    ? `${baseName(file.slice(0, file.lastIndexOf('/')))}_`
+    : ''
   const entries: LibraryEntry[] = []
   for (const [file, places] of byFile) {
     const first = places[0]!
     const shots = places.map(place => place.shot && shoot.broll.find(shot => shot.id === place.shot!.id)).filter(shot => !!shot)
     // a file nobody ticked for a shot (dropped in by hand) shows the product, as any b-roll does
     const visible = !shots.length || shots.some(shot => shot.product_visible !== false)
-    const library = visible ? productBrollLibrary(shoot.brand.slug, shoot.product.slug) : GENERAL_BROLL_LIBRARY
+    const inProduct = visible && !options.general
+    const library = inProduct ? productBrollLibrary(shoot.brand.slug, shoot.product.slug) : GENERAL_BROLL_LIBRARY
     const featureSlugs = [...new Set(places.map(place => place.feature).filter((slug): slug is string => !!slug))]
     entries.push({
       from: { edited: `${shootFolder}/edited/${file}`, raw: first.raw_file ? `${shootFolder}/raw/${first.raw_file}` : null },
       library,
-      product_id: visible ? shoot.product.id : null,
+      product_id: inProduct ? shoot.product.id : null,
       channel_id: shoot.channels.find(channel => channel.slug === first.channel)?.id ?? null,
-      edited_path: libraryClipPath(library, 'edited', first.channel, shoot.shoot.code, file),
-      raw_path: first.raw_file ? libraryClipPath(library, 'raw', first.channel, shoot.shoot.code, first.raw_file) : null,
+      edited_path: libraryClipPath(library, 'edited', first.channel, shoot.shoot.code, prefixOf(first.channel, file) + baseName(file)),
+      raw_path: first.raw_file ? libraryClipPath(library, 'raw', first.channel, shoot.shoot.code, prefixOf(first.channel, file) + baseName(first.raw_file)) : null,
       description: shots[0]?.description ?? first.shot?.description ?? '',
       sections: [...new Set(places.map(place => place.section))],
-      feature_ids: featureSlugs.map(slug => shoot.features.find(feature => feature.slug === slug)?.id).filter((id): id is string => !!id),
+      feature_ids: options.generic || !inProduct ? [] : featureSlugs.map(slug => shoot.features.find(feature => feature.slug === slug)?.id).filter((id): id is string => !!id),
       product_visible: visible,
       duration: first.duration,
       source_shoot_id: shoot.shoot.id,
