@@ -277,16 +277,14 @@ export function bundleToCalcInput(
       status: item.status,
       recordingKey: recordingKey(item, bundle.channelSlots)
     })),
-    // b-roll is only filmed on channels with a VO it can go under (its beat, its feature); a shot
-    // also used for other beats (`same_as` it) is filmed once, on any channel one of them needs.
+    // b-roll is only filmed on channels with a VO it can go under (its beat, its feature).
     // A structured format's shots only when something on the shoot plays b-roll (brollNeeds); a text
     // format's always (brollWanted). Channels where library clips ticked for it cover it don't film it
-    brollShots: bundle.broll.filter(shot => !shot.same_as).flatMap((shot) => {
-      const group = [shot, ...bundle.broll.filter(entry => entry.same_as === shot.id)].filter(entry => brollWanted(bundle, entry))
-      if (!group.length) return []
-      const scoped = group.some(entry => entry.feature || entry.format_id || entry.text_format_id)
-      const channels = [...new Set(group.flatMap(entry => brollChannelIds(bundle, entry)))]
-      const covered = libraryCoveredChannels(group.map(entry => entry.id).filter((id): id is string => !!id), channels, bundle.libraryBroll ?? [], bundle.shoot.broll_variations)
+    brollShots: bundle.broll.flatMap((shot) => {
+      if (!brollWanted(bundle, shot)) return []
+      const scoped = !!(shot.feature || shot.format_id || shot.text_format_id)
+      const channels = brollChannelIds(bundle, shot)
+      const covered = libraryCoveredChannels(shot.id ? [shot.id] : [], channels, bundle.libraryBroll ?? [], bundle.shoot.broll_variations)
       const left = channels.filter(channel => !covered.has(channel))
       return [{
         channelId: shot.channel_id ?? null,

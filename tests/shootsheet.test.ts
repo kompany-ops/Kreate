@@ -3,7 +3,6 @@ import type { ShootBundle } from '../shared/utils/shootsheet'
 import {
   brollChannelIds,
   brollNeeds,
-  linkFits,
   brollShortfalls,
   clipSpotInfo,
   brollFolder,
@@ -483,17 +482,3 @@ describe('brollNeeds', () => {
   })
 })
 
-describe('linkFits', () => {
-  const shot = (id: string, format_id: string | null, feature_id: string | null) => ({ id, format_id, feature_id })
-  it('links across formats freely, and within one format only for different features', () => {
-    const group = [shot('a', 'F01', 'joints')]
-    expect(linkFits(group, { format_id: 'F02', feature_id: 'joints' })).toBe(true)
-    expect(linkFits(group, { format_id: 'F01', feature_id: 'coat' })).toBe(true)
-    expect(linkFits(group, { format_id: 'F01', feature_id: 'joints' })).toBe(false)
-    // generic b-roll goes under every VO, so it meets any feature in its format
-    expect(linkFits(group, { format_id: 'F01', feature_id: null })).toBe(false)
-    expect(linkFits([shot('b', null, null)], { format_id: null, feature_id: 'coat' })).toBe(false)
-    // the shot being moved doesn't count against itself
-    expect(linkFits(group, { format_id: 'F01', feature_id: null }, 'a')).toBe(true)
-  })
-})

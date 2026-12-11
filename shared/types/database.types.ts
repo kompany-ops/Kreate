@@ -606,7 +606,6 @@ export type Database = {
           org_id: string
           product_visible: boolean
           shoot_id: string
-          same_as: string | null
           sort_order: number
           status: string
           updated_at: string
@@ -627,7 +626,6 @@ export type Database = {
           org_id?: string
           product_visible?: boolean
           shoot_id: string
-          same_as?: string | null
           sort_order?: number
           status?: string
           updated_at?: string
@@ -648,7 +646,6 @@ export type Database = {
           org_id?: string
           product_visible?: boolean
           shoot_id?: string
-          same_as?: string | null
           sort_order?: number
           status?: string
           updated_at?: string

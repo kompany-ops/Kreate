@@ -3,7 +3,7 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, brollReasonsFor, brollShortfalls } from '#shared/utils/shootsheet'
+import { brollChannelIds, brollNeeds, brollReasonsFor, brollShortfalls } from '#shared/utils/shootsheet'
 import type { Beat } from '#shared/utils/slots'
 import type { EditsCheck } from '#shared/utils/manifest'
 import { wordingMixesAvailable } from '#shared/utils/recipes'
@@ -60,23 +60,26 @@ const busy = ref(false)
 // General (setup, slots, what's left to do), Formats, then the video in order: Hooks, VOs
 // (written here), CTAs, and B-roll; then Statics (static ads). A Live shoot opens on Batches. The open tab lives in the URL
 // so it survives reloads and can be linked.
-// The shoot is split like the Library (Joe, 2026-12-04): Structured videos (Formats, Hooks, VOs, CTAs),
-// Text videos (one Formats tab: each format with its text and songs, Joe 2026-12-09) and Statics,
-// picked above the tabs. General, B-roll (which serves both
-// kinds of video) and, once Live, Batches are always there.
+// The shoot is split like the Library (Joe, 2026-12-04): Structured videos (Formats, Hooks, VOs, CTAs,
+// B-roll), Text videos (one Formats tab: each format with its text, songs and shots, Joe 2026-12-09)
+// and Statics, picked above the tabs. B-roll is structured videos' only (Joe, 2026-12-11): a text
+// format's shots are planned with the format. General and, once Live, Batches are always there.
 const TAB_VALUES = ['batches', 'general', 'formats', 'hooks', 'vos', 'ctas', 'text', 'broll', 'statics'] as const
 type ShootTab = typeof TAB_VALUES[number]
 const GROUPS: { label: string, value: string, icon: string, tabs: ShootTab[] }[] = [
-  { label: 'Structured videos', value: 'structured', icon: 'i-lucide-clapperboard', tabs: ['formats', 'hooks', 'vos', 'ctas'] },
+  { label: 'Structured videos', value: 'structured', icon: 'i-lucide-clapperboard', tabs: ['formats', 'hooks', 'vos', 'ctas', 'broll'] },
   { label: 'Text videos', value: 'text', icon: 'i-lucide-type', tabs: ['text'] },
   { label: 'Statics', value: 'statics', icon: 'i-lucide-image', tabs: ['statics'] }
 ]
 const defaultTab = computed<ShootTab>(() => live.value ? 'batches' : 'general')
-/** why the shoot needs b-roll (treatments that play it, or text videos); with none, the B-roll tab is greyed out */
+/** why the shoot films b-roll (treatments that play it, or text videos), for General */
 const brollReasons = computed(() => brollReasonsFor(bundle.value))
+/** treatments that play structured b-roll; with none, the B-roll tab is greyed out */
+const structuredBroll = computed(() => brollNeeds(bundle.value))
+const structuredShots = computed(() => bundle.value.broll.filter(shot => !shot.text_format_id))
 const tab = computed<ShootTab>({
   // the old Text videos → Formats tab is the one Text videos tab now
-  get: () => route.query.tab === 'text-formats' ? 'text' : TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (brollReasons.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
+  get: () => route.query.tab === 'text-formats' ? 'text' : TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (structuredBroll.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
   set: value => router.replace({ query: { ...route.query, tab: value === defaultTab.value ? undefined : value, group: GROUPS.find(entry => entry.tabs.includes(value))?.value ?? route.query.group } })
 })
 /** the group whose tabs show: the open tab's, or the one picked, or Structured */
@@ -94,12 +97,13 @@ const groupItems = computed(() => GROUPS.map((entry) => {
   return { label: entry.label, value: entry.value, icon: entry.icon, badge: count ? { label: String(count), color: 'neutral' as const, variant: 'subtle' as const } : undefined }
 }))
 const tabItems = computed(() => {
-  const byGroup: Record<string, { label: string, value: ShootTab, icon: string, badge?: number }[]> = {
+  const byGroup: Record<string, { label: string, value: ShootTab, icon: string, badge?: number, disabled?: boolean }[]> = {
     structured: [
       { label: 'Formats', value: 'formats', icon: 'i-lucide-layout-template', badge: shootFormats.value.length || undefined },
       { label: 'Hooks', value: 'hooks', icon: 'i-lucide-anchor', badge: groupsOf('hook').length || undefined },
       { label: 'VOs', value: 'vos', icon: 'i-lucide-mic', badge: groupsOf('body').length || undefined },
-      { label: 'CTAs', value: 'ctas', icon: 'i-lucide-megaphone', badge: groupsOf('cta').length || undefined }
+      { label: 'CTAs', value: 'ctas', icon: 'i-lucide-megaphone', badge: groupsOf('cta').length || undefined },
+      { label: 'B-roll', value: 'broll', icon: 'i-lucide-film', badge: structuredBroll.value.length ? structuredShots.value.length || undefined : undefined, disabled: !structuredBroll.value.length }
     ],
     text: [
       { label: 'Formats', value: 'text', icon: 'i-lucide-layout-template', badge: bundle.value.text?.formats.length || undefined }
@@ -111,8 +115,7 @@ const tabItems = computed(() => {
   return [
     ...(live.value ? [{ label: 'Batches', value: 'batches' as ShootTab, icon: 'i-lucide-layers', badge: (loop.batches.value.length + staticLoop.batches.value.length + textLoop.batches.value.length) || undefined }] : []),
     { label: 'General', value: 'general' as ShootTab, icon: 'i-lucide-settings-2' },
-    ...byGroup[group.value]!,
-    { label: 'B-roll', value: 'broll' as ShootTab, icon: 'i-lucide-film', badge: brollReasons.value.length ? bundle.value.broll.length || undefined : undefined, disabled: !brollReasons.value.length }
+    ...byGroup[group.value]!
   ].map(item => ({ ...item, badge: item.badge === undefined ? undefined : { label: String(item.badge), color: 'neutral' as const, variant: 'subtle' as const } }))
 })
 
@@ -1052,7 +1055,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             </p>
             <p class="mb-3 flex items-start gap-1.5 text-sm text-muted">
               <UIcon name="i-lucide-film" class="mt-0.5 size-4 shrink-0" />
-              <span v-if="brollReasons.length">B-roll is needed for {{ brollReasons.join(', ') }}.</span>
+              <span v-if="brollReasons.length">B-roll is needed for {{ brollReasons.join(', ') }}.<template v-if="!structuredBroll.length"> Text videos' shots are planned in Text videos → Formats, so the B-roll tab is off.</template></span>
               <span v-else>Nothing on this shoot plays b-roll, so there's none to film: the B-roll tab is off and the checklist leaves it out.</span>
             </p>
             <ul class="divide-y divide-default">
@@ -1345,7 +1348,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
         </UCard>
 
         <!-- Statics: static formats, their copy, and the stills to take (docs/spec-statics.md) -->
-        <PlannerTextVideos v-else-if="tab === 'text'" :bundle="bundle" :draft="isDraft" @changed="refresh" />
+        <PlannerTextVideos v-else-if="tab === 'text'" :bundle="bundle" :draft="isDraft" :live="live" @changed="refresh" />
         <PlannerStatics v-else-if="tab === 'statics'" :bundle="bundle" :draft="isDraft" :live="live" @changed="refresh" />
 
         <!-- B-roll: shots to film for each format's beats -->
@@ -1353,10 +1356,10 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
           <template #header>
             <div class="flex items-start justify-between gap-2">
               <p class="text-sm text-muted">
-                A section for each format, by beat. Shared by every channel.
+                A section for each format, by beat. Shared by every channel. Text video shots are planned with their format, in Text videos → Formats.
               </p>
               <UButton
-                v-if="isDraft && bundle.broll.length"
+                v-if="isDraft && structuredShots.length"
                 label="Clear"
                 icon="i-lucide-trash-2"
                 size="xs"
@@ -1372,7 +1375,6 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
             :product-id="shoot.product_id"
             :shots="bundle.broll"
             :formats="shootFormats"
-            :text-formats="bundle.text?.formats ?? []"
             :draft="isDraft"
             :locked="live"
             :filmed-on="(shot) => brollChannelIds(bundle, shot).map(id => bundle.channels.find(channel => channel.id === id)?.name ?? 'the shoot')"

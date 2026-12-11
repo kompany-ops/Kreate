@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import type { Row } from '#shared/types/models'
-import type { LoadedShoot } from '#shared/utils/loadShoot'
+import type { Row, Update } from '#shared/types/models'
+import type { BrollShot, LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleShootText, TextLine, TextRole } from '#shared/utils/textVideos'
 
 // A shoot's text videos (docs/contract.md §7b), planned like scripting a structured format (Joe,
 // 2026-12-09): add text video formats from the Library, then for each pick the text to show from the
 // text suggested for it (or write new text, which is suggested for the format too), and leave out
-// any of its songs. A text plays only over its own format; its shots are filmed per channel on the
-// B-roll tab and the checklist. Changed while the shoot is a draft (shared/utils/textVideoPlan.ts),
+// any of its songs. A text plays only over its own format; its shots are planned here too (Joe,
+// 2026-12-11: not on the structured B-roll tab) and filmed per channel on the checklist, where one
+// clip can be ticked for structured shots too (shots are never linked). A clip shot can be filled
+// from the b-roll library.
+// Changed while the shoot is a draft (shared/utils/textVideoPlan.ts),
 // frozen once planned. Text from before formats held their text has no format and plays over every
 // format on the shoot.
-const props = defineProps<{ bundle: LoadedShoot, draft: boolean }>()
+const props = defineProps<{
+  bundle: LoadedShoot
+  draft: boolean
+  /** a Live shoot's: shots read only */
+  live?: boolean
+}>()
 const emit = defineEmits<{ changed: [] }>()
 
 const db = useDb()
@@ -46,7 +54,7 @@ const pickedFormats = ref<string[]>([])
 async function addFormats() {
   const ids = pickedFormats.value
   if (!ids.length) return
-  if (await run(() => addShootTextFormats(db, props.bundle, ids), `Added ${ids.length} format${ids.length === 1 ? '' : 's'}: pick their text below, and film their shots on the B-roll tab`)) {
+  if (await run(() => addShootTextFormats(db, props.bundle, ids), `Added ${ids.length} format${ids.length === 1 ? '' : 's'}: pick their text below`)) {
     pickedFormats.value = []
     emit('changed')
   }
@@ -61,6 +69,22 @@ async function removeFormat(format: { id: string, code: string }) {
   if (await run(() => removeShootTextFormat(db, props.bundle, format.id), `${format.code} taken off`)) emit('changed')
 }
 const shotsOf = (formatId: string) => props.bundle.broll.filter(shot => shot.text_format_id === formatId).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+
+// --- shots ------------------------------------------------------------------------------------------
+const shotsEditable = computed(() => !props.live && isAdmin.value)
+async function updateShot(shot: BrollShot, patch: Update<'broll_shots'>) {
+  if (await run(async () => { must(await db.from('broll_shots').update(patch).eq('id', shot.id)) })) emit('changed')
+}
+const library = useShotLibrary({
+  shootId: () => props.bundle.shoot.id,
+  productId: () => props.bundle.shoot.product_id,
+  channelIds: () => props.bundle.channels.map(channel => channel.id),
+  ticks: () => props.bundle.libraryBroll ?? [],
+  changed: () => emit('changed')
+})
+const libraryOpen = computed(() => !['editing', 'edited'].includes(props.bundle.shoot.status))
+const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
+const noProductTitle = 'No product in this shot: its clips go to the general b-roll library, for any product. Click if the product is in it.'
 
 // --- songs -----------------------------------------------------------------------------------------
 async function toggleSong(formatId: string, trackId: string, on: boolean) {
@@ -145,7 +169,7 @@ const recipeCount = computed(() => text.value.formats.reduce((sum, format) => su
               Text video formats
             </h2>
             <p class="text-sm text-muted">
-              Add a format, then pick the text to show over it. Each channel films the format's shots, on the B-roll tab and the checklist.
+              Add a format, then pick the text to show over it. Each channel films the format's shots, on the checklist.
             </p>
           </div>
           <template v-if="editable">
@@ -186,15 +210,50 @@ const recipeCount = computed(() => text.value.formats.reduce((sum, format) => su
           </div>
 
           <!-- shots -->
-          <ol class="space-y-1 text-sm">
-            <li v-for="shot in shotsOf(format.id)" :key="shot.id" class="flex items-center gap-2">
-              <span class="w-5 text-dimmed">{{ shot.position }}.</span>
-              <UIcon :name="shot.still ? 'i-lucide-image' : 'i-lucide-film'" class="size-4 shrink-0 text-muted" />
-              <span>{{ shot.description }}</span>
-              <UBadge v-if="shot.same_as" label="Same shot as structured b-roll" icon="i-lucide-link" color="primary" variant="subtle" size="sm" />
-              <UBadge v-if="shot.status !== 'planned'" :label="shot.status" color="neutral" variant="subtle" size="sm" />
-            </li>
-          </ol>
+          <div class="space-y-1.5">
+            <p class="flex items-center gap-1.5 text-xs font-medium text-muted">
+              <UIcon name="i-lucide-film" class="size-3.5" />
+              Shots, in order (filmed on every channel)
+            </p>
+            <ol class="space-y-1.5 text-sm">
+              <li v-for="shot in shotsOf(format.id)" :key="shot.id" class="flex flex-wrap items-center gap-2">
+                <span class="w-5 text-dimmed">{{ shot.position }}.</span>
+                <UIcon :name="shot.still ? 'i-lucide-image' : 'i-lucide-film'" class="size-4 shrink-0 text-muted" :title="shot.still ? 'A photo' : 'A clip'" />
+                <UInput
+                  :model-value="shot.description"
+                  placeholder="Describe the shot"
+                  size="sm"
+                  class="min-w-48 flex-1"
+                  :disabled="!shotsEditable"
+                  @change="updateShot(shot, { description: ($event.target as HTMLInputElement).value })"
+                />
+                <!-- no product in it: its clips go to the general b-roll library, for any product -->
+                <UButton
+                  :icon="shot.product_visible === false ? 'i-lucide-eye-off' : 'i-lucide-eye'"
+                  :label="shot.product_visible === false ? 'No product' : undefined"
+                  size="xs"
+                  :color="shot.product_visible === false ? 'primary' : 'neutral'"
+                  variant="ghost"
+                  :disabled="!shotsEditable"
+                  :title="shot.product_visible === false ? noProductTitle : productTitle"
+                  :aria-label="shot.product_visible === false ? 'Mark the product as in this shot' : 'Mark this shot as having no product in it'"
+                  @click="updateShot(shot, { product_visible: shot.product_visible === false })"
+                />
+                <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
+                <!-- clips earlier shoots filmed that fit: tick them instead of filming it again -->
+                <UButton
+                  v-if="library.offers(shot)"
+                  :label="library.labelFor(shot)"
+                  icon="i-lucide-library"
+                  size="xs"
+                  :color="library.tickedFor(shot).length || library.suggestedFor(shot) ? 'primary' : 'neutral'"
+                  variant="subtle"
+                  title="B-roll earlier shoots filmed that fits this shot: tick it instead of filming it again"
+                  @click="library.picking.value = shot"
+                />
+              </li>
+            </ol>
+          </div>
 
           <!-- text -->
           <div class="space-y-2 rounded-lg border border-default p-3">
@@ -320,6 +379,8 @@ const recipeCount = computed(() => text.value.formats.reduce((sum, format) => su
         </div>
       </div>
     </UCard>
+
+    <PlannerLibraryPicker :library="library" :library-open="libraryOpen" />
 
     <UModal
       :open="!!writing"

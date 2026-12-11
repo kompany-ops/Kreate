@@ -166,8 +166,6 @@ export interface BundleBroll {
   sort_order?: number
   /** the product feature this b-roll is for (its folder and the VOs it can go under); null = generic */
   feature?: { slug: string, name: string } | null
-  /** the shot this one is the same as (used for this beat too, filmed once with it); null = its own */
-  same_as?: string | null
   /** a text video format's shot (docs/contract.md §7b): filmed per channel, never under a VO */
   text_format_id?: string | null
   /** the text format (its code names the shot's folder) */
@@ -664,23 +662,6 @@ export function brollWanted(bundle: { treatments?: BundleTreatment[] }, shot: Pi
 /** Why a shoot films b-roll at all: brollNeeds, plus its text formats. Empty: the B-roll tab is greyed out. */
 export function brollReasonsFor(bundle: { treatments?: BundleTreatment[], text?: BundleText }): string[] {
   return [...brollNeeds(bundle), ...(bundle.text?.formats.length ? ['text videos'] : [])]
-}
-
-/**
- * Can a shot of a linked group (`same_as`: filmed once, one clip for all of them) go under this
- * format (null: general product shots) with this feature (null: generic)? A clip plays once in a
- * video, so two shots of a group never go where one VO could use both: in different formats
- * anything goes, and in the same format only for two different features (a VO is about one
- * feature; generic b-roll goes under every VO, whatever it's about). `except` is the shot being
- * moved, left out of the check (Joe, 2026-11-30).
- */
-export function linkFits(
-  group: { id: string, format_id: string | null, feature_id: string | null }[],
-  place: { format_id: string | null, feature_id: string | null },
-  except?: string
-): boolean {
-  return group.every(shot => shot.id === except || shot.format_id !== place.format_id
-    || (!!shot.feature_id && !!place.feature_id && shot.feature_id !== place.feature_id))
 }
 
 /** About how long one b-roll clip runs, for planning (shots are asked for at under 2s). */
