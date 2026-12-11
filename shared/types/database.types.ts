@@ -493,9 +493,9 @@ export type Database = {
       }
       broll_library: {
         Row: {
-          any_channel: boolean
           archived: boolean
           channel_id: string | null
+          channel_ids: string[]
           content_hash: string | null
           created_at: string
           created_by: string | null
@@ -503,7 +503,6 @@ export type Database = {
           duration: number | null
           edit_version: string | null
           edited_path: string
-          feature_ids: string[]
           id: string
           org_id: string
           product_id: string | null
@@ -516,9 +515,9 @@ export type Database = {
           updated_at: string
         }
         Insert: {
-          any_channel?: boolean
           archived?: boolean
           channel_id?: string | null
+          channel_ids?: string[]
           content_hash?: string | null
           created_at?: string
           created_by?: string | null
@@ -526,7 +525,6 @@ export type Database = {
           duration?: number | null
           edit_version?: string | null
           edited_path: string
-          feature_ids?: string[]
           id?: string
           org_id?: string
           product_id?: string | null
@@ -539,9 +537,9 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          any_channel?: boolean
           archived?: boolean
           channel_id?: string | null
+          channel_ids?: string[]
           content_hash?: string | null
           created_at?: string
           created_by?: string | null
@@ -549,7 +547,6 @@ export type Database = {
           duration?: number | null
           edit_version?: string | null
           edited_path?: string
-          feature_ids?: string[]
           id?: string
           org_id?: string
           product_id?: string | null

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { Row } from '#shared/types/models'
 
-// Fixing a library clip's tags (spec "B-roll libraries"): its channel, description, beats (sections: a format
-// beat's slug, or "general" for product shots) and features, which later shoots match it on
+// Fixing a library clip's tags (spec "B-roll libraries"): its channels, description and beats (sections: a format
+// beat's slug, or "general" for product shots), which later shoots match it on
 // (libraryMatches), so a vague or wrong tag hides it. Opened from Library → B-roll and from a shot's
 // library picker in the planner. Set `clip` to open it; `saved` gives the changed fields.
 type Clip = Row<'broll_library'>
@@ -11,18 +11,18 @@ const props = defineProps<{
   /** beats already used in the library, offered with the formats' beats */
   knownSections?: string[]
 }>()
-export type ClipPatch = Pick<Clip, 'description' | 'sections' | 'feature_ids' | 'channel_id' | 'any_channel'>
+export type ClipPatch = Pick<Clip, 'description' | 'sections' | 'channel_ids'>
 const emit = defineEmits<{ saved: [patch: ClipPatch] }>()
 
 const db = useDb()
 const run = useAction()
 const toast = useToast()
-const { formats, featureOptions, channelOptions } = useRefData()
+const { formats, channelOptions } = useRefData()
 
-// channel: one of the organisation's channels (it's only used there), or 'any' (hands only, a neutral shot)
-const draft = reactive({ description: '', sections: [] as string[], feature_ids: [] as string[], channel: 'any' })
+// channel_ids: the organisation's channels it may be used on; none for every channel (hands only, a neutral shot)
+const draft = reactive({ description: '', sections: [] as string[], channel_ids: [] as string[] })
 watch(clip, (row) => {
-  if (row) Object.assign(draft, { description: row.description, sections: [...row.sections], feature_ids: [...row.feature_ids], channel: row.any_channel || !row.channel_id ? 'any' : row.channel_id })
+  if (row) Object.assign(draft, { description: row.description, sections: [...row.sections], channel_ids: [...row.channel_ids] })
 }, { immediate: true })
 
 const sectionOptions = computed(() => [...new Set([
@@ -34,9 +34,6 @@ const sectionOptions = computed(() => [...new Set([
 function setSections(value: string[]) {
   draft.sections = [...new Set(value.map(entry => slugify(entry)).filter(Boolean))]
 }
-const channelItems = computed(() => [{ label: 'Any channel (hands only, a neutral shot)', value: 'any' }, ...channelOptions.value])
-// features belong to a product: a general clip has none (it plays under generic shots only)
-const features = computed(() => clip.value?.product_id ? featureOptions(clip.value.product_id) : [])
 
 const saving = ref(false)
 async function save() {
@@ -47,9 +44,8 @@ async function save() {
     toast.add({ title: 'Describe the clip', description: 'Later shoots match clips on their description.', color: 'warning' })
     return
   }
-  // any channel keeps who filmed it; a channel makes it that channel's only
-  const channel = draft.channel === 'any' ? { any_channel: true, channel_id: row.channel_id } : { any_channel: false, channel_id: draft.channel }
-  const patch: ClipPatch = { description, sections: draft.sections, feature_ids: row.product_id ? draft.feature_ids : [], ...channel }
+  // the channel that filmed it (channel_id, its folder) stays as it is
+  const patch: ClipPatch = { description, sections: draft.sections, channel_ids: draft.channel_ids }
   saving.value = true
   const ok = await run(async () => {
     must(await db.from('broll_library').update(patch).eq('id', row.id))
@@ -66,13 +62,13 @@ async function save() {
   <UModal
     :open="!!clip"
     title="Edit clip tags"
-    description="Later shoots find a clip by these: the channel it's for, its description, the beats it suits and the features it shows."
+    description="Later shoots find a clip by these: the channels it's for, its description and the beats it suits."
     @update:open="!$event && (clip = null)"
   >
     <template #body>
       <div class="space-y-4">
-        <UFormField label="Channel" help="The channel whose videos may use it. Any channel only when nothing gives it away: hands only, a neutral shot.">
-          <USelectMenu v-model="draft.channel" :items="channelItems" value-key="value" class="w-full" />
+        <UFormField label="Channels" help="The channels whose videos may use it. Leave it empty for every channel, only when nothing gives it away: hands only, a neutral shot.">
+          <USelectMenu v-model="draft.channel_ids" :items="channelOptions" value-key="value" multiple placeholder="Every channel" class="w-full" />
         </UFormField>
         <UFormField label="Description" required>
           <UTextarea v-model="draft.description" :rows="2" autoresize class="w-full" placeholder="What the clip shows, e.g. pouring the powder into a glass of water" />
@@ -89,12 +85,6 @@ async function save() {
             @create="setSections([...draft.sections, $event])"
           />
         </UFormField>
-        <UFormField v-if="clip?.product_id" label="Features" help="None: a generic clip, usable under any of the product's VOs. With features: only shots for one of them, or generic ones.">
-          <USelectMenu v-model="draft.feature_ids" :items="features" value-key="value" multiple placeholder="Generic (no feature)" class="w-full" />
-        </UFormField>
-        <p v-else class="text-sm text-muted">
-          A general clip has no product, so it has no features: it goes under generic shots for any product.
-        </p>
       </div>
     </template>
     <template #footer>

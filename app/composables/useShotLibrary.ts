@@ -5,7 +5,7 @@ import { slugify } from '#shared/utils/slots'
 
 // B-roll libraries, step 2: clips earlier shoots filmed (this product's, or general ones without the
 // product in them) can be ticked for a shot instead of filming it again. A ticked clip fills the
-// shot on the channel that filmed it, or on every channel when it's marked for any channel; the
+// shot on the channels it's for, or on every channel when it's for none in particular; the
 // checklist and the calculator leave out what the library covers. Shared by the B-roll tab
 // (structured b-roll) and Text videos → Formats (a text format's shots); the picker is
 // <PlannerLibraryPicker>. In the B-roll tab library clips are shots of their own (Joe, 2026-12-11):
@@ -28,6 +28,7 @@ export function useShotLibrary(options: {
   const db = useDb()
   const run = useAction()
   const toast = useToast()
+  const { isAdmin } = useAccess()
   const clips = ref<Row<'broll_library'>[]>([])
   async function load() {
     const { data } = await db.from('broll_library').select('*').eq('archived', false)
@@ -67,9 +68,9 @@ export function useShotLibrary(options: {
    * Can a clip go on this target too? Never twice in one video (libraryClipFits): any other format,
    * or another feature's shots in the same one.
    */
-  function canAdd(clipId: string, target: PickTarget & { text_format_id?: string | null }) {
+  function canAdd(clipId: string, target: PickTarget & { text_format_id?: string | null }, exceptShotId?: string) {
     const shots = options.shots?.() ?? []
-    const places = options.ticks().filter(tick => tick.clip.id === clipId).map(tick => shots.find(shot => shot.id === tick.shot_id)).filter(shot => !!shot)
+    const places = options.ticks().filter(tick => tick.clip.id === clipId && tick.shot_id !== exceptShotId).map(tick => shots.find(shot => shot.id === tick.shot_id)).filter(shot => !!shot)
     return libraryClipFits(places, { format_id: target.format_id, text_format_id: target.text_format_id ?? null, feature_id: target.feature_id })
   }
   /**
@@ -98,7 +99,53 @@ export function useShotLibrary(options: {
       }
       options.changed()
     }, `Added ${chosen.length} library shot${chosen.length === 1 ? '' : 's'}`)
+    // clips not tagged for the beat they went under: offer to tag them, so later shoots find them there
+    const untagged = chosen.filter(clip => missingBeat(clip, target.beat))
+    if (ok && untagged.length && isAdmin.value) {
+      toast.add({
+        title: `${untagged.length === 1 ? 'That clip isn\'t' : `${untagged.length} of those clips aren't`} tagged for ${target.beat}`,
+        description: `Add ${target.beat} to ${untagged.length === 1 ? 'its' : 'their'} beats, so later shoots find ${untagged.length === 1 ? 'it' : 'them'} there?`,
+        color: 'info',
+        duration: 12000,
+        actions: [{ label: `Add ${target.beat}`, color: 'primary', variant: 'solid', onClick: () => { addBeat(untagged.map(clip => clip.id), target.beat) } }]
+      })
+    }
     return ok ? chosen.length : null
+  }
+  /** a clip used under a beat that isn't one of its beats (its sections) */
+  const missingBeat = (clip: Pick<Row<'broll_library'>, 'sections'>, beat: string) => !!slugify(beat) && !clip.sections.includes(slugify(beat))
+  /** tag clips with a beat they're used under */
+  async function addBeat(clipIds: string[], beat: string) {
+    const section = slugify(beat)
+    await run(async () => {
+      for (const id of clipIds) {
+        const sections = [...new Set([...(clipById(id)?.sections ?? options.ticks().find(tick => tick.clip.id === id)?.clip.sections ?? []), section])]
+        must(await db.from('broll_library').update({ sections }).eq('id', id))
+        updateClip(id, { sections })
+      }
+      options.changed()
+    }, `Tagged for ${beat}`)
+  }
+  /**
+   * A library shot's feature (the VOs it plays under; clips have no features of their own): a clip
+   * never plays twice in one video (canAdd, leaving this shot out). Returns why not, or null.
+   */
+  function featureProblem(shot: PickTarget & { text_format_id?: string | null }, clip: Pick<Row<'broll_library'>, 'id'>, featureId: string | null) {
+    if (!canAdd(clip.id, { ...shot, feature_id: featureId }, shot.id)) return 'The clip would play twice in one video'
+    return null
+  }
+  async function setFeature(shot: PickTarget & { text_format_id?: string | null }, featureId: string | null) {
+    const clip = tickedFor(shot)[0]?.clip
+    if (!clip) return
+    const problem = featureProblem(shot, clip, featureId)
+    if (problem) {
+      toast.add({ title: problem, description: featureId ? 'It stays as it was.' : 'It stays as it was: a generic shot goes under every VO of its format.', color: 'warning' })
+      return
+    }
+    await run(async () => {
+      must(await db.from('broll_shots').update({ feature_id: featureId }).eq('id', shot.id))
+      options.changed()
+    })
   }
   async function setTicked(shot: Pick<Row<'broll_shots'>, 'id'>, clipId: string, on: boolean) {
     await run(async () => {
@@ -153,6 +200,6 @@ export function useShotLibrary(options: {
   const clipById = (id: string) => clips.value.find(clip => clip.id === id) ?? null
   /** beats already used in the library, offered when editing a clip */
   const knownSections = computed(() => [...new Set(clips.value.flatMap(clip => clip.sections))])
-  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, adding, pickFor, pickNew, onShoot, addShots, setTicked, setTicks, viewing, viewClip, updateClip, clipById, knownSections, canAdd }
+  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, adding, pickFor, pickNew, onShoot, addShots, setTicked, setTicks, viewing, viewClip, updateClip, clipById, knownSections, canAdd, missingBeat, addBeat, featureProblem, setFeature }
 }
 export type ShotLibrary = ReturnType<typeof useShotLibrary>

@@ -3,7 +3,7 @@ import type { Row } from '#shared/types/models'
 import type { ShotLibrary } from '~/composables/useShotLibrary'
 
 // The library clips added to a shot (from the picker), listed under it in the shoot's b-roll: each
-// fills the shot on the channel that filmed it (or every channel, for one marked for any channel).
+// fills the shot on the channels it's for (or every channel, for one for none in particular).
 // They can be viewed and, until the shoot goes to editing, taken off.
 const props = defineProps<{
   shot: Row<'broll_shots'>
@@ -23,7 +23,7 @@ const seconds = (value: number | null) => value === null ? null : `${Math.round(
       <UIcon name="i-lucide-library" class="size-3.5 shrink-0 text-primary" />
       <span class="min-w-0 flex-1 truncate text-default" :title="tick.clip.description">{{ tick.clip.description || 'Library clip' }}</span>
       <span class="shrink-0 text-muted">
-        {{ tick.clip.any_channel ? 'Any channel' : channelNameOf(tick.clip.channel_id) ?? 'Its channel' }}<template v-if="seconds(tick.clip.duration)"> · {{ seconds(tick.clip.duration) }}</template>
+        {{ libraryChannelsLabel(tick.clip, channelNameOf) }}<template v-if="seconds(tick.clip.duration)"> · {{ seconds(tick.clip.duration) }}</template>
       </span>
       <UButton icon="i-lucide-play" size="xs" color="neutral" variant="ghost" aria-label="View in Dropbox" :loading="props.library.viewing.value === tick.clip.id" @click="props.library.viewClip(tick.clip)" />
       <UButton

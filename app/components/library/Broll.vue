@@ -6,13 +6,13 @@ import type { Row } from '#shared/types/models'
 // edited b-roll is copied into its product's library, or the general one when the product isn't
 // in it, so later shoots can use it instead of filming it again. Here the team browses them,
 // previews a clip, says which channels may use it (its own, or any: hands only, a neutral pack
-// shot), fixes a clip's tags (its description, beats and features: what later shoots match it on)
+// shot), fixes a clip's tags (its channels, description and beats: what later shoots match it on)
 // and archives what shouldn't be used. Clips are never deleted: recipes may still play them.
 const db = useDb()
 const run = useAction()
 const toast = useToast()
 const { isAdmin } = useAccess()
-const { products, channels, features, formats, productOf, featureOptions, productOptions, channelOptions: activeChannels } = useRefData()
+const { products, channels, formats, productOf, productOptions, channelOptions: activeChannels } = useRefData()
 
 type Clip = Row<'broll_library'>
 const rows = ref<Clip[]>([])
@@ -44,15 +44,14 @@ const libraryOptions = computed(() => [
 ])
 const channelOptions = computed(() => [
   { label: 'Every channel', value: 'all' },
-  ...channels.value.filter(entry => rows.value.some(row => row.channel_id === entry.id)).map(entry => ({ label: entry.name, value: entry.id }))
+  ...channels.value.filter(entry => rows.value.some(row => row.channel_id === entry.id || row.channel_ids.includes(entry.id))).map(entry => ({ label: entry.name, value: entry.id }))
 ])
-const featureName = (id: string) => features.value.find(feature => feature.id === id)?.name ?? 'a removed feature'
 const channelName = (id: string | null) => channels.value.find(entry => entry.id === id)?.name ?? null
 const visible = computed(() => rows.value.filter(row =>
   (showArchived.value || !row.archived)
   && (library.value === 'all' || (library.value === 'general' ? !row.product_id : row.product_id === library.value))
-  && (channel.value === 'all' || row.channel_id === channel.value || row.any_channel)
-  && (!search.value.trim() || `${row.description} ${row.sections.join(' ')} ${row.feature_ids.map(featureName).join(' ')}`.toLowerCase().includes(search.value.trim().toLowerCase()))))
+  && (channel.value === 'all' || !row.channel_ids.length || row.channel_ids.includes(channel.value))
+  && (!search.value.trim() || `${row.description} ${row.sections.join(' ')}`.toLowerCase().includes(search.value.trim().toLowerCase()))))
 const page = ref(1)
 const pageSize = 25
 const pageRows = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
@@ -65,7 +64,7 @@ const libraryLabel = (row: Clip) => {
 const seconds = (value: number | null) => value === null ? null : `${Math.round(Number(value) * 10) / 10}s`
 
 // --- changes ---------------------------------------------------------------------------------
-async function save(row: Clip, patch: Partial<Pick<Clip, 'any_channel' | 'archived' | 'description' | 'sections' | 'feature_ids'>>) {
+async function save(row: Clip, patch: Partial<Pick<Clip, 'archived' | 'description' | 'sections'>>) {
   await run(async () => {
     must(await db.from('broll_library').update(patch).eq('id', row.id))
     Object.assign(row, patch)
@@ -99,17 +98,14 @@ const upload = reactive({
   channel: 'any',
   description: '',
   sections: [] as string[],
-  feature_ids: [] as string[],
   files: [] as File[]
 })
 const uploading = ref(false)
 const progress = ref(new Map<string, number | 'done' | 'skipped' | 'failed'>())
 const uploadLibraryOptions = computed(() => [{ label: 'General (no product in it)', value: 'general' }, ...productOptions.value])
 const uploadChannelOptions = computed(() => [{ label: 'Any channel (hands only, a neutral shot)', value: 'any' }, ...activeChannels.value])
-const uploadFeatures = computed(() => upload.library === 'general' ? [] : featureOptions(upload.library))
-watch(() => upload.library, () => { upload.feature_ids = [] })
 function openUpload() {
-  Object.assign(upload, { description: '', sections: [], feature_ids: [], files: [] })
+  Object.assign(upload, { description: '', sections: [], files: [] })
   progress.value = new Map()
   uploadOpen.value = true
 }
@@ -170,12 +166,11 @@ async function uploadClips() {
         const row = must(await db.from('broll_library').insert({
           product_id: product?.id ?? null,
           channel_id: channelRow?.id ?? null,
-          any_channel: !channelRow,
+          channel_ids: channelRow ? [channelRow.id] : [],
           edited_path: editedPath,
           raw_path: rawPath,
           description,
           sections: upload.sections,
-          feature_ids: product ? upload.feature_ids : [],
           product_visible: !!product,
           duration: duration === null ? null : Math.round(duration * 10) / 10,
           raw_content_hash: hash
@@ -223,7 +218,7 @@ async function view(row: Clip) {
 <template>
   <div class="space-y-4">
     <p class="text-sm text-muted">
-      Every Live shoot's b-roll comes here: into its product's library, or the general one when the product isn't in it. The team can also upload clips it already has. Later shoots can use it instead of filming it again. A clip is only used on the channel that filmed it unless it's marked for any channel (hands only, a neutral pack shot).
+      Every Live shoot's b-roll comes here: into its product's library, or the general one when the product isn't in it. The team can also upload clips it already has. Later shoots can use it instead of filming it again. A clip is used only on the channels it's for (at first, the channel that filmed it); one for no channel in particular is for every channel (hands only, a neutral pack shot).
     </p>
     <div class="flex flex-wrap items-center gap-2">
       <UInput v-model="search" icon="i-lucide-search" placeholder="Search b-roll" class="w-full sm:w-64" />
@@ -255,9 +250,8 @@ async function view(row: Clip) {
           <div class="flex flex-wrap items-center gap-1.5">
             <UBadge :label="libraryLabel(row)" :icon="row.product_id ? 'i-lucide-package' : 'i-lucide-globe'" color="neutral" variant="subtle" size="sm" />
             <UBadge v-for="section in row.sections" :key="section" :label="section" color="neutral" variant="outline" size="sm" />
-            <UBadge v-for="feature in row.feature_ids" :key="feature" :label="featureName(feature)" icon="i-lucide-sparkles" color="primary" variant="subtle" size="sm" />
             <span class="text-xs text-muted">
-              <template v-if="channelName(row.channel_id)">{{ channelName(row.channel_id) }}</template>
+              {{ libraryChannelsLabel(row, channelName) }}
               <template v-if="row.source_shoot_id && shootCodes.get(row.source_shoot_id)"> · {{ shootCodes.get(row.source_shoot_id) }}</template>
               <template v-if="!row.source_shoot_id"> · Uploaded</template>
               <template v-if="seconds(row.duration)"> · {{ seconds(row.duration) }}</template>
@@ -266,14 +260,8 @@ async function view(row: Clip) {
           </div>
         </div>
         <div class="flex items-center gap-2">
-          <USwitch
-            :model-value="row.any_channel"
-            label="Any channel"
-            :disabled="!isAdmin"
-            @update:model-value="save(row, { any_channel: $event })"
-          />
           <UButton icon="i-lucide-play" label="View" size="xs" color="neutral" variant="subtle" :loading="opening === row.id" @click="view(row)" />
-          <UButton v-if="isAdmin" icon="i-lucide-tag" label="Edit" size="xs" color="neutral" variant="subtle" title="Fix its description, beats and features" @click="edit(row)" />
+          <UButton v-if="isAdmin" icon="i-lucide-tag" label="Edit" size="xs" color="neutral" variant="subtle" title="Fix its channels, description and beats" @click="edit(row)" />
           <UButton
             v-if="isAdmin"
             :icon="row.archived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
@@ -322,9 +310,6 @@ async function view(row: Clip) {
               @update:model-value="setUploadSections"
               @create="setUploadSections([...upload.sections, $event])"
             />
-          </UFormField>
-          <UFormField v-if="upload.library !== 'general'" label="Features" help="None: a generic clip, usable under any of the product's VOs.">
-            <USelectMenu v-model="upload.feature_ids" :items="uploadFeatures" value-key="value" multiple placeholder="Generic (no feature)" class="w-full" :disabled="uploading" />
           </UFormField>
         </div>
       </template>

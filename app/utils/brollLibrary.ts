@@ -7,10 +7,10 @@ import { dropboxCopyFile, dropboxRoot } from './dropboxUploader'
 /**
  * Put a Live shoot's b-roll in the libraries (shared/utils/brollLibrary.ts): copy each edited file
  * and its raw file into the library in Dropbox (nothing is downloaded), then record it. Safe to run
- * again: files already copied are kept, and clips already in the library keep their channel and archiving. Returns
+ * again: files already copied are kept, and clips already in the library keep their channels and archiving. Returns
  * how many clips the shoot has in the libraries.
  */
-export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundle: LoadedShoot, manifest: Pick<Manifest, 'clips'>, options: { general?: boolean, generic?: boolean } = {}): Promise<number> {
+export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundle: LoadedShoot, manifest: Pick<Manifest, 'clips'>, options: { general?: boolean } = {}): Promise<number> {
   const root = (await dropboxRoot()).toLowerCase()
   // back to a path relative to the root, in Dropbox's case
   const relative = (path: string) => path.toLowerCase().startsWith(`${root}/`) ? path.slice(root.length + 1) : path
@@ -19,8 +19,7 @@ export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundl
     brand: bundle.brand,
     product: bundle.product,
     channels: bundle.channels,
-    broll: bundle.broll,
-    features: bundle.statics?.features ?? []
+    broll: bundle.broll
   }, manifest, shootFolder(bundle), options)
   const rows = []
   for (const entry of entries) {
@@ -34,7 +33,6 @@ export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundl
       raw_path: raw ? relative(raw.path) : null,
       description: entry.description,
       sections: entry.sections,
-      feature_ids: entry.feature_ids,
       product_visible: entry.product_visible,
       duration: entry.duration,
       content_hash: edited.contentHash,
@@ -44,9 +42,21 @@ export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundl
     })
   }
   if (rows.length) {
-    // a clip already there gets its details and hashes refreshed; its channel and archiving stay as set
-    const { error } = await db.from('broll_library').upsert(rows, { onConflict: 'org_id,edited_path' })
-    if (error) throw error
+    // a clip already there gets its details and hashes refreshed; the channels it's for and its
+    // archiving stay as set. A new one is for the channel that filmed it.
+    const { data: there, error: thereError } = await db.from('broll_library').select('edited_path').in('edited_path', rows.map(row => row.edited_path))
+    if (thereError) throw thereError
+    const known = new Set((there ?? []).map(row => row.edited_path))
+    const fresh = rows.filter(row => !known.has(row.edited_path)).map(row => ({ ...row, channel_ids: row.channel_id ? [row.channel_id] : [] }))
+    const refreshed = rows.filter(row => known.has(row.edited_path))
+    if (fresh.length) {
+      const { error } = await db.from('broll_library').insert(fresh)
+      if (error) throw error
+    }
+    if (refreshed.length) {
+      const { error } = await db.from('broll_library').upsert(refreshed, { onConflict: 'org_id,edited_path' })
+      if (error) throw error
+    }
   }
   return rows.length
 }

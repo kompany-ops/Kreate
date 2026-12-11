@@ -45,7 +45,7 @@ async function addShoots() {
         shootState.value = new Map(shootState.value).set(shoot.id, 'No b-roll')
         continue
       }
-      const added = await addShootBrollToLibrary(db, bundle, manifest, { general: true, generic: true })
+      const added = await addShootBrollToLibrary(db, bundle, manifest, { general: true })
       total += added
       shootState.value = new Map(shootState.value).set(shoot.id, `In the library (${added})`)
     } catch (error) {
@@ -113,12 +113,11 @@ async function copyFootage() {
       must(await db.from('broll_library').insert({
         product_id: null,
         channel_id: channelRow?.id ?? null,
-        any_channel: !channelRow,
+        channel_ids: channelRow ? [channelRow.id] : [],
         edited_path: `${GENERAL_BROLL_LIBRARY}/edited/${into}/${stem}.mp4`,
         raw_path: rawPath,
         description: descriptionFromPath(file.path),
         sections: file.beats,
-        feature_ids: [],
         product_visible: false,
         raw_content_hash: copied.contentHash ?? file.contentHash
       }))

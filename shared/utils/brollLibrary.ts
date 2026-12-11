@@ -49,7 +49,6 @@ export interface LibraryEntry {
   raw_path: string | null
   description: string
   sections: string[]
-  feature_ids: string[]
   product_visible: boolean
   duration: number | null
   source_shoot_id: string
@@ -62,16 +61,16 @@ export interface LibraryShoot {
   product: { id: string, slug: string }
   channels: { id: string, slug: string }[]
   broll: { id: string, description: string, product_visible?: boolean }[]
-  features: { id: string, slug: string }[]
 }
 
 /**
  * The library clips a Live shoot's manifest makes: one per edited b-roll file (a file that filled
  * several shots, sections or features is listed under each in the manifest), in the product's
  * library unless no shot it was filmed for shows the product. Bringing in earlier shoots (Joe,
- * 2026-12-11) puts every clip in the general library (`general`) with no features (`generic`).
+ * 2026-12-11) puts every clip in the general library (`general`). Clips have no features: a shoot
+ * sets the feature of the library shot it uses one as.
  */
-export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'clips'>, shootFolder: string, options: { general?: boolean, generic?: boolean } = {}): LibraryEntry[] {
+export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'clips'>, shootFolder: string, options: { general?: boolean } = {}): LibraryEntry[] {
   const byFile = new Map<string, BrollClip[]>()
   for (const clip of manifest.clips) {
     if (clip.kind !== 'broll') continue
@@ -94,7 +93,6 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
     const visible = !shots.length || shots.some(shot => shot.product_visible !== false)
     const inProduct = visible && !options.general
     const library = inProduct ? productBrollLibrary(shoot.brand.slug, shoot.product.slug) : GENERAL_BROLL_LIBRARY
-    const featureSlugs = [...new Set(places.map(place => place.feature).filter((slug): slug is string => !!slug))]
     entries.push({
       from: { edited: `${shootFolder}/edited/${file}`, raw: first.raw_file ? `${shootFolder}/raw/${first.raw_file}` : null },
       library,
@@ -104,7 +102,6 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
       raw_path: first.raw_file ? libraryClipPath(library, 'raw', first.channel, shoot.shoot.code, prefixOf(first.channel, file) + baseName(first.raw_file)) : null,
       description: shots[0]?.description ?? first.shot?.description ?? '',
       sections: [...new Set(places.map(place => place.section))],
-      feature_ids: options.generic || !inProduct ? [] : featureSlugs.map(slug => shoot.features.find(feature => feature.slug === slug)?.id).filter((id): id is string => !!id),
       product_visible: visible,
       duration: first.duration,
       source_shoot_id: shoot.shoot.id,
@@ -120,11 +117,12 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
 export interface LibraryClipLike {
   id: string
   product_id: string | null
+  /** the channel that filmed it (its folder) */
   channel_id: string | null
-  any_channel: boolean
+  /** the channels it may be used on; empty for every channel */
+  channel_ids: string[]
   description: string
   sections: string[]
-  feature_ids: string[]
   archived: boolean
 }
 
@@ -155,15 +153,13 @@ export const shotSection = (shot: Pick<LibraryShotLike, 'format_id' | 'beat'>, s
 
 /**
  * Can a library clip go in this shot on this shoot? It's this product's or general, not archived,
- * on a channel of the shoot (or marked for any channel), and about the right feature: a shot for a
- * feature takes that feature's clips or generic ones; a generic shot goes under every VO, so only
- * generic clips.
+ * and for a channel of the shoot (or for every channel). Clips have no features: the shot's
+ * feature says which VOs it plays under.
  */
 export function libraryFits(clip: LibraryClipLike, shot: LibraryShotLike, shoot: { productId: string, channelIds: string[] }): boolean {
   if (clip.archived) return false
   if (clip.product_id && clip.product_id !== shoot.productId) return false
-  if (!clip.any_channel && !(clip.channel_id && shoot.channelIds.includes(clip.channel_id))) return false
-  return shot.feature_id ? !clip.feature_ids.length || clip.feature_ids.includes(shot.feature_id) : !clip.feature_ids.length
+  return !clip.channel_ids.length || clip.channel_ids.some(id => shoot.channelIds.includes(id))
 }
 
 export interface LibraryMatch<C> {
@@ -199,11 +195,15 @@ export function libraryMatches<C extends LibraryClipLike>(
 }
 
 /**
- * The channels a ticked library clip fills a shot on: the channel that filmed it, or every channel
- * the shot is filmed for when it's marked for any channel. Only the shot's own channels count.
+ * The channels a ticked library clip fills a shot on: the channels it's for, or every channel the
+ * shot is filmed for when it's for every channel. Only the shot's own channels count.
  */
-export const libraryChannels = (clip: Pick<LibraryClipLike, 'channel_id' | 'any_channel'>, shotChannels: (string | null)[]) =>
-  clip.any_channel ? shotChannels : shotChannels.filter(channel => channel === clip.channel_id || channel === null)
+export const libraryChannels = (clip: Pick<LibraryClipLike, 'channel_ids'>, shotChannels: (string | null)[]) =>
+  clip.channel_ids.length ? shotChannels.filter(channel => channel === null || clip.channel_ids.includes(channel)) : shotChannels
+
+/** A clip's channels as words: "Every channel", or the channels' names. */
+export const libraryChannelsLabel = (clip: Pick<LibraryClipLike, 'channel_ids'>, nameOf: (id: string) => string | null | undefined) =>
+  clip.channel_ids.length ? clip.channel_ids.map(id => nameOf(id) ?? 'A channel').join(', ') : 'Every channel'
 
 /** A library clip a shoot ticked for one of its b-roll shots. */
 export interface LibraryTick {

@@ -134,7 +134,7 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     db.from('still_shots').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at'),
     db.from('brand_kits').select('*').eq('brand_id', brand.id).maybeSingle(),
     db.from('product_features').select('id, slug, name').eq('product_id', product.id).order('sort_order'),
-    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, any_channel, description, sections, feature_ids, archived, edited_path, raw_path, duration, source_shoot_id, edit_version)').eq('shoot_id', shoot.id),
+    db.from('shoot_library_broll').select('id, shot_id, clip:broll_library(id, product_id, channel_id, channel_ids, description, sections, archived, edited_path, raw_path, duration, source_shoot_id, edit_version)').eq('shoot_id', shoot.id),
     db.from('shoot_text_formats').select('shots, sort_order, skipped_track_ids, format:text_formats(id, code, name, description, tracks:text_format_tracks(sort_order, track:music_tracks(id, title, path, duration, archived)))').eq('shoot_id', shoot.id),
     db.from('shoot_texts').select('*').eq('shoot_id', shoot.id).order('sort_order').order('created_at')
   ])

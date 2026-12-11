@@ -44,7 +44,7 @@ const props = defineProps<{
   filmedOn: (shot: BrollShot) => string[]
   /** the shoot's channel count: a shot filmed on all of them says nothing */
   channelCount: number
-  /** the shoot's channels: library clips filmed on them (or for any channel) can be ticked */
+  /** the shoot's channels: library clips for them (or for every channel) can be ticked */
   channelIds: string[]
   /** library clips ticked for its shots (B-roll libraries) */
   libraryTicks: LibraryTick[]
@@ -139,8 +139,17 @@ const library = useShotLibrary({
   shots: () => props.shots
 })
 // A library shot (from_library) is a library clip on the list as a shot of its own: its clip is
-// shown, viewed and edited (description, channel, beats, features) here, and nobody films it.
+// shown, viewed and edited (description, channels, beats) here, and nobody films it. Its
+// feature (the VOs it plays under) can change while the library is open; a clip used under a beat
+// it isn't tagged for is offered the tag.
 const libraryClipOf = (shot: Row<'broll_shots'>) => library.tickedFor(shot)[0]?.clip ?? null
+const channelName = (id: string) => channels.value.find(entry => entry.id === id)?.name
+/** a library shot's features, each checked for the once-per-video rule (clips have no features of their own) */
+function libraryFeatureItems(shot: Row<'broll_shots'>) {
+  const clip = libraryClipOf(shot)
+  if (!clip) return []
+  return features.value.map(feature => ({ ...feature, disabled: feature.value !== shot.feature_id && !!library.featureProblem(shot, clip, feature.value) }))
+}
 const editingClip = ref<Row<'broll_library'> | null>(null)
 async function clipEdited(patch: ClipPatch) {
   const clip = editingClip.value
@@ -255,10 +264,37 @@ async function remove(shot: Row<'broll_shots'>) {
               <UBadge label="Library" color="primary" variant="subtle" size="sm" title="A clip an earlier shoot filmed: nobody films it" />
               <UBadge
                 v-if="libraryClipOf(shot)"
-                :label="libraryClipOf(shot)!.any_channel ? 'Any channel' : channels.find(entry => entry.id === libraryClipOf(shot)!.channel_id)?.name ?? 'Its channel'"
+                :label="libraryChannelsLabel(libraryClipOf(shot)!, channelName)"
+                title="The channels whose videos use it (Edit to change)"
                 color="neutral"
                 variant="outline"
                 size="sm"
+              />
+              <!-- the VOs it plays under: generic (every VO of its format) or one feature's -->
+              <USelectMenu
+                v-if="features.length && libraryClipOf(shot)"
+                :model-value="shot.feature_id ?? undefined"
+                :items="libraryFeatureItems(shot)"
+                value-key="value"
+                placeholder="Generic"
+                icon="i-lucide-sparkles"
+                size="sm"
+                class="w-48"
+                :clear="!!shot.feature_id"
+                :disabled="!libraryOpenHere"
+                title="Only goes under VOs about this feature; Generic goes under any VO"
+                @update:model-value="library.setFeature(shot, ($event as string | undefined) ?? null)"
+              />
+              <!-- used under a beat it isn't tagged for: tag it, so later shoots find it there -->
+              <UButton
+                v-if="isAdmin && libraryClipOf(shot) && library.missingBeat(libraryClipOf(shot)!, shot.beat)"
+                :label="`Tag it ${shot.beat}`"
+                icon="i-lucide-tag"
+                size="xs"
+                color="warning"
+                variant="subtle"
+                :title="`The clip's beats (${libraryClipOf(shot)!.sections.join(', ') || 'none'}) don't include ${shot.beat}: add it, so later shoots find it under ${shot.beat}`"
+                @click="library.addBeat([libraryClipOf(shot)!.id], shot.beat)"
               />
               <UButton
                 v-if="isAdmin && libraryClipOf(shot) && library.clipById(libraryClipOf(shot)!.id)"
@@ -267,7 +303,7 @@ async function remove(shot: Row<'broll_shots'>) {
                 color="neutral"
                 variant="ghost"
                 aria-label="Edit this library clip"
-                title="Edit the clip: its channel, description, beats and features"
+                title="Edit the clip: its channels, description and beats"
                 @click="editingClip = library.clipById(libraryClipOf(shot)!.id)"
               />
               <UButton
@@ -343,17 +379,6 @@ async function remove(shot: Row<'broll_shots'>) {
                 size="sm"
               />
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
-              <!-- clips earlier shoots filmed that fit: tick them instead of filming it again -->
-              <UButton
-                v-if="libraryOpenHere && library.offers(shot)"
-                :label="library.labelFor(shot)"
-                icon="i-lucide-library"
-                size="xs"
-                :color="library.tickedFor(shot).length || library.suggestedFor(shot) ? 'primary' : 'neutral'"
-                variant="subtle"
-                title="B-roll earlier shoots filmed that fits this shot: add it as a shot of its own instead of filming it"
-                @click="library.pickNew({ beat: shot.beat, format_id: shot.format_id, description: shot.description, feature_id: shot.feature_id })"
-              />
               <UButton
                 v-if="props.draft"
                 icon="i-lucide-x"

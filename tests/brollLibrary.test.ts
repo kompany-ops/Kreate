@@ -38,21 +38,21 @@ describe('libraryEntries', () => {
       product_id: 'p1', channel_id: 'c1', product_visible: true,
       edited_path: 'popflex/cloud-hoodie/b-roll/edited/wellbymak/S008_IMG_1.mp4',
       raw_path: 'popflex/cloud-hoodie/b-roll/raw/wellbymak/S008_IMG_1.mov',
-      description: 'Hood going up slowly', sections: ['why', 'how'], feature_ids: ['f1'], source_shot_id: 'hood'
+      description: 'Hood going up slowly', sections: ['why', 'how'], source_shot_id: 'hood'
     })
     expect(couch).toMatchObject({ product_id: null, product_visible: false, edited_path: `${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_2.mp4` })
     // dropped in by hand: no shot, so it shows the product
     expect(loose).toMatchObject({ product_id: 'p1', product_visible: true, source_shot_id: null })
   })
 
-  it('brings earlier shoots into the general library, generic, with their beats', () => {
+  it('brings earlier shoots into the general library, with their beats', () => {
     const manifest = { clips: [
       clip('IMG_1', 'hood'),
       { ...clip('IMG_1', 'coffee', 'how', 'pockets'), file: 'wellbymak/b-roll/why/IMG_1.mp4' }
     ] } as unknown as Pick<Manifest, 'clips'>
-    const [hood] = libraryEntries(shoot, manifest, 'popflex/cloud-hoodie/shoots/S008', { general: true, generic: true })
+    const [hood] = libraryEntries(shoot, manifest, 'popflex/cloud-hoodie/shoots/S008', { general: true })
     expect(hood).toMatchObject({
-      product_id: null, product_visible: true, sections: ['why', 'how'], feature_ids: [],
+      product_id: null, product_visible: true, sections: ['why', 'how'],
       edited_path: `${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_1.mp4`, raw_path: `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_IMG_1.mov`
     })
   })
@@ -104,22 +104,22 @@ describe('footage from before Kreate', () => {
 
 describe('planning from the libraries', () => {
   const clip = (id: string, extra: Partial<LibraryTick['clip']> = {}) => ({
-    id, product_id: 'p1', channel_id: 'c1', any_channel: false, description: '', sections: ['why'], feature_ids: [] as string[], archived: false,
+    id, product_id: 'p1', channel_id: 'c1', channel_ids: ['c1'], description: '', sections: ['why'], archived: false,
     edited_path: `lib/${id}.mp4`, raw_path: null, duration: 2, ...extra
   })
   const shot = { id: 's1', description: 'Hood going up slowly, hair untouched', beat: 'why', format_id: 'f5', feature_id: null as string | null }
   const shoot = { productId: 'p1', channelIds: ['c1', 'c2'] }
 
-  it('fits clips of this product or general, on its channels or any, and about the right feature', () => {
+  it('fits clips of this product or general, for its channels or every channel, whatever the shot\'s feature', () => {
     expect(libraryFits(clip('a'), shot, shoot)).toBe(true)
     expect(libraryFits(clip('b', { product_id: null }), shot, shoot)).toBe(true)
     expect(libraryFits(clip('c', { product_id: 'p2' }), shot, shoot)).toBe(false)
-    expect(libraryFits(clip('d', { channel_id: 'c9' }), shot, shoot)).toBe(false)
-    expect(libraryFits(clip('e', { channel_id: 'c9', any_channel: true }), shot, shoot)).toBe(true)
+    expect(libraryFits(clip('d', { channel_id: 'c9', channel_ids: ['c9'] }), shot, shoot)).toBe(false)
+    expect(libraryFits(clip('e', { channel_id: 'c9', channel_ids: [] }), shot, shoot)).toBe(true)
+    // for several channels: fits when one of them is the shoot's
+    expect(libraryFits(clip('e2', { channel_id: 'c9', channel_ids: ['c9', 'c2'] }), shot, shoot)).toBe(true)
     expect(libraryFits(clip('f', { archived: true }), shot, shoot)).toBe(false)
-    // a generic shot goes under every VO: only generic clips; a feature's shot takes its own or generic
-    expect(libraryFits(clip('g', { feature_ids: ['pockets'] }), shot, shoot)).toBe(false)
-    expect(libraryFits(clip('g', { feature_ids: ['pockets'] }), { ...shot, feature_id: 'pockets' }, shoot)).toBe(true)
+    // clips have no features: a shot for one takes any clip that fits
     expect(libraryFits(clip('h'), { ...shot, feature_id: 'pockets' }, shoot)).toBe(true)
   })
 
@@ -137,7 +137,7 @@ describe('planning from the libraries', () => {
   it('covers a channel once it has the clips it needs from the library', () => {
     const ticks = [
       { id: 't1', shot_id: 's1', clip: clip('a') },
-      { id: 't2', shot_id: 's1', clip: clip('b', { any_channel: true }) }
+      { id: 't2', shot_id: 's1', clip: clip('b', { channel_ids: [] }) }
     ]
     expect([...libraryCoveredChannels(['s1'], ['c1', 'c2'], ticks, 1)].sort()).toEqual(['c1', 'c2'])
     expect([...libraryCoveredChannels(['s1'], ['c1', 'c2'], ticks, 2)]).toEqual(['c1'])

@@ -280,7 +280,7 @@ describe('the plan hash', () => {
 })
 
 describe('library b-roll (contract v6)', () => {
-  const libraryClip = { id: 'l1', product_id: null, channel_id: 'c9', any_channel: true, description: 'Hands only', sections: ['problem'], feature_ids: [], archived: false, edited_path: '_b-roll/edited/x/S008_IMG_7.mp4', raw_path: '_b-roll/raw/x/S008_IMG_7.mov', duration: 3 }
+  const libraryClip = { id: 'l1', product_id: null, channel_id: 'c9', channel_ids: [], description: 'Hands only', sections: ['problem'], archived: false, edited_path: '_b-roll/edited/x/S008_IMG_7.mp4', raw_path: '_b-roll/raw/x/S008_IMG_7.mov', duration: 3 }
   const withLibrary = (root?: string): ShootBundle => ({ ...bundle(), dropboxRoot: root, libraryBroll: [{ id: 't1', shot_id: 'b1', clip: libraryClip }] })
   const file = '/UGC/_b-roll/edited/x/S008_IMG_7.mp4'
 

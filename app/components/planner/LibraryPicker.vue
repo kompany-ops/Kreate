@@ -51,10 +51,10 @@ const sourceItems = [
   { label: 'General', value: 'general' }
 ]
 const channelItems = computed(() => {
-  const ids = [...new Set(matches.value.filter(match => !match.clip.any_channel).map(match => match.clip.channel_id).filter((id): id is string => !!id))]
+  const ids = [...new Set(matches.value.flatMap(match => match.clip.channel_ids))]
   return [
     { label: 'Every channel', value: 'all' },
-    ...(matches.value.some(match => match.clip.any_channel) ? [{ label: 'Any channel', value: 'any' }] : []),
+    ...(matches.value.some(match => !match.clip.channel_ids.length) ? [{ label: 'For every channel', value: 'any' }] : []),
     ...ids.map(id => ({ label: channelNameOf(id) ?? 'A channel', value: id }))
   ]
 })
@@ -63,8 +63,9 @@ const visible = computed(() => matches.value.filter((match) => {
   const clip = match.clip
   if (source.value === 'product' && !clip.product_id) return false
   if (source.value === 'general' && clip.product_id) return false
-  if (channel.value === 'any' && !clip.any_channel) return false
-  if (channel.value !== 'all' && channel.value !== 'any' && (clip.any_channel || clip.channel_id !== channel.value)) return false
+  if (channel.value === 'any' && clip.channel_ids.length) return false
+  // a channel: the clips for it, and those for every channel
+  if (channel.value !== 'all' && channel.value !== 'any' && clip.channel_ids.length && !clip.channel_ids.includes(channel.value)) return false
   if (sameBeat.value && !match.sameSection) return false
   if (tickedOnly.value && !chosen.value.has(clip.id)) return false
   const text = `${clip.description} ${clip.sections.join(' ')}`.toLowerCase()
@@ -115,10 +116,10 @@ function clearFilters() {
     <template #body>
       <p class="mb-3 text-xs text-muted">
         <template v-if="asShots">
-          Clips earlier shoots filmed that fit this beat, best first. Choose the ones to use, then add them: each becomes a shot of its own on the list, used on the channel that filmed it (or every channel, for one marked for any channel), and nobody films it.
+          Clips earlier shoots filmed that fit this beat, best first. Choose the ones to use, then add them: each becomes a shot of its own on the list, used on the channels it's for (or every channel, for one for none in particular), and nobody films it.
         </template>
         <template v-else>
-          Clips earlier shoots filmed that fit this shot, best first. Choose the ones to use, then add them: each fills the shot on the channel that filmed it (or every channel, for one marked for any channel), so they don't film it again.
+          Clips earlier shoots filmed that fit this shot, best first. Choose the ones to use, then add them: each fills the shot on the channels it's for (or every channel, for one for none in particular), so they don't film it again.
         </template>
       </p>
       <div v-if="picking && matches.length" class="mb-3 space-y-2">
@@ -152,7 +153,7 @@ function clearFilters() {
               <UBadge v-if="match.sameSection" label="Same beat" color="primary" variant="subtle" size="sm" />
               <UBadge v-else-if="match.likeness >= 0.34" label="Similar" color="primary" variant="subtle" size="sm" />
               <UBadge :label="match.clip.product_id ? 'This product' : 'General'" color="neutral" variant="subtle" size="sm" />
-              <UBadge :label="match.clip.any_channel ? 'Any channel' : channelNameOf(match.clip.channel_id) ?? 'Its channel'" color="neutral" variant="outline" size="sm" />
+              <UBadge :label="libraryChannelsLabel(match.clip, channelNameOf)" color="neutral" variant="outline" size="sm" />
               <span class="text-xs text-muted">{{ match.clip.sections.join(', ') }}<template v-if="match.clip.duration"> · {{ Math.round(Number(match.clip.duration) * 10) / 10 }}s</template></span>
             </div>
           </div>
