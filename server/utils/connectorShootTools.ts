@@ -860,7 +860,7 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('use_library_broll', {
     title: 'Use library b-roll',
-    description: 'Use library clips on a shoot instead of filming them again, or take them off (until the shoot goes to editing). A clip added for a structured format\'s b-roll becomes a library shot of its own on the b-roll list, under the beat of the shot you name (or the section and beat you give), with the clip\'s description: nobody films it, and it\'s used on the channel that filmed it, or every channel when it\'s marked for any channel. A clip added for a text video format\'s shot (a fixed place in the format) fills that shot. A clip already on the shoot can\'t be added twice. Use clip ids from get_broll_library, and say what you added.',
+    description: 'Use library clips on a shoot instead of filming them again, or take them off (until the shoot goes to editing). A clip added for a structured format\'s b-roll becomes a library shot of its own on the b-roll list, under the beat of the shot you name (or the section and beat you give), with the clip\'s description: nobody films it, and it\'s used on the channel that filmed it, or every channel when it\'s marked for any channel. A clip added for a text video format\'s shot (a fixed place in the format) fills that shot. A clip never plays twice in one video: it can go on another format, or another feature\'s shots in the same format, but not twice in one format otherwise. Use clip ids from get_broll_library, and say what you added.',
     inputSchema: z.object({
       shoot: shootArg,
       ticks: z.array(z.object({
@@ -878,7 +878,16 @@ export function registerShootTools(kit: ShootToolKit) {
     if (['editing', 'edited'].includes(bundle.shoot.status)) return failure(`${bundle.shoot.code} has gone to editing: its library b-roll is set.`)
     const clips = list(await db.from('broll_library').select('*').in('id', [...new Set(ticks.map(tick => tick.clip_id))]))
     const fit = { productId: bundle.product.id, channelIds: bundle.channels.map(channel => channel.id) }
-    const onShoot = new Set((bundle.libraryBroll ?? []).map(tick => tick.clip.id))
+    // where each clip plays already: never twice in one video (libraryClipFits)
+    const placesOf = new Map<string, { format_id: string | null, text_format_id: string | null, feature_id: string | null }[]>()
+    for (const tick of bundle.libraryBroll ?? []) {
+      const on = bundle.broll.find(entry => entry.id === tick.shot_id)
+      if (on) placesOf.set(tick.clip.id, [...(placesOf.get(tick.clip.id) ?? []), { format_id: on.format_id, text_format_id: on.text_format_id ?? null, feature_id: on.feature_id }])
+    }
+    const twice = (clip: { id: string, description: string }, place: { format_id: string | null, text_format_id: string | null, feature_id: string | null }) => {
+      if (!libraryClipFits(placesOf.get(clip.id) ?? [], place)) throw new Error(`Library clip "${clip.description}" would play twice in one video: it's on this format already (another format, or another feature's shots, are fine).`)
+      placesOf.set(clip.id, [...(placesOf.get(clip.id) ?? []), place])
+    }
     let order = Math.max(0, ...bundle.broll.map(shot => shot.sort_order))
     const added: { shot_id: string, clip: string, section: string, beat: string }[] = []
     let filled = 0
@@ -896,18 +905,19 @@ export function registerShootTools(kit: ShootToolKit) {
       }
       const clip = clips.find(entry => entry.id === tick.clip_id)
       if (!clip) throw new Error(`There's no library clip ${tick.clip_id}: get_broll_library lists them.`)
-      if (onShoot.has(clip.id)) throw new Error(`Library clip "${clip.description}" is on ${bundle.shoot.code} already.`)
       // a text video format's shot is a fixed place in the format: the clip fills it
       if (shot?.text_format_id) {
         if (!libraryFits(clip, shot, fit)) throw new Error(`Library clip "${clip.description}" doesn't fit "${shot.description}": it has to be this product's or general, on one of the shoot's channels (or for any channel), and generic.`)
+        twice(clip, { format_id: null, text_format_id: shot.text_format_id, feature_id: null })
         check(await db.from('shoot_library_broll').insert({ shoot_id: bundle.shoot.id, shot_id: shot.id, library_clip_id: clip.id }))
-        onShoot.add(clip.id)
         filled++
         continue
       }
       // otherwise a library shot of its own, under the named shot's beat or the section and beat given
       let formatId: string | null
       let beat: string
+      // a named shot for one feature: the library shot is for it too (only under VOs about it)
+      const featureId = shot?.feature_id ?? null
       if (shot) {
         formatId = shot.format_id
         beat = shot.beat
@@ -919,15 +929,15 @@ export function registerShootTools(kit: ShootToolKit) {
         formatId = section.formatId
         beat = name
       }
-      if (!libraryFits(clip, { id: '', description: clip.description, beat, format_id: formatId, feature_id: null }, fit)) {
-        throw new Error(`Library clip "${clip.description}" doesn't fit this shoot: it has to be this product's or general, on one of the shoot's channels (or for any channel), and generic.`)
+      if (!libraryFits(clip, { id: '', description: clip.description, beat, format_id: formatId, feature_id: featureId }, fit)) {
+        throw new Error(`Library clip "${clip.description}" doesn't fit this shoot: it has to be this product's or general, on one of the shoot's channels (or for any channel), and for the shot's feature or generic.`)
       }
+      twice(clip, { format_id: formatId, text_format_id: null, feature_id: featureId })
       const row = check(await db.from('broll_shots').insert({
-        shoot_id: bundle.shoot.id, channel_id: null, format_id: formatId, beat, description: clip.description,
+        shoot_id: bundle.shoot.id, channel_id: null, format_id: formatId, beat, feature_id: featureId, description: clip.description,
         product_visible: clip.product_visible, from_library: true, sort_order: ++order
       }).select('id').single())!
       check(await db.from('shoot_library_broll').insert({ shoot_id: bundle.shoot.id, shot_id: row.id, library_clip_id: clip.id }))
-      onShoot.add(clip.id)
       added.push({ shot_id: row.id, clip: clip.description, section: planFormats(bundle).find(format => format.id === formatId)?.code ?? 'general', beat })
     }
     return text({

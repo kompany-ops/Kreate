@@ -226,3 +226,21 @@ export function libraryCoveredChannels(groupIds: string[], channels: (string | n
   }
   return new Set(channels.filter(channel => (count.get(channel) ?? 0) >= Math.max(1, needed)))
 }
+
+/** Where a shot plays: its structured format's videos, or its text video format's. */
+export interface LibraryPlace { format_id: string | null, text_format_id?: string | null, feature_id: string | null }
+
+/**
+ * Can a library clip go on this place too, given the shots it's on already (Joe, 2026-12-11: as long
+ * as it never plays twice in one video)? Shots of different formats are never in one video, so
+ * anything goes there. Within one structured format a VO is about one feature, so two shots for
+ * different features never meet, but generic b-roll goes under every VO. A text video format's
+ * shots all play in each of its videos.
+ */
+export function libraryClipFits(onShots: LibraryPlace[], place: LibraryPlace): boolean {
+  return onShots.every((shot) => {
+    if (shot.text_format_id || place.text_format_id) return shot.text_format_id !== place.text_format_id
+    return shot.format_id !== place.format_id
+      || (!!shot.feature_id && !!place.feature_id && shot.feature_id !== place.feature_id)
+  })
+}

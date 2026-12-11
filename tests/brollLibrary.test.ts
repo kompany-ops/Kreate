@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Manifest } from '../shared/utils/manifest'
 import type { LibraryTick } from '../shared/utils/brollLibrary'
-import { GENERAL_BROLL_LIBRARY, beatsFromFolders, descriptionFromPath, descriptionLikeness, libraryCoveredChannels, libraryEntries, libraryFits, libraryMatches } from '../shared/utils/brollLibrary'
+import { GENERAL_BROLL_LIBRARY, beatsFromFolders, libraryClipFits, descriptionFromPath, descriptionLikeness, libraryCoveredChannels, libraryEntries, libraryFits, libraryMatches } from '../shared/utils/brollLibrary'
 import { slugify } from '../shared/utils/slots'
 
 const shoot = {
@@ -67,6 +67,24 @@ describe('library names', () => {
       [`${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_how_IMG_9.mp4`, `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_how_IMG_9.mov`],
       [`${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_8.mp4`, `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_IMG_8.mov`]
     ])
+  })
+})
+
+describe('a library clip on several shots', () => {
+  const place = (format_id: string | null, feature_id: string | null = null, text_format_id: string | null = null) => ({ format_id, feature_id, text_format_id })
+  it('never plays twice in one video', () => {
+    // another format: never in the same video
+    expect(libraryClipFits([place('F01')], place('F04'))).toBe(true)
+    // the same format: generic b-roll goes under every VO, so not twice
+    expect(libraryClipFits([place('F01')], place('F01'))).toBe(false)
+    expect(libraryClipFits([place('F01', 'gut')], place('F01'))).toBe(false)
+    // the same format, different features: a VO is about one, so they never meet
+    expect(libraryClipFits([place('F01', 'gut')], place('F01', 'clean-bowl'))).toBe(true)
+    expect(libraryClipFits([place('F01', 'gut')], place('F01', 'gut'))).toBe(false)
+    // a text video format's shots all play in each of its videos
+    expect(libraryClipFits([place(null, null, 'TF1')], place(null, null, 'TF1'))).toBe(false)
+    expect(libraryClipFits([place(null, null, 'TF1')], place('F01'))).toBe(true)
+    expect(libraryClipFits([], place('F01'))).toBe(true)
   })
 })
 

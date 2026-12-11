@@ -135,7 +135,8 @@ const library = useShotLibrary({
   channelIds: () => props.channelIds,
   ticks: () => props.libraryTicks,
   changed: () => emit('changed'),
-  nextOrder
+  nextOrder,
+  shots: () => props.shots
 })
 // A library shot (from_library) is a library clip on the list as a shot of its own: its clip is
 // shown, viewed and edited (description, channel, beats, features) here, and nobody films it.

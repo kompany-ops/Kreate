@@ -80,7 +80,8 @@ const library = useShotLibrary({
   productId: () => props.bundle.shoot.product_id,
   channelIds: () => props.bundle.channels.map(channel => channel.id),
   ticks: () => props.bundle.libraryBroll ?? [],
-  changed: () => emit('changed')
+  changed: () => emit('changed'),
+  shots: () => props.bundle.broll
 })
 const libraryOpen = computed(() => !['editing', 'edited'].includes(props.bundle.shoot.status))
 const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'

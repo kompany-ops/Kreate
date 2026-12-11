@@ -22,8 +22,8 @@ function edited(patch: ClipPatch) {
 const picking = computed(() => props.library.picking.value)
 /** choosing clips to add as shots of their own under a beat (the B-roll tab), not for one shot */
 const asShots = computed(() => props.library.adding.value)
-/** a clip already on the shoot can't be added as another shot */
-const taken = (id: string) => asShots.value && props.library.onShoot.value.has(id)
+/** a clip that would play twice in one video can't be added (another format, or another feature's shots, are fine) */
+const taken = (id: string) => !!picking.value && !props.library.canAdd(id, picking.value) && !onShot.value.has(id)
 const open = computed({ get: () => !!picking.value, set: (value: boolean) => { if (!value) props.library.picking.value = null } })
 const channelNameOf = (id: string | null) => channels.value.find(entry => entry.id === id)?.name ?? null
 
@@ -148,7 +148,7 @@ function clearFilters() {
               {{ match.clip.description || 'No description' }}
             </p>
             <div class="flex flex-wrap items-center gap-1.5">
-              <UBadge v-if="taken(match.clip.id)" label="On the shoot" icon="i-lucide-check" color="success" variant="subtle" size="sm" />
+              <UBadge v-if="taken(match.clip.id)" label="In these videos already" icon="i-lucide-check" color="success" variant="subtle" size="sm" />
               <UBadge v-if="match.sameSection" label="Same beat" color="primary" variant="subtle" size="sm" />
               <UBadge v-else-if="match.likeness >= 0.34" label="Similar" color="primary" variant="subtle" size="sm" />
               <UBadge :label="match.clip.product_id ? 'This product' : 'General'" color="neutral" variant="subtle" size="sm" />

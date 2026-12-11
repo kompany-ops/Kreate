@@ -1,6 +1,6 @@
 import type { Row } from '#shared/types/models'
 import type { LibraryTick } from '#shared/utils/brollLibrary'
-import { libraryMatches } from '#shared/utils/brollLibrary'
+import { libraryClipFits, libraryMatches } from '#shared/utils/brollLibrary'
 import { slugify } from '#shared/utils/slots'
 
 // B-roll libraries, step 2: clips earlier shoots filmed (this product's, or general ones without the
@@ -22,6 +22,8 @@ export function useShotLibrary(options: {
   changed: () => void
   /** the next b-roll sort order, for shots added from the library */
   nextOrder?: () => number
+  /** the shoot's b-roll shots: where each clip already plays */
+  shots?: () => Pick<Row<'broll_shots'>, 'id' | 'format_id' | 'text_format_id' | 'feature_id'>[]
 }) {
   const db = useDb()
   const run = useAction()
@@ -62,6 +64,15 @@ export function useShotLibrary(options: {
   /** every library clip already on the shoot (on any shot) */
   const onShoot = computed(() => new Set(options.ticks().map(tick => tick.clip.id)))
   /**
+   * Can a clip go on this target too? Never twice in one video (libraryClipFits): any other format,
+   * or another feature's shots in the same one.
+   */
+  function canAdd(clipId: string, target: PickTarget & { text_format_id?: string | null }) {
+    const shots = options.shots?.() ?? []
+    const places = options.ticks().filter(tick => tick.clip.id === clipId).map(tick => shots.find(shot => shot.id === tick.shot_id)).filter(shot => !!shot)
+    return libraryClipFits(places, { format_id: target.format_id, text_format_id: target.text_format_id ?? null, feature_id: target.feature_id })
+  }
+  /**
    * Add each chosen clip as a shot of its own under the target's beat (as if added to the list by
    * hand), with the clip's description, and the clip ticked on it. Returns how many were added.
    */
@@ -76,6 +87,8 @@ export function useShotLibrary(options: {
           channel_id: null,
           format_id: target.format_id,
           beat: target.beat,
+          // for the target's feature (a shot for one): only under VOs about it
+          feature_id: target.feature_id,
           description: clip.description,
           product_visible: clip.product_visible,
           from_library: true,
@@ -140,6 +153,6 @@ export function useShotLibrary(options: {
   const clipById = (id: string) => clips.value.find(clip => clip.id === id) ?? null
   /** beats already used in the library, offered when editing a clip */
   const knownSections = computed(() => [...new Set(clips.value.flatMap(clip => clip.sections))])
-  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, adding, pickFor, pickNew, onShoot, addShots, setTicked, setTicks, viewing, viewClip, updateClip, clipById, knownSections }
+  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, adding, pickFor, pickNew, onShoot, addShots, setTicked, setTicks, viewing, viewClip, updateClip, clipById, knownSections, canAdd }
 }
 export type ShotLibrary = ReturnType<typeof useShotLibrary>
