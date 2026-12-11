@@ -22,7 +22,7 @@ const editable = computed(() => props.draft && isAdmin.value)
 const library = shallowRef<Row<'static_formats'>[]>([])
 run(async () => {
   const rows = await db.from('static_formats').select('*').eq('archived', false).order('code')
-  library.value = (must(rows) ?? []) as Row<'static_formats'>[]
+  library.value = ((must(rows) ?? []) as Row<'static_formats'>[]).map(catalogueRow)
 })
 const addable = computed(() => library.value
   .filter(format => !statics.value.formats.some(entry => entry.id === format.id))
@@ -203,7 +203,7 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
       <p v-if="!statics.formats.length" class="py-4 text-center text-sm text-muted">
         No static formats on this shoot.
         <template v-if="editable && !library.length">
-          Make some in <NuxtLink to="/library?tab=statics" class="text-primary">Library → Statics</NuxtLink> first.
+          Turn on Kanvas's formats in <NuxtLink to="/library?tab=statics" class="text-primary">Library → Statics</NuxtLink> first.
         </template>
       </p>
 

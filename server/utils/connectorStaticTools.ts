@@ -1,14 +1,15 @@
 import * as z from 'zod/v4'
 import type { Row } from '#shared/types/models'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
-import type { BrandKitInput, StaticCopyInput, StaticFormatInput } from '#shared/utils/staticPlan'
+import type { BrandKitInput, StaticCopyInput } from '#shared/utils/staticPlan'
+import type { CatalogueFormat } from '#shared/utils/kanvasCatalogue'
 import type { StillKind } from '#shared/utils/statics'
 import type { ShootToolKit } from './connectorShootTools'
 import type { ConnectorDb, ToolResult } from './connectorTools'
 
-// The AI connector's static ad tools (docs/spec-statics.md §9): the Library's static formats (with
-// their example ads shown to the AI as images), a brand's design kit, and a draft shoot's static
-// copy and stills. Each goes through the same shared code as the app (shared/utils/staticPlan.ts),
+// The AI connector's static ad tools (docs/spec-statics.md §9): Kanvas's catalogue of tested static
+// formats (with their example ads shown to the AI as images; turned on per organisation, never made),
+// a brand's design kit, and a draft shoot's static copy and stills. Each goes through the same shared code as the app (shared/utils/staticPlan.ts),
 // as the person, so the database's rules apply. What the AI adds is tagged "ai-draft" until a person
 // saves it in Kreate.
 
@@ -24,38 +25,6 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 const withDraftTag = (tags: string[] | undefined) => [...new Set([...(tags ?? []).map(tag => tag.trim().toLowerCase()).filter(Boolean), AI_DRAFT_TAG])]
 
 // --- example ads: fetching them for Kreate, and showing them to the AI ---------------------------
-
-/** Hosts an example ad's URL may not point at: this machine and private networks. */
-function privateHost(hostname: string) {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true
-  if (host === '::1' || host === '::' || /^f[cd][0-9a-f]{2}:/.test(host) || host.startsWith('fe80:')) return true
-  const ip = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/)
-  if (!ip) return false
-  const [a, b] = [Number(ip[1]), Number(ip[2])]
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
-}
-
-/** An example ad from a URL the AI gave: an image or PDF, at most 20 MB. */
-async function fetchReference(url: string): Promise<{ blob: Blob, type: string }> {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    throw new Error(`"${url}" isn't a web address.`)
-  }
-  if (!['https:', 'http:'].includes(parsed.protocol) || privateHost(parsed.hostname)) throw new Error(`Kreate can't fetch ${url}: give a public http(s) link to the image.`)
-  const response = await fetch(parsed, { redirect: 'follow', signal: AbortSignal.timeout(20_000) }).catch(() => null)
-  if (!response) throw new Error(`Couldn't reach ${url}.`)
-  if (response.url && privateHost(new URL(response.url).hostname)) throw new Error(`Kreate can't fetch ${url}: it leads somewhere private.`)
-  if (!response.ok) throw new Error(`Couldn't fetch ${url} (${response.status}).`)
-  const type = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
-  if (!STATIC_REFERENCE_TYPES[type]) throw new Error(`${url} isn't an image Kreate takes (${type || 'unknown type'}): use a PNG, JPG, WebP, GIF or PDF link, not a web page.`)
-  if (Number(response.headers.get('content-length')) > MAX_STATIC_REFERENCE_BYTES) throw new Error(`${url} is over 20 MB.`)
-  const buffer = await response.arrayBuffer()
-  if (buffer.byteLength > MAX_STATIC_REFERENCE_BYTES) throw new Error(`${url} is over 20 MB.`)
-  return { blob: new Blob([buffer], { type }), type }
-}
 
 /** at most this many example ads go to the AI as images in one answer, each at most this size */
 const MAX_SHOWN_IMAGES = 6
@@ -89,34 +58,10 @@ async function referenceImages(urls: { number: number, url: string | undefined, 
 
 // --- inputs ------------------------------------------------------------------------------------
 
-const slotInput = z.object({
-  label: z.string().min(1).max(80).describe('What the slot is, e.g. Headline, Note body, Button'),
-  key: z.string().max(60).optional().describe('Its key in copy, lowercase snake case (made from the label if left out)'),
-  max_words: z.number().int().min(1).max(200).nullable().optional().describe('The most words it fits'),
-  guidance: z.string().max(1000).nullable().optional().describe('What to write in it'),
-  example: z.string().max(1000).nullable().optional().describe('An example, as it reads on the ad'),
-  required: z.boolean().optional().describe('Every copy must fill it (default true)')
-})
 const rulesInput = z.object({
-  always: z.array(z.string().min(1).max(300)).max(20).optional().describe('What every ad in it must do'),
-  never: z.array(z.string().min(1).max(300)).max(20).optional().describe('What no ad in it may do')
+  always: z.array(z.string().min(1).max(300)).max(20).optional().describe('What every ad must do'),
+  never: z.array(z.string().min(1).max(300)).max(20).optional().describe('What no ad may do')
 })
-const formatInputs = {
-  name: z.string().min(1).max(120).optional(),
-  description: z.string().max(2000).nullable().optional().describe('What the ad looks like: layout, what\'s on it'),
-  mechanism: z.string().max(2000).nullable().optional().describe('Why it works: what makes people stop and read'),
-  slots: z.array(slotInput).min(1).max(12).optional().describe('Every piece of copy it takes, in order, replacing the current ones'),
-  variants: z.array(z.enum(STATIC_VARIANTS)).min(1).max(4).optional()
-    .describe('What it can be made with: text (copy only), text_product (with the product), text_avatar (with a person), text_product_avatar (both). Replaces the current list.'),
-  rules: rulesInput.optional().describe('Always and never rules for the design; a list you pass replaces that list'),
-  plate: z.boolean().optional().describe('true: the AI renders a background plate and Kanvas sets the rest over it'),
-  text_render: z.enum(['ai', 'overlay']).optional().describe('ai: the image AI draws the text; overlay: Kanvas sets the text over the image in the brand\'s fonts. For an iPhone screen use template instead.'),
-  template: z.enum(STATIC_TEMPLATES).nullable().optional().describe('Make it one of Kanvas\'s built-in iPhone screens, drawn by code with no image AI and no example ad needed: ios-notes (a Notes page: title, body; text only), ios-airdrop (an AirDrop request with the product photo: sender; with the product only), ios-messages (an iMessage conversation: contact, thread, where the thread is one message per line starting them: or me:, and a line [photo] is a picture of the product; text or with the product). It sets the slots, variants and sizes (9x16), so don\'t pass those. null: back to the image AI.'),
-  sizes: z.array(z.enum(STATIC_SIZES)).min(1).max(3).optional().describe('Sizes to render: 4x5, 1x1, 9x16'),
-  tags: z.array(z.string().min(1).max(40)).max(12).optional(),
-  notes: z.string().max(4000).nullable().optional()
-}
-type FormatArgs = Omit<StaticFormatInput, 'rules' | 'reference_images' | 'code'> & { rules?: { always?: string[], never?: string[] }, organisation?: string }
 
 const copySlotInput = z.object({
   slot: z.string().min(1).max(60).describe('The slot\'s key, as get_static_formats lists it'),
@@ -130,193 +75,107 @@ const stillKindInput = z.enum(STILL_KINDS).describe('product (photos of the prod
 export function registerStaticTools(kit: StaticToolKit) {
   const { server, guarded, text, failure, link, paths, organisationArg } = kit
   const shootArg = z.string().min(2).max(10).describe('The shoot code, e.g. S008')
-  const formatLink = (id: string) => link(`/library?tab=statics&open=${id}`)
+  const formatLink = () => link('/library?tab=statics')
   const staticsLink = (code: string) => link(`${paths.shoot(code)}?tab=statics`)
 
-  async function formatByCode(db: ConnectorDb, code: string) {
-    const row = check(await db.from('static_formats').select('*').eq('code', code.trim().toUpperCase()).maybeSingle())
-    if (!row) throw new Error(`There's no static format ${code.toUpperCase()}. get_static_formats lists them.`)
-    return row
+  /** a catalogue format by its id or the organisation's SF code for it */
+  function catalogueOf(rows: Row<'static_formats'>[], value: string) {
+    const wanted = value.trim().toLowerCase()
+    const byCode = rows.find(row => row.code.toLowerCase() === wanted)
+    if (byCode && !byCode.catalogue_id) throw new Error(`${byCode.code} is from before Kanvas's catalogue and hasn't been tested: it can't be used.`)
+    const entry = catalogueFormat(byCode?.catalogue_id ?? wanted)
+    if (!entry) throw new Error(`There's no static format "${value}". get_static_formats lists Kanvas's catalogue.`)
+    return entry
   }
 
-  async function describeFormat(db: ConnectorDb, row: Row<'static_formats'>) {
-    const refs = parseStaticReferences(row.reference_images)
-    const urls = await signedStaticReferences(db, refs.map(ref => ref.path))
+  function describeCatalogue(entry: CatalogueFormat, row: Row<'static_formats'> | null) {
     return {
-      code: row.code,
-      name: row.name,
-      description: row.description,
-      mechanism: row.mechanism,
-      slots: parseStaticSlots(row.slots),
-      variants: row.variants,
-      rules: parseStaticRules(row.rules),
-      plate: row.plate,
-      text_render: row.text_render,
-      ...(row.template ? { template: row.template } : {}),
-      sizes: row.sizes,
-      tags: row.tags,
-      ai_draft: row.tags.includes(AI_DRAFT_TAG),
-      notes: row.notes,
-      archived: row.archived,
-      references: refs.map((ref, index) => ({ number: index + 1, file: ref.path.split('.').pop(), source_url: ref.source_url, url: urls[ref.path], path: ref.path })),
-      link: formatLink(row.id)
+      id: entry.id,
+      ...(row ? { code: row.code } : {}),
+      on: !!row && !row.archived,
+      name: entry.name,
+      made_as: catalogueMadeAs(entry),
+      ...(entry.template ? { template: entry.template } : {}),
+      description: entry.description,
+      mechanism: entry.mechanism,
+      slots: entry.slots,
+      variants: entry.variants,
+      sizes: entry.sizes,
+      rules: entry.rules
     }
   }
-
-  /** Store each URL as an example ad of the format; what couldn't be fetched comes back as notes. */
-  async function addReferences(db: ConnectorDb, row: Row<'static_formats'>, urls: string[]) {
-    const problems: string[] = []
-    let added = 0
-    for (const url of urls) {
-      try {
-        const { blob, type } = await fetchReference(url)
-        await addStaticReference(db, row, blob, type, url)
-        added++
-      } catch (caught) {
-        problems.push(caught instanceof Error ? caught.message : `Couldn't add ${url}.`)
-      }
-    }
-    return { added, problems }
-  }
-
-  const formatColumns = (input: FormatArgs, current?: Row<'static_formats'>): StaticFormatInput => ({
-    ...(input.name !== undefined ? { name: input.name } : {}),
-    ...(input.description !== undefined ? { description: input.description } : {}),
-    ...(input.mechanism !== undefined ? { mechanism: input.mechanism } : {}),
-    ...(input.slots !== undefined ? { slots: input.slots } : {}),
-    ...(input.variants !== undefined ? { variants: input.variants } : {}),
-    ...(input.rules !== undefined ? { rules: { ...parseStaticRules(current?.rules), ...input.rules } } : {}),
-    ...(input.plate !== undefined ? { plate: input.plate } : {}),
-    ...(input.text_render !== undefined ? { text_render: input.text_render } : {}),
-    ...(input.template !== undefined ? { template: input.template } : {}),
-    ...(input.sizes !== undefined ? { sizes: input.sizes } : {}),
-    ...(input.notes !== undefined ? { notes: input.notes } : {})
-  })
 
   // --- static formats ------------------------------------------------------------------------------
   server.registerTool('get_static_formats', {
     title: 'Get static formats',
-    description: 'The Library\'s static ad formats (designs for image ads: their copy slots, variants, rules, sizes). With `format`, one format in full with its example ads shown to you as images, so you can see what it looks like.',
+    description: 'Kanvas\'s catalogue of tested static ad formats (designs for image ads: their copy slots, variants, rules, sizes), and which are on for the organisation (only those can go on a shoot, by their SF code). Nobody makes or proposes formats: new ones come when Kanvas has tested them. With `format`, one format in full with its example ad shown to you as an image.',
     inputSchema: z.object({
-      format: z.string().max(20).optional().describe('A static format code, e.g. SF03, to see it in full with its example ads'),
-      archived: z.boolean().optional().describe('true: include archived formats'),
+      format: z.string().max(40).optional().describe('A format\'s SF code or catalogue id (e.g. sale-banner), to see it in full with its example ad'),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: true }
-  }, guarded(async ({ format, archived }: { format?: string, archived?: boolean, organisation?: string }, org, db): Promise<ToolResult> => {
+  }, guarded(async ({ format }: { format?: string, organisation?: string }, org, db): Promise<ToolResult> => {
+    const rows = check(await db.from('static_formats').select('*').order('code')) ?? []
+    const rowOf = (id: string) => rows.find(row => row.catalogue_id === id) ?? null
     if (format) {
-      const row = await formatByCode(db, format)
-      const described = await describeFormat(db, row)
-      const { shown, skipped } = await referenceImages(described.references)
+      const entry = catalogueOf(rows, format)
+      const row = rowOf(entry.id)
+      const exampleUrl = link(catalogueExampleUrl(entry))
+      const { shown } = await referenceImages([{ number: 1, url: exampleUrl, path: entry.example }])
       const result = text({
         organisation: org.name,
-        ...described,
-        references: described.references.map(({ path: _path, ...ref }) => ref),
-        images: shown.length
-          ? `The ${shown.length} example ad${shown.length === 1 ? '' : 's'} below ${shown.length === 1 ? 'is' : 'are'} references ${described.references.filter(ref => !skipped.includes(ref.number)).map(ref => ref.number).join(', ')}, in order.`
-          : 'No example ads to show.',
-        ...(skipped.length ? { not_shown: `Reference${skipped.length === 1 ? '' : 's'} ${skipped.join(', ')} (a PDF, too large, or past the first ${MAX_SHOWN_IMAGES}): open the url to see ${skipped.length === 1 ? 'it' : 'them'}.` } : {})
+        ...describeCatalogue(entry, row),
+        example_ad: exampleUrl,
+        images: shown.length ? 'The example ad below is what Kanvas makes in this format.' : 'The example ad couldn\'t be shown: open example_ad.'
       })
       return { content: [...result.content, ...shown] }
     }
-    let query = db.from('static_formats').select('id, code, name, description, variants, sizes, text_render, template, plate, tags, archived, slots, reference_images').order('code')
-    if (!archived) query = query.eq('archived', false)
-    const rows = check(await query) ?? []
+    const untested = rows.filter(row => !row.catalogue_id)
     return text({
       organisation: org.name,
-      static_formats: rows.map(row => ({
-        code: row.code,
-        name: row.name,
-        description: row.description,
-        variants: row.variants,
-        sizes: row.sizes,
-        text_render: row.text_render,
-        ...(row.template ? { template: row.template } : {}),
-        plate: row.plate,
-        slots: parseStaticSlots(row.slots).map(slot => slot.key),
-        example_ads: parseStaticReferences(row.reference_images).length,
-        tags: row.tags,
-        ...(row.archived ? { archived: true } : {}),
-        link: formatLink(row.id)
-      })),
+      catalogue_version: KANVAS_CATALOGUE_VERSION,
+      static_formats: KANVAS_CATALOGUE.map(entry => {
+        const { slots, rules: _rules, ...rest } = describeCatalogue(entry, rowOf(entry.id))
+        return { ...rest, slots: slots.map(slot => slot.key) }
+      }),
+      ...(untested.length ? { untested: `${untested.map(row => `${row.code} ${row.name}`).join(', ')}: from before the catalogue, archived. A draft shoot with one has to take it off to be planned.` } : {}),
       variants: STATIC_VARIANT_LABELS,
-      note: 'Pass `format` to see one in full with its example ads.'
+      note: 'Pass `format` to see one in full with its example ad. Only formats that are on can go on a shoot.'
     })
   }))
 
-  server.registerTool('add_static_format', {
-    title: 'Add static format',
-    description: `Add a static ad format to the Library, tagged "${AI_DRAFT_TAG}" for a person to review: its name, what it looks like and why it works, its copy slots, variants, rules, sizes, and example ads as image links (Kreate fetches and stores them). Check get_static_formats first: if it's close to one already there, suggest changing that one (update_static_format) instead of adding a near-duplicate.`,
+  server.registerTool('turn_on_static_format', {
+    title: 'Turn on static format',
+    description: 'Turn on one of Kanvas\'s tested static formats for the organisation (an admin\'s job), so shoots can add it: it gets an SF code. Confirm with the person first.',
     inputSchema: z.object({
-      ...formatInputs,
-      name: z.string().min(1).max(120),
-      slots: formatInputs.slots.unwrap(),
-      variants: formatInputs.variants.unwrap(),
-      reference_urls: z.array(z.string().url().max(2000)).max(10).optional().describe('Example ads: direct links to the images (PNG, JPG, WebP, GIF) or PDFs'),
+      format: z.string().min(2).max(40).describe('The catalogue id (e.g. sale-banner) or SF code, from get_static_formats'),
       organisation: organisationArg
     }),
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true }
-  }, guarded(async (input: FormatArgs & { name: string, reference_urls?: string[] }, org, db) => {
-    const named = check(await db.from('static_formats').select('code, name').ilike('name', input.name.trim()).maybeSingle())
-    if (named) return failure(`There's already a static format called ${named.name} (${named.code}). Change it with update_static_format, or give this one another name.`)
-    const row = await saveStaticFormat(db, { ...formatColumns(input), tags: withDraftTag(input.tags) })
-    const { added, problems } = await addReferences(db, row, input.reference_urls ?? [])
-    await db.rpc('post_ai_drafts_event', { p_kind: 'static formats', p_count: 1 })
-    const saved = check(await db.from('static_formats').select('*').eq('id', row.id).single())!
-    const { references, ...described } = await describeFormat(db, saved)
-    return text({
-      added: 'static format',
-      organisation: org.name,
-      ...described,
-      example_ads: references.length,
-      ...(input.reference_urls?.length ? { references_added: added } : {}),
-      ...(problems.length ? { problems } : {}),
-      review: `It's in Kreate's Library under Statics, tagged "${AI_DRAFT_TAG}".`
+    annotations: { readOnlyHint: false, destructiveHint: false }
+  }, guarded(async ({ format }: { format: string, organisation?: string }, org, db) => {
+    const rows = check(await db.from('static_formats').select('*')) ?? []
+    const entry = catalogueOf(rows, format)
+    const row = await turnOnCatalogueFormat(db, entry.id, async () => {
+      const response = await fetch(link(catalogueExampleUrl(entry)), { signal: AbortSignal.timeout(20_000) }).catch(() => null)
+      return response?.ok ? await response.blob() : null
     })
+    return text({ turned_on: entry.name, code: row.code, organisation: org.name, link: formatLink() })
   }))
 
-  server.registerTool('update_static_format', {
-    title: 'Update static format',
-    description: 'Change a static format: any of its fields, its example ads (add by image link, remove by number from get_static_formats), or archive or restore it. Only what you pass changes. Shoots already planned keep the format as it was planned. Confirm with the person before archiving it or removing example ads.',
+  server.registerTool('turn_off_static_format', {
+    title: 'Turn off static format',
+    description: 'Turn off a static format for the organisation: no new shoot can add it; shoots that have it keep it. Confirm with the person first.',
     inputSchema: z.object({
-      format: z.string().min(2).max(20).describe('The static format code, e.g. SF03'),
-      ...formatInputs,
-      add_reference_urls: z.array(z.string().url().max(2000)).max(10).optional().describe('More example ads: direct image or PDF links'),
-      remove_references: z.array(z.number().int().min(1)).max(20).optional().describe('Example ads to remove, by number (get_static_formats)'),
-      archived: z.boolean().optional().describe('true archives it (no new shoots can use it), false restores it'),
+      format: z.string().min(2).max(40).describe('The catalogue id or SF code'),
       organisation: organisationArg
     }),
-    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }
-  }, guarded(async (input: FormatArgs & { format: string, add_reference_urls?: string[], remove_references?: number[], archived?: boolean }, org, db) => {
-    const current = await formatByCode(db, input.format)
-    const fields: StaticFormatInput = formatColumns(input, current)
-    if (input.name?.trim()) {
-      const named = check(await db.from('static_formats').select('code, name').neq('id', current.id).ilike('name', input.name.trim()).maybeSingle())
-      if (named) return failure(`${named.code} is already called ${named.name}.`)
-    }
-    if (input.tags !== undefined) {
-      fields.tags = current.tags.includes(AI_DRAFT_TAG) ? withDraftTag(input.tags) : input.tags
-    }
-    if (input.archived !== undefined) fields.archived = input.archived
-    const refs = parseStaticReferences(current.reference_images)
-    if (input.remove_references?.length) {
-      const wrong = input.remove_references.filter(number => number > refs.length)
-      if (wrong.length) return failure(`${current.code} has ${refs.length} example ad${refs.length === 1 ? '' : 's'}: there's no ${wrong.join(', ')}.`)
-      fields.reference_images = refs.filter((_ref, index) => !input.remove_references!.includes(index + 1))
-    }
-    if (!Object.keys(fields).length && !input.add_reference_urls?.length) return failure('Nothing to change: pass what should change.')
-    let row = Object.keys(fields).length ? await saveStaticFormat(db, fields, current.id) : current
-    const { added, problems } = await addReferences(db, row, input.add_reference_urls ?? [])
-    if (added) row = await formatByCode(db, row.code)
-    const { references, ...described } = await describeFormat(db, row)
-    return text({
-      updated: 'static format',
-      organisation: org.name,
-      changed: [...Object.keys(fields), ...(added ? ['example ads added'] : [])],
-      ...described,
-      example_ads: references.length,
-      ...(problems.length ? { problems } : {})
-    })
+    annotations: { readOnlyHint: false, destructiveHint: true }
+  }, guarded(async ({ format }: { format: string, organisation?: string }, org, db) => {
+    const rows = check(await db.from('static_formats').select('*')) ?? []
+    const entry = catalogueOf(rows, format)
+    if (!rows.some(row => row.catalogue_id === entry.id && !row.archived)) return failure(`${entry.name} isn't on.`)
+    await turnOffCatalogueFormat(db, entry.id)
+    return text({ turned_off: entry.name, organisation: org.name, link: formatLink() })
   }))
 
   // --- brand kits ----------------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import { beatWordings, parseBeats } from './slots'
 import { parseChannelSlots } from './orgProfile'
 import type { BundleText } from './textVideos'
 import { parseTextLines, parseTextShots } from './textVideos'
+import { catalogueRow } from './kanvasCatalogue'
 
 export interface LoadedShoot extends ShootBundle {
   shoot: Row<'shoots'>
@@ -163,7 +164,8 @@ export async function loadShootBundle(db: SupabaseClient<Database>, code: string
     })),
     channelSlots: parseChannelSlots(unwrap(settings)?.channel_slots).map(slot => slot.name),
     statics: {
-      formats: unwrap(staticFormats).map(row => row.format as unknown as Row<'static_formats'>).filter(Boolean).sort((a, b) => a.code.localeCompare(b.code)),
+      // a catalogue format reads as the catalogue has it (docs/contract-kanvas.md §9)
+      formats: unwrap(staticFormats).map(row => row.format as unknown as Row<'static_formats'>).filter(Boolean).map(catalogueRow).sort((a, b) => a.code.localeCompare(b.code)),
       copies: unwrap(staticCopies),
       stills: unwrap(stills),
       kit: unwrap(kit),

@@ -176,7 +176,7 @@ and `batches/SB01.csv` for people. Kanvas renders each recipe into `renders/SB01
 
 ## 8. Trying a format (Kreate → Kanvas, by file)
 
-A format can be tried before any shoot uses it. Kreate's format page has **Try in Kanvas**, which asks for a brand (for its kit) and saves a file, `<format code>.kanvas-try.json`; Kanvas opens it (`kanvas try <file>`, or drop it on the app) and makes one draft ad, for a few cents. Nothing is written back, and no account or Dropbox link is needed.
+A format can be tried before any shoot uses it. Kreate's Library has **Try in Kanvas** on each format that's on, which asks for a brand (for its kit) and saves a file, `<format code>.kanvas-try.json`; Kanvas opens it (`kanvas try <file>`, or drop it on the app) and makes one draft ad, for a few cents. Nothing is written back, and no account or Dropbox link is needed.
 
 ```ts
 interface TryFile {
@@ -193,12 +193,23 @@ interface TryFile {
 
 Kanvas makes the format's first variant that needs no photo; for a product variant it asks for a product photo on the spot. If the example ad or the rules don't work, the person sees it before a shoot is planned around the format.
 
-## 9. Changing this contract
+## 9. The catalogue of tested formats
+
+Organisations use only static formats Kanvas has tested (2026-12-11). Kanvas keeps the list in `docs/catalogue.json`; Kreate copies it to `docs/kanvas-catalogue.json`, with each format's example ad (`example`) in its `public/kanvas/`.
+
+- Each format has a stable `id` (e.g. `sale-banner`) and everything §3 has for a format: `name`, `description`, `mechanism`, `text_render`, `template`, `slots`, `variants`, `sizes`, `rules` and `plate`. `catalogue_version` goes up with every change.
+- Kanvas adds a format once it passes its quality bar, and changes one only to what it has tested again. Nobody makes or proposes formats in Kreate.
+- An organisation turns catalogue formats on. Each gets an SF code there, and Kreate always reads its definition from the catalogue, so the plan (§3) has the catalogue's definition under that organisation's code. An AI format's example ad is its reference.
+- Formats from before the catalogue are archived as untested, and a draft shoot with one can't be planned until it's taken off.
+
+The plan and the files Kanvas reads don't change, so this doesn't change `contract_version`.
+
+## 10. Changing this contract
 
 - The `contract_version` line at the top changes with every change. Both copies of this file and the example change together.
-- Kreate's tests check its copy has the same `contract_version` as the example's `schema_version` and as Kanvas's copy where it can see it (`../Kanvas/docs/contract.md`), and read the example the way this file says.
+- Kreate's tests check its copy has the same `contract_version` as the example's `schema_version` and as Kanvas's copy where it can see it (`../Kanvas/docs/contract.md`), and read the example the way this file says. They check the catalogue against Kanvas's (`../Kanvas/docs/catalogue.json`) the same way.
 
-## 10. Decisions
+## 11. Decisions
 
 - **Assets relative to the shoot folder** (2026-11-20): recipes name photos as filmed in `raw/` (or takes in `edited/`); Kanvas maps them to its cut-outs, so Kreate builds recipes without waiting for Kanvas's prep.
 - **Avatar stills under one channel** (2026-11-20): a person's avatar stills are filed under the first of their channels on the shoot (by name) and used on all of them.
@@ -206,3 +217,4 @@ Kanvas makes the format's first variant that needs no photo; for a product varia
 - **No drawn products** (2026-12-09, version 2): the product always comes from a photo, never drawn by the image model, since a drawn label can't be checked against anything. No product still, no product recipe; `generated_product` and `product: 'generated'` are gone.
 - **Template formats** (2026-12-09, version 2): iPhone screens drawn by code (§3a), 9x16 only, with a `thread` slot kind for conversations, and the `copy_too_long` flag.
 - **Trying a format** (2026-12-09, version 2): by a file Kreate saves and Kanvas opens (§8), so a try needs no sign-in or API between the two.
+- **Only tested formats** (2026-12-11): organisations turn on formats from Kanvas's catalogue (§9) and can't make or propose their own.

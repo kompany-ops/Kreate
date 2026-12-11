@@ -2746,6 +2746,7 @@ export type Database = {
       static_formats: {
         Row: {
           archived: boolean
+          catalogue_id: string | null
           code: string
           created_at: string
           created_by: string | null
@@ -2768,6 +2769,7 @@ export type Database = {
         }
         Insert: {
           archived?: boolean
+          catalogue_id?: string | null
           code: string
           created_at?: string
           created_by?: string | null
@@ -2790,6 +2792,7 @@ export type Database = {
         }
         Update: {
           archived?: boolean
+          catalogue_id?: string | null
           code?: string
           created_at?: string
           created_by?: string | null

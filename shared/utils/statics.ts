@@ -2,7 +2,6 @@
 // shoot, the static recipe builder and the AI connector, so each reads and writes them the same way.
 // Pure: no database calls here (staticPlan.ts does the writes).
 import type { Row } from '../types/models'
-import { parseCsv, headerKey } from './brandImport'
 import type { SlotContext } from './slots'
 import { buildSlotContext, countWords, renderScript } from './slots'
 import { parseSlotValues } from './orgProfile'
@@ -219,80 +218,6 @@ export function slotOverLimit(slot: Pick<StaticSlot, 'max_words'>, value: string
   return words > slot.max_words ? `${words} words, over the ${slot.max_words}-word limit` : null
 }
 
-// --- CSV import (§2): one format per row, for a starter library -------------------------------
-
-export interface StaticFormatImport {
-  name: string
-  description: string | null
-  mechanism: string | null
-  variants: StaticVariant[]
-  rules: StaticRules
-  tags: string[]
-}
-
-const COLUMNS = {
-  name: ['name', 'format', 'format name', 'title'],
-  description: ['description', 'what it is', 'what'],
-  mechanism: ['mechanism', 'why it works', 'why'],
-  variants: ['variants', 'variant', 'variant text', 'variant type', 'type'],
-  always: ['always', 'do', 'dos', 'always do'],
-  never: ['never', 'don t', 'donts', 'don ts', 'never do'],
-  rules: ['rules', 'rule'],
-  tags: ['tags', 'tag']
-}
-
-/** "text + product", "Text, product & person" → the variant; unknown text → null */
-function variantFrom(value: string): StaticVariant | null {
-  const words = value.toLowerCase()
-  const product = /product/.test(words)
-  const avatar = /avatar|person|people|creator|face/.test(words)
-  if (!/text|copy|product|avatar|person|people|creator|face/.test(words)) return null
-  return product && avatar ? 'text_product_avatar' : product ? 'text_product' : avatar ? 'text_avatar' : 'text'
-}
-const lines = (value: string) => value.split(/\r?\n|;|•/).map(line => line.replace(/^\s*[-*]\s*/, '').trim()).filter(Boolean)
-
-/**
- * Formats from a CSV: a header row, then one format per row. Names are needed; variants default to
- * text. Rules come from Always / Never columns, or a Rules column whose lines start "Never" or
- * "Don't" (the rest count as always). They're imported as drafts with no slots.
- */
-export function parseStaticFormatsCsv(csv: string): { formats: StaticFormatImport[], skipped: number } {
-  const [header, ...rows] = parseCsv(csv)
-  if (!header) return { formats: [], skipped: 0 }
-  const keys = header.map(headerKey)
-  const column = (names: string[]) => keys.findIndex(key => names.includes(key))
-  const at = Object.fromEntries(Object.entries(COLUMNS).map(([field, names]) => [field, column(names)])) as Record<keyof typeof COLUMNS, number>
-  if (at.name < 0) throw new Error('The CSV needs a Name column.')
-  const cell = (row: string[], index: number) => index >= 0 ? (row[index] ?? '').trim() : ''
-
-  let skipped = 0
-  const formats: StaticFormatImport[] = []
-  for (const row of rows) {
-    const name = cell(row, at.name)
-    if (!name) {
-      skipped++
-      continue
-    }
-    const variants = [...new Set(cell(row, at.variants).split(/[,|/\n]/).map(variantFrom).filter((variant): variant is StaticVariant => !!variant))]
-    const always = lines(cell(row, at.always))
-    const never = lines(cell(row, at.never))
-    for (const line of lines(cell(row, at.rules))) {
-      const negative = line.match(/^(never|don'?t|do not|avoid)\b[:\s-]*(.*)$/i)
-      if (negative) never.push(negative[2]!.trim() || line)
-      else always.push(line.replace(/^always\b[:\s-]*/i, '').trim() || line)
-    }
-    formats.push({
-      name,
-      description: cell(row, at.description) || null,
-      mechanism: cell(row, at.mechanism) || null,
-      variants: variants.length ? STATIC_VARIANTS.filter(variant => variants.includes(variant)) : ['text'],
-      rules: cleanStaticRules({ always, never }),
-      tags: cell(row, at.tags).split(/[,;]/).map(tag => tag.trim().toLowerCase()).filter(Boolean)
-    })
-  }
-  return { formats, skipped }
-}
-
 // --- brand kits (§3) ---------------------------------------------------------------------------
 
 export const KIT_FONT_ROLES = ['headline', 'body'] as const
@@ -505,6 +430,9 @@ export function staticBlockers(bundle: StaticsBundle): string[] {
   const statics = bundle.statics
   if (!statics?.formats.length) return []
   const list: string[] = []
+  // only formats Kanvas has tested (docs/contract-kanvas.md §9)
+  const untested = statics.formats.filter(format => !format.catalogue_id)
+  if (untested.length) list.push(`Take ${untested.map(format => format.code).join(', ')} off (Statics): Kanvas hasn't tested ${untested.length === 1 ? 'it' : 'them'}`)
   const bare = statics.formats.filter(format => !statics.copies.some(copy => copy.static_format_id === format.id))
   if (bare.length) list.push(`Write copy for ${bare.map(format => format.code).join(', ')} (Statics)`)
   const gaps = statics.copies.flatMap((copy) => {

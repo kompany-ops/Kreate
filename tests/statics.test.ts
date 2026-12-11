@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   cleanKitColors, cleanKitFonts, kitHex, parseBrandKit,
   cleanCopySlots, copyCombinations, copyGaps, nextStaticCopyCode, parseCopySlots, renderCopy, staticBlockers, stillsNeeded, suggestedStills,
-  cleanStaticRules, cleanStaticSlots, cleanStaticVariants, nextStaticFormatCode, parseStaticFormatsCsv,
+  cleanStaticRules, cleanStaticSlots, cleanStaticVariants, nextStaticFormatCode,
   parseStaticReferences, parseStaticRules, parseStaticSlots, slotOverLimit, staticSlotKey, variantNeeds
 } from '../shared/utils/statics'
 
@@ -60,35 +60,6 @@ describe('static format fields', () => {
   it('codes count on from the highest', () => {
     expect(nextStaticFormatCode([])).toBe('SF01')
     expect(nextStaticFormatCode(['SF01', 'SF09', 'F12'])).toBe('SF10')
-  })
-})
-
-describe('static format CSV import', () => {
-  it('reads one format per row, with variants and rules from plain words', () => {
-    const csv = [
-      'Name,Description,Variant text,Rules,Tags',
-      'Notes app,"An iPhone note","text, text + product","Always big type; Never use a stock photo; Don\'t crop the notch",notes',
-      ',skipped,,,',
-      'Mirror note,Sticky note on a mirror,person,,'
-    ].join('\n')
-    const { formats, skipped } = parseStaticFormatsCsv(csv)
-    expect(skipped).toBe(1)
-    expect(formats).toEqual([
-      {
-        name: 'Notes app',
-        description: 'An iPhone note',
-        mechanism: null,
-        variants: ['text', 'text_product'],
-        rules: { always: ['big type'], never: ['use a stock photo', 'crop the notch'] },
-        tags: ['notes']
-      },
-      { name: 'Mirror note', description: 'Sticky note on a mirror', mechanism: null, variants: ['text_avatar'], rules: { always: [], never: [] }, tags: [] }
-    ])
-  })
-
-  it('defaults to text, and needs a name column', () => {
-    expect(parseStaticFormatsCsv('name\nBanner').formats[0]!.variants).toEqual(['text'])
-    expect(() => parseStaticFormatsCsv('title only?\nx')).toThrow(/Name column/)
   })
 })
 
@@ -155,7 +126,7 @@ describe('static copy', () => {
   })
 
   it('stops planning until each format has its copy and the stills its variants need', () => {
-    const format = { id: 'f1', code: 'SF01', slots, variants: ['text', 'text_product'] }
+    const format = { id: 'f1', code: 'SF01', catalogue_id: 'sale-banner', slots, variants: ['text', 'text_product'] }
     const bundle = {
       shoot: { slot_values: {} },
       brand: { name: 'Brand' },
@@ -167,6 +138,9 @@ describe('static copy', () => {
     bundle.statics!.copies.push({ code: 'A01', static_format_id: 'f1', cast_channel_id: null, slots: [{ slot: 'headline', text: '{{offer}} for {{dog}}' }] } as never)
     bundle.statics!.stills.push({ kind: 'product' } as never)
     expect(staticBlockers(bundle)).toEqual(['Fill the slots in A01 (Statics)'])
+    // a format from before Kanvas's catalogue: untested, so it has to come off
+    const untested = { ...bundle, statics: { ...bundle.statics!, formats: [{ ...format, catalogue_id: null }] } } as typeof bundle
+    expect(staticBlockers(untested)[0]).toBe('Take SF01 off (Statics): Kanvas hasn\'t tested it')
   })
 
   it('suggests stills for what the variants show', () => {

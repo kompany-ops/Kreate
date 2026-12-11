@@ -1,0 +1,281 @@
+{
+  "catalogue_version": 1,
+  "about": "The static formats Kanvas has tested (docs/contract.md §9). Kanvas owns this file, with each format's example ad beside it in docs/catalogue/: a format is added only once it passes Kanvas's quality bar, with a Kanvas release. Kreate copies it to docs/kanvas-catalogue.json and the images to public/kanvas/; organisations turn formats on, and can't make their own.",
+  "formats": [
+    {
+      "id": "notes-app",
+      "name": "Notes app",
+      "description": "A personal note in the iOS Notes app.",
+      "mechanism": "It reads like something a friend wrote for themselves, not an ad.",
+      "text_render": "template",
+      "template": "ios-notes",
+      "slots": [
+        {
+          "key": "title",
+          "label": "Title",
+          "max_words": 14,
+          "guidance": "About 80 characters at most.",
+          "example": null,
+          "required": true
+        },
+        {
+          "key": "body",
+          "label": "Body",
+          "max_words": null,
+          "guidance": null,
+          "example": null,
+          "required": true
+        }
+      ],
+      "variants": [
+        "text"
+      ],
+      "sizes": [
+        "9x16"
+      ],
+      "rules": {
+        "always": [],
+        "never": []
+      },
+      "plate": false,
+      "example": "notes-app.png"
+    },
+    {
+      "id": "airdrop",
+      "name": "AirDrop",
+      "description": "An AirDrop request sharing a photo of the product.",
+      "mechanism": "A phone prompt people stop for: who's sending this, and what is it?",
+      "text_render": "template",
+      "template": "ios-airdrop",
+      "slots": [
+        {
+          "key": "sender",
+          "label": "Sender",
+          "max_words": 5,
+          "guidance": "Who it's from, about 28 characters at most.",
+          "example": null,
+          "required": true
+        }
+      ],
+      "variants": [
+        "text_product"
+      ],
+      "sizes": [
+        "9x16"
+      ],
+      "rules": {
+        "always": [],
+        "never": []
+      },
+      "plate": false,
+      "example": "airdrop.png"
+    },
+    {
+      "id": "text-thread",
+      "name": "Text thread",
+      "description": "An iMessage conversation between two friends about the product.",
+      "mechanism": "Overhearing a friend recommend it feels more honest than being told.",
+      "text_render": "template",
+      "template": "ios-messages",
+      "slots": [
+        {
+          "key": "contact",
+          "label": "Contact",
+          "max_words": 4,
+          "guidance": "The name at the top, about 24 characters at most.",
+          "example": null,
+          "required": true
+        },
+        {
+          "key": "thread",
+          "label": "Thread",
+          "max_words": null,
+          "guidance": "One message per line, each starting them: or me:. A line that is only [photo] is a picture of the product (with the product variant only).",
+          "example": "them: is that the stuff for joint pain?? 🐶\nme: yes!! 3 weeks in and he's running again",
+          "required": true,
+          "kind": "thread"
+        }
+      ],
+      "variants": [
+        "text",
+        "text_product"
+      ],
+      "sizes": [
+        "9x16"
+      ],
+      "rules": {
+        "always": [],
+        "never": []
+      },
+      "plate": false,
+      "example": "text-thread.png"
+    },
+    {
+      "id": "sale-banner",
+      "name": "Sale banner",
+      "description": "A product-hero sale ad: a huge discount set in serif type behind the product, a round offer badge, and three proof chips along the bottom.",
+      "mechanism": "The discount is the first thing seen; the product and the proof chips make it feel premium rather than cheap.",
+      "text_render": "ai",
+      "template": null,
+      "slots": [
+        {
+          "key": "eyebrow",
+          "label": "Eyebrow",
+          "max_words": 3,
+          "guidance": null,
+          "example": "CYBER MONDAY!",
+          "required": true
+        },
+        {
+          "key": "headline",
+          "label": "Discount",
+          "max_words": 3,
+          "guidance": null,
+          "example": "40% off",
+          "required": true
+        },
+        {
+          "key": "badge_title",
+          "label": "Badge title",
+          "max_words": 3,
+          "guidance": null,
+          "example": "Free shipping",
+          "required": true
+        },
+        {
+          "key": "badge_text",
+          "label": "Badge text",
+          "max_words": 4,
+          "guidance": null,
+          "example": "on every order",
+          "required": true
+        },
+        {
+          "key": "proof_1",
+          "label": "Proof 1",
+          "max_words": 4,
+          "guidance": null,
+          "example": "Vet Formulated",
+          "required": true
+        },
+        {
+          "key": "proof_2",
+          "label": "Proof 2",
+          "max_words": 4,
+          "guidance": null,
+          "example": "Third-party Tested",
+          "required": true
+        },
+        {
+          "key": "proof_3",
+          "label": "Proof 3",
+          "max_words": 4,
+          "guidance": null,
+          "example": "Results in 2-4 weeks",
+          "required": true
+        }
+      ],
+      "variants": [
+        "text_product"
+      ],
+      "sizes": [
+        "1x1",
+        "4x5"
+      ],
+      "rules": {
+        "always": [
+          "The discount is the largest text"
+        ],
+        "never": [
+          "Crossed-out prices",
+          "Countdown timers"
+        ]
+      },
+      "plate": false,
+      "example": "sale-banner.png"
+    },
+    {
+      "id": "us-vs-them",
+      "name": "Us vs them",
+      "description": "A split-screen comparison: our product on one side, a generic competitor on the other, with a bold headline across the top and three matching stats under each.",
+      "mechanism": "Side-by-side stats make the difference obvious at a glance.",
+      "text_render": "ai",
+      "template": null,
+      "slots": [
+        {
+          "key": "headline",
+          "label": "Headline",
+          "max_words": 4,
+          "guidance": null,
+          "example": "US VS. THEM",
+          "required": true
+        },
+        {
+          "key": "us_1",
+          "label": "Us, stat 1",
+          "max_words": 4,
+          "guidance": null,
+          "example": "8 ACTIVE INGREDIENTS",
+          "required": true
+        },
+        {
+          "key": "us_2",
+          "label": "Us, stat 2",
+          "max_words": 4,
+          "guidance": null,
+          "example": "VET FORMULATED",
+          "required": true
+        },
+        {
+          "key": "us_3",
+          "label": "Us, stat 3",
+          "max_words": 4,
+          "guidance": null,
+          "example": "REAL CHICKEN",
+          "required": true
+        },
+        {
+          "key": "them_1",
+          "label": "Them, stat 1",
+          "max_words": 4,
+          "guidance": null,
+          "example": "3 ACTIVE INGREDIENTS",
+          "required": true
+        },
+        {
+          "key": "them_2",
+          "label": "Them, stat 2",
+          "max_words": 4,
+          "guidance": null,
+          "example": "NO VET INPUT",
+          "required": true
+        },
+        {
+          "key": "them_3",
+          "label": "Them, stat 3",
+          "max_words": 4,
+          "guidance": null,
+          "example": "ARTIFICIAL FLAVOUR",
+          "required": true
+        }
+      ],
+      "variants": [
+        "text_product"
+      ],
+      "sizes": [
+        "1x1",
+        "4x5"
+      ],
+      "rules": {
+        "always": [
+          "Our side looks better: brighter and cleaner"
+        ],
+        "never": [
+          "A real competitor's logo, name or packaging"
+        ]
+      },
+      "plate": false,
+      "example": "us-vs-them.png"
+    }
+  ]
+}

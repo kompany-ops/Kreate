@@ -25,6 +25,12 @@ describe('the Kanvas contract', () => {
     expect(JSON.parse(readFileSync(new URL('../../Kanvas/docs/contract/_kanvas.example.json', import.meta.url), 'utf8'))).toEqual(example)
   })
 
+  it('has the catalogue Kanvas keeps (§9), when Kanvas is checked out beside Kreate', () => {
+    const kanvas = new URL('../../Kanvas/docs/catalogue.json', import.meta.url)
+    if (!existsSync(kanvas)) return
+    expect(JSON.parse(readFileSync(kanvas, 'utf8'))).toEqual(JSON.parse(read('docs/kanvas-catalogue.json')))
+  })
+
   it('parses the example index, and refuses a version or shape it doesn’t know', () => {
     const { index, error } = parseKanvasIndex(example)
     expect(error).toBeUndefined()

@@ -25,9 +25,10 @@ Adds **static ads** to Kreate: a Library of static formats, a design kit per bra
 
 ## 2. Static formats (Library → **Statics** tab)
 
-A static format is a reusable structure for a static ad, such as Notes app, Offer-first banner or Mirror note.
+A static format is a structure for a static ad, such as Notes app or Sale banner. **Only formats Kanvas has tested** (Joe, 2026-12-11): Kanvas's catalogue (`docs/kanvas-catalogue.json`, contract §9) lists them, and an organisation turns on the ones it uses. Nobody makes, imports or proposes formats; a new one appears once Kanvas has tested it. Turning one on gives it an SF code in the organisation (`static_formats.catalogue_id`), and its definition is always read from the catalogue (`catalogueRow`), so a catalogue update reaches every organisation. Formats from before the catalogue were archived as untested (migration `20261225000000`; the template ones and those named Sale banner or Us vs them were linked to their catalogue formats), and a draft shoot with one can't be planned until it's taken off.
 
 **static_formats**
+- `catalogue_id text`: the catalogue format it is (unique per organisation; null only for archived formats from before the catalogue). Every column below is the catalogue's for a catalogue format.
 - `code text unique` (`SF01`, `SF02`, …), `name text`, `description text` (what it is), `mechanism text` (why it works)
 - `slots jsonb`: ordered `[{ "key": "headline", "label": "Headline", "max_words": 8, "guidance": "...", "example": "...", "required": true }]`. Slot keys are lowercase snake case and unique within a format.
 - `variants text[]`: which of `text`, `text_product`, `text_avatar`, `text_product_avatar` the format supports (at least one)
@@ -49,14 +50,9 @@ Variants work like treatments: each has fixed **ingredients**, and a static reci
 
 **Made as** (Kanvas contract version 2, 2026-12-09): the image AI (from the example ads), or one of Kanvas's built-in **iPhone templates**, drawn by code with no example ad needed and no cost (`static_formats.text_render` `template`, `template`): `ios-notes` (title, body; text only), `ios-airdrop` (sender; with the product only) and `ios-messages` (contact and a **thread**; text or with the product), all 9:16. Picking a template fixes the format's slots, variants and sizes (`STATIC_TEMPLATE_SPECS`). A thread slot (`kind: "thread"`) is a text conversation, one message per line starting `them:` or `me:`, with `[photo]` for a picture of the product; the shoot's copy editor checks it and shows copy as a conversation.
 
-**Try in Kanvas** (the format editor, once saved): pick a brand (for its kit) and optionally a product, and Kreate saves `<code>.kanvas-try.json` (contract §8, links valid 7 days). Kanvas opens it and makes one draft ad, so a format can be checked before a shoot is planned around it.
+**Try in Kanvas** (on each format that's on): pick a brand (for its kit) and optionally a product, and Kreate saves `<code>.kanvas-try.json` (contract §8, links valid 7 days). Kanvas opens it and makes one draft ad.
 
-**UI** (as the other Library tabs [§7]):
-- List with search, filters (variant, tags, archived) and sort; each row shows the first reference as a thumbnail and "used in N shoots".
-- **New format** opens a blank editor; **From an example ad** asks for an image (PNG, JPG, PDF or a flattened PSD/Figma/Canva export) and opens the editor beside it, so the person describes what they see; **Duplicate** starts from an existing format.
-- The editor: name, description, mechanism; a **slot editor** like the VO beat editor (add, reorder, name, word limit, guidance, example, required); variant tick boxes; always / never lists; references (add, remove, reorder); plate, text render and sizes under **Advanced** (collapsed).
-- **Import CSV:** one format per row (name, description, variant text, rules), for a starter library. Imports as drafts without slots, to finish by hand or with the AI.
-- Formats drafted by the AI carry the `ai-draft` tag until a person saves them, as hooks do.
+**UI:** the catalogue as cards: the example ad, name and SF code, made as (AI or iPhone template), variants and sizes, what it is and why it works, the copy it takes and its rules, an **On** switch (admins), "used in N shoots", and Try in Kanvas. Turning a format off stops new shoots adding it; shoots that have it keep it.
 
 ---
 
@@ -176,9 +172,8 @@ Every tool below runs as the person, under the database's rules, through the sam
 
 | Tool | Does |
 |---|---|
-| `get_static_formats` | the Library's static formats; with `id`, one format **with its reference images as image content**, so the AI can see them |
-| `add_static_format` | a new format (every field in §2), tagged `ai-draft`; references as image URLs (fetched and stored by Kreate) |
-| `update_static_format` | any field, including slots, rules and references; archive / restore |
+| `get_static_formats` | Kanvas's catalogue and which formats are on; with `format`, one format **with its example ad as image content**, so the AI can see it |
+| `turn_on_static_format` / `turn_off_static_format` | turn a catalogue format on or off for the organisation (admins) |
 | `add_static_copy` / `update_static_copy` | copy for a shoot's static format, every slot with alternates; `ai-draft` until saved |
 | `get_brand_kit` / `update_brand_kit` | a brand's kit (colours, fonts by name, style notes, rules; files stay a person's upload) |
 | `add_still_shots` / `update_still_shots` / `remove_still_shots` | a draft shoot's stills list |
@@ -186,7 +181,6 @@ Every tool below runs as the person, under the database's rules, through the sam
 
 `get_shoot` and `update_shoot` cover the shoot's static formats and static settings. `get_workspace` lists the static formats and variants.
 
-**Turning an ad into a format with the AI:** the person either adds a draft format with the ad attached and asks their AI to fill it in (`get_static_formats` shows it the image; `update_static_format` writes the rest), or gives their AI the ad and has it call `add_static_format` with an image URL. The AI should check the Library first and suggest a variant of an existing format rather than a near-duplicate.
 
 ---
 

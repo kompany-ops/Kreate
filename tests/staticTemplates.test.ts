@@ -1,17 +1,40 @@
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { buildKanvasTryFile, KANVAS_CONTRACT_VERSION, planStaticFormatFields } from '../shared/utils/kanvas'
-import { staticFormatFields } from '../shared/utils/staticPlan'
+import { catalogueRow, KANVAS_CATALOGUE } from '../shared/utils/kanvasCatalogue'
 import { cleanCopySlots, STATIC_TEMPLATE_SPECS, threadMessages, threadProblems } from '../shared/utils/statics'
 
-// Kanvas contract version 2 (docs/contract-kanvas.md §3a, §8): template formats, thread slots and
-// the Try in Kanvas file.
+// Kanvas contract version 2 (docs/contract-kanvas.md §3a, §8, §9): template formats, thread slots,
+// the Try in Kanvas file, and the catalogue of tested formats.
 describe('template formats', () => {
-  it('fix the slots, variants and sizes to the template\'s', () => {
-    const fields = staticFormatFields({ template: 'ios-messages', variants: ['text_avatar'], sizes: ['1x1'] })
-    expect(fields).toMatchObject({ text_render: 'template', template: 'ios-messages', variants: ['text', 'text_product'], sizes: ['9x16'] })
-    expect((fields.slots as { key: string, kind?: string }[]).map(slot => `${slot.key}:${slot.kind ?? 'text'}`)).toEqual(['contact:text', 'thread:thread'])
-    expect(() => staticFormatFields({ template: 'ios-fax' })).toThrow(/no Kanvas template/)
-    expect(staticFormatFields({ template: null })).toMatchObject({ template: null, text_render: 'ai' })
+  it('in the catalogue have the template\'s slots, variants and sizes', () => {
+    for (const format of KANVAS_CATALOGUE.filter(entry => entry.template)) {
+      const spec = STATIC_TEMPLATE_SPECS[format.template!]
+      expect(format.text_render).toBe('template')
+      expect(format.slots).toEqual(spec.slots)
+      expect(format.variants).toEqual(spec.variants)
+      expect(format.sizes).toEqual(spec.sizes)
+    }
+  })
+  it('read as the catalogue has them, whatever the organisation\'s row says', () => {
+    const messages = catalogueRow({ catalogue_id: 'text-thread', code: 'SF02', name: 'Old name', slots: [], variants: ['text_avatar'], template: null })
+    expect(messages).toMatchObject({ code: 'SF02', name: 'Text thread', variants: ['text', 'text_product'], template: 'ios-messages' })
+    // only the columns the row was read with
+    expect(messages).not.toHaveProperty('sizes')
+    expect((messages.slots as unknown as { key: string, kind?: string }[]).map(slot => `${slot.key}:${slot.kind ?? 'text'}`)).toEqual(['contact:text', 'thread:thread'])
+    // untested, from before the catalogue: as it is
+    expect(catalogueRow({ catalogue_id: null, name: 'Mine' })).toEqual({ catalogue_id: null, name: 'Mine' })
+  })
+  it('in the catalogue have unique ids, an example ad each, and only known variants and sizes', () => {
+    expect(new Set(KANVAS_CATALOGUE.map(format => format.id)).size).toBe(KANVAS_CATALOGUE.length)
+    for (const format of KANVAS_CATALOGUE) {
+      expect(format.example).toMatch(/^[a-z0-9-]+\.(png|jpg|webp)$/)
+      expect(existsSync(fileURLToPath(new URL(`../public/kanvas/${format.example}`, import.meta.url)))).toBe(true)
+      expect(format.variants.length).toBeGreaterThan(0)
+      expect(format.sizes.length).toBeGreaterThan(0)
+      expect(format.slots.length).toBeGreaterThan(0)
+    }
   })
   it('go into the plan with their template, and an AI format with none', () => {
     const row = { slots: STATIC_TEMPLATE_SPECS['ios-notes'].slots, variants: ['text'], rules: {}, reference_images: [], plate: false, sizes: ['9x16'] }
