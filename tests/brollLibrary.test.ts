@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Manifest } from '../shared/utils/manifest'
 import type { LibraryTick } from '../shared/utils/brollLibrary'
-import { GENERAL_BROLL_LIBRARY, beatsFromFolders, libraryClipFits, descriptionFromPath, descriptionLikeness, libraryCoveredChannels, libraryEntries, libraryFits, libraryMatches } from '../shared/utils/brollLibrary'
-import { slugify } from '../shared/utils/slots'
+import { GENERAL_BROLL_LIBRARY, libraryClipFits, descriptionFromPath, descriptionLikeness, libraryCoveredChannels, libraryEntries, libraryFits, libraryMatches } from '../shared/utils/brollLibrary'
 
 const shoot = {
   shoot: { id: 's8', code: 'S008' },
@@ -38,21 +37,22 @@ describe('libraryEntries', () => {
       product_id: 'p1', channel_id: 'c1', product_visible: true,
       edited_path: 'popflex/cloud-hoodie/b-roll/edited/wellbymak/S008_IMG_1.mp4',
       raw_path: 'popflex/cloud-hoodie/b-roll/raw/wellbymak/S008_IMG_1.mov',
-      description: 'Hood going up slowly', sections: ['why', 'how'], source_shot_id: 'hood'
+      description: 'Hood going up slowly', source_shot_id: 'hood'
     })
+    expect(hood).not.toHaveProperty('sections')
     expect(couch).toMatchObject({ product_id: null, product_visible: false, edited_path: `${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_2.mp4` })
     // dropped in by hand: no shot, so it shows the product
     expect(loose).toMatchObject({ product_id: 'p1', product_visible: true, source_shot_id: null })
   })
 
-  it('brings earlier shoots into the general library, with their beats', () => {
+  it('brings earlier shoots into the general library', () => {
     const manifest = { clips: [
       clip('IMG_1', 'hood'),
       { ...clip('IMG_1', 'coffee', 'how', 'pockets'), file: 'wellbymak/b-roll/why/IMG_1.mp4' }
     ] } as unknown as Pick<Manifest, 'clips'>
     const [hood] = libraryEntries(shoot, manifest, 'popflex/cloud-hoodie/shoots/S008', { general: true })
     expect(hood).toMatchObject({
-      product_id: null, product_visible: true, sections: ['why', 'how'],
+      product_id: null, product_visible: true,
       edited_path: `${GENERAL_BROLL_LIBRARY}/edited/wellbymak/S008_IMG_1.mp4`, raw_path: `${GENERAL_BROLL_LIBRARY}/raw/wellbymak/S008_IMG_1.mov`
     })
   })
@@ -89,13 +89,6 @@ describe('a library clip on several shots', () => {
 })
 
 describe('footage from before Kreate', () => {
-  it('takes its beats from folders named after them', () => {
-    const beats = ['Problem', 'Solution', 'Product']
-    expect(beatsFromFolders('June/Problem/IMG_1.mov', beats, slugify)).toEqual(['problem'])
-    expect(beatsFromFolders('june/problem-shots/solution/IMG_1.mov', beats, slugify)).toEqual(['problem', 'solution'])
-    // the file's own name doesn't count
-    expect(beatsFromFolders('june/problem.mov', beats, slugify)).toEqual([])
-  })
   it('describes a clip by its folders and name, to retag later', () => {
     expect(descriptionFromPath('2025/june_shoot/dog-scratching_ear.mov')).toBe('2025 / june shoot: dog scratching ear')
     expect(descriptionFromPath('IMG_0042.MOV')).toBe('IMG 0042')
@@ -104,7 +97,7 @@ describe('footage from before Kreate', () => {
 
 describe('planning from the libraries', () => {
   const clip = (id: string, extra: Partial<LibraryTick['clip']> = {}) => ({
-    id, product_id: 'p1', channel_id: 'c1', channel_ids: ['c1'], description: '', sections: ['why'], archived: false,
+    id, product_id: 'p1', channel_id: 'c1', channel_ids: ['c1'], description: '', archived: false,
     edited_path: `lib/${id}.mp4`, raw_path: null, duration: 2, ...extra
   })
   const shot = { id: 's1', description: 'Hood going up slowly, hair untouched', beat: 'why', format_id: 'f5', feature_id: null as string | null }
@@ -123,14 +116,15 @@ describe('planning from the libraries', () => {
     expect(libraryFits(clip('h'), { ...shot, feature_id: 'pockets' }, shoot)).toBe(true)
   })
 
-  it('ranks the same beat first, then the most alike description', () => {
+  it('ranks the most alike description first, then this product\'s before general ones (clips have no beats)', () => {
     const matches = libraryMatches([
-      clip('other', { sections: ['how'], description: 'Phone into the pocket' }),
-      clip('alike', { sections: ['how'], description: 'Hood going up, hair stays put' }),
-      clip('beat', { sections: ['why'], description: 'Sleeves over a coffee' })
-    ], shot, shoot, slugify)
-    expect(matches.map(match => match.clip.id)).toEqual(['beat', 'alike', 'other'])
-    expect(matches.map(match => match.good)).toEqual([true, true, false])
+      clip('other', { description: 'Phone into the pocket' }),
+      clip('general', { product_id: null, description: 'Sleeves over a coffee' }),
+      clip('alike', { description: 'Hood going up, hair stays put' }),
+      clip('product', { description: 'Sleeves over a coffee' })
+    ], shot, shoot)
+    expect(matches.map(match => match.clip.id)).toEqual(['alike', 'other', 'product', 'general'])
+    expect(matches.map(match => match.good)).toEqual([true, false, false, false])
     expect(descriptionLikeness('Hood going up slowly', 'hood going up')).toBeGreaterThan(0.5)
   })
 

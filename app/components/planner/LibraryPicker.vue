@@ -31,7 +31,6 @@ const channelNameOf = (id: string | null) => channels.value.find(entry => entry.
 const search = ref('')
 const source = ref<'all' | 'product' | 'general'>('all')
 const channel = ref('all')
-const sameBeat = ref(false)
 const tickedOnly = ref(false)
 // the clips chosen for the shot: what it has now, changed here, saved with "Add to the shot"
 const chosen = ref(new Set<string>())
@@ -40,7 +39,6 @@ watch(() => picking.value?.id, () => {
   search.value = ''
   source.value = 'all'
   channel.value = 'all'
-  sameBeat.value = false
   tickedOnly.value = false
 })
 
@@ -66,17 +64,16 @@ const visible = computed(() => matches.value.filter((match) => {
   if (channel.value === 'any' && clip.channel_ids.length) return false
   // a channel: the clips for it, and those for every channel
   if (channel.value !== 'all' && channel.value !== 'any' && clip.channel_ids.length && !clip.channel_ids.includes(channel.value)) return false
-  if (sameBeat.value && !match.sameSection) return false
   if (tickedOnly.value && !chosen.value.has(clip.id)) return false
-  const text = `${clip.description} ${clip.sections.join(' ')}`.toLowerCase()
+  const text = clip.description.toLowerCase()
   return words.value.every(word => text.includes(word))
 }))
 // a page at a time, as Library → B-roll lists them
 const page = ref(1)
 const pageSize = 25
 const pageMatches = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-watch([search, source, channel, sameBeat, tickedOnly, () => picking.value?.id], () => { page.value = 1 })
-const filtered = computed(() => !!words.value.length || source.value !== 'all' || channel.value !== 'all' || sameBeat.value || tickedOnly.value)
+watch([search, source, channel, tickedOnly, () => picking.value?.id], () => { page.value = 1 })
+const filtered = computed(() => !!words.value.length || source.value !== 'all' || channel.value !== 'all' || tickedOnly.value)
 function choose(id: string, on: boolean) {
   const next = new Set(chosen.value)
   if (on) next.add(id)
@@ -106,7 +103,6 @@ function clearFilters() {
   search.value = ''
   source.value = 'all'
   channel.value = 'all'
-  sameBeat.value = false
   tickedOnly.value = false
 }
 </script>
@@ -123,11 +119,10 @@ function clearFilters() {
         </template>
       </p>
       <div v-if="picking && matches.length" class="mb-3 space-y-2">
-        <UInput v-model="search" icon="i-lucide-search" placeholder="Search descriptions and beats" class="w-full" autofocus />
+        <UInput v-model="search" icon="i-lucide-search" placeholder="Search descriptions" class="w-full" autofocus />
         <div class="flex flex-wrap items-center gap-2">
           <USelect v-model="source" :items="sourceItems" size="sm" class="w-40" aria-label="Library" />
           <USelect v-if="channelItems.length > 2" v-model="channel" :items="channelItems" size="sm" class="w-40" aria-label="Channel" />
-          <USwitch v-model="sameBeat" label="Same beat" size="sm" />
           <USwitch v-model="tickedOnly" label="Chosen" size="sm" />
           <span class="ml-auto text-xs text-muted">
             {{ visible.length === matches.length ? `${matches.length} clip${matches.length === 1 ? '' : 's'}` : `${visible.length} of ${matches.length}` }}
@@ -150,14 +145,13 @@ function clearFilters() {
             </p>
             <div class="flex flex-wrap items-center gap-1.5">
               <UBadge v-if="taken(match.clip.id)" label="In these videos already" icon="i-lucide-check" color="success" variant="subtle" size="sm" />
-              <UBadge v-if="match.sameSection" label="Same beat" color="primary" variant="subtle" size="sm" />
-              <UBadge v-else-if="match.likeness >= 0.34" label="Similar" color="primary" variant="subtle" size="sm" />
+              <UBadge v-if="match.likeness >= 0.34" label="Similar" color="primary" variant="subtle" size="sm" />
               <UBadge :label="match.clip.product_id ? 'This product' : 'General'" color="neutral" variant="subtle" size="sm" />
               <UBadge :label="libraryChannelsLabel(match.clip, channelNameOf)" color="neutral" variant="outline" size="sm" />
-              <span class="text-xs text-muted">{{ match.clip.sections.join(', ') }}<template v-if="match.clip.duration"> · {{ Math.round(Number(match.clip.duration) * 10) / 10 }}s</template></span>
+              <span v-if="match.clip.duration" class="text-xs text-muted">{{ Math.round(Number(match.clip.duration) * 10) / 10 }}s</span>
             </div>
           </div>
-          <UButton v-if="isAdmin" icon="i-lucide-tag" size="xs" color="neutral" variant="ghost" aria-label="Edit this clip's tags" title="Fix its description, beats and features" @click="editing = match.clip" />
+          <UButton v-if="isAdmin" icon="i-lucide-tag" size="xs" color="neutral" variant="ghost" aria-label="Edit this clip's tags" title="Fix its channels and description" @click="editing = match.clip" />
           <UButton icon="i-lucide-play" size="xs" color="neutral" variant="ghost" aria-label="View in Dropbox" :loading="props.library.viewing.value === match.clip.id" @click="props.library.viewClip(match.clip)" />
         </li>
       </ul>
@@ -183,5 +177,5 @@ function clearFilters() {
       </div>
     </template>
   </UModal>
-  <LibraryClipEditor v-model:clip="editing" :known-sections="props.library.knownSections.value" @saved="edited" />
+  <LibraryClipEditor v-model:clip="editing" @saved="edited" />
 </template>

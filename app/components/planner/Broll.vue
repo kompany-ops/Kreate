@@ -285,17 +285,6 @@ async function remove(shot: Row<'broll_shots'>) {
                 title="Only goes under VOs about this feature; Generic goes under any VO"
                 @update:model-value="library.setFeature(shot, ($event as string | undefined) ?? null)"
               />
-              <!-- used under a beat it isn't tagged for: tag it, so later shoots find it there -->
-              <UButton
-                v-if="isAdmin && libraryClipOf(shot) && library.missingBeat(libraryClipOf(shot)!, shot.beat)"
-                :label="`Tag it ${shot.beat}`"
-                icon="i-lucide-tag"
-                size="xs"
-                color="warning"
-                variant="subtle"
-                :title="`The clip's beats (${libraryClipOf(shot)!.sections.join(', ') || 'none'}) don't include ${shot.beat}: add it, so later shoots find it under ${shot.beat}`"
-                @click="library.addBeat([libraryClipOf(shot)!.id], shot.beat)"
-              />
               <UButton
                 v-if="isAdmin && libraryClipOf(shot) && library.clipById(libraryClipOf(shot)!.id)"
                 icon="i-lucide-tag"
@@ -402,6 +391,6 @@ async function remove(shot: Row<'broll_shots'>) {
     </UAccordion>
 
     <PlannerLibraryPicker :library="library" :library-open="props.libraryOpen" />
-    <LibraryClipEditor v-model:clip="editingClip" :known-sections="library.knownSections.value" @saved="clipEdited" />
+    <LibraryClipEditor v-model:clip="editingClip" @saved="clipEdited" />
   </div>
 </template>

@@ -40,9 +40,6 @@ function byNames<T extends { name: string }>(rows: T[], names: string[], what: s
   return names.map(name => rows.find(row => same(row.name, name))!)
 }
 
-/** A library clip used under a beat that isn't one of its beats (its sections): worth tagging, so later shoots find it there. */
-const untaggedFor = (clip: { sections: string[] }, beat: string) => !!slugify(beat) && !clip.sections.includes(slugify(beat))
-
 type LibraryPlaceRow = { format_id: string | null, text_format_id: string | null, feature_id: string | null }
 /** Where each library clip already plays on a shoot (libraryClipFits), leaving one shot out. */
 function libraryPlaces(bundle: LoadedShoot, exceptShotId?: string) {
@@ -53,14 +50,6 @@ function libraryPlaces(bundle: LoadedShoot, exceptShotId?: string) {
     if (on) places.set(tick.clip.id, [...(places.get(tick.clip.id) ?? []), { format_id: on.format_id, text_format_id: on.text_format_id ?? null, feature_id: on.feature_id }])
   }
   return places
-}
-
-/** Tag a library clip with a beat it's used under (admins only: Kreate refuses anyone else). */
-async function tagClipWithBeat(db: ConnectorDb, clip: { id: string, sections: string[] }, beat: string) {
-  const sections = [...new Set([...clip.sections, slugify(beat)])]
-  const rows = list(await db.from('broll_library').update({ sections }).eq('id', clip.id).select('id'))
-  if (!rows.length) throw new Error('Only the organisation\'s admins can change library clips.')
-  clip.sections = sections
 }
 
 async function loadShoot(db: ConnectorDb, code: string): Promise<LoadedShoot> {
@@ -765,7 +754,7 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('update_broll', {
     title: 'Update b-roll',
-    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for. A library shot (a library clip on the list as a shot of its own) takes its clip\'s description (change the clip with update_library_clip); its feature (the VOs it plays under: library clips have no features of their own) can change until the shoot goes to editing, as long as the clip never plays twice in one video. A library shot moved to a beat its clip isn\'t tagged for comes back in not_tagged_for_beat: ask the person whether to add that beat to the clip (update_library_clip add_beats). ' + BROLL_SHARING,
+    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for. A library shot (a library clip on the list as a shot of its own) takes its clip\'s description (change the clip with update_library_clip); its feature (the VOs it plays under: library clips have no features of their own) can change until the shoot goes to editing, as long as the clip never plays twice in one video. ' + BROLL_SHARING,
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
@@ -783,7 +772,6 @@ export function registerShootTools(kit: ShootToolKit) {
     const features = list(await db.from('product_features').select('id, name').eq('product_id', bundle.shoot.product_id))
     const formats = planFormats(bundle)
     const changed: string[] = []
-    const untagged: { shot_id: string, clip_id: string, clip: string, beat: string }[] = []
     for (const change of shots) {
       const shot = bundle.broll.find(entry => entry.id === change.id)
       if (!shot) throw new Error(`There's no b-roll shot ${change.id} on ${bundle.shoot.code}.`)
@@ -814,12 +802,10 @@ export function registerShootTools(kit: ShootToolKit) {
       if (!Object.keys(patch).length) continue
       check(await db.from('broll_shots').update(patch).eq('id', shot.id))
       changed.push(shot.id)
-      if (clip && patch.beat && untaggedFor(clip, patch.beat)) untagged.push({ shot_id: shot.id, clip_id: clip.id, clip: clip.description, beat: patch.beat })
     }
     if (!changed.length) return failure('Nothing to change.')
     return text({
       updated: changed.length,
-      ...(untagged.length ? { not_tagged_for_beat: untagged, ask: 'These library clips are now under a beat they aren\'t tagged for: ask whether to add the beat to them (update_library_clip add_beats), so later shoots find them there.' } : {}),
       organisation: org.name,
       shoot: bundle.shoot.code,
       link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
@@ -862,7 +848,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- the b-roll libraries -----------------------------------------------------------------------------
   server.registerTool('get_broll_library', {
     title: 'Get b-roll library',
-    description: 'B-roll earlier shoots filmed that this shoot can use instead of filming it again (B-roll libraries: the product\'s library, and the general one for clips without the product in them). For each of the shoot\'s b-roll shots, the library clips that fit it, best first: same beat, then the most alike description; `good` ones are worth suggesting, `on_shoot` ones are on the shoot already. Library shots (a library clip on the list as a shot of its own) say so, with their feature (the VOs they play under), the clip\'s channels and beats, and beat_not_tagged when the clip isn\'t tagged for the beat it\'s under (ask whether to tag it: update_library_clip). Add clips with use_library_broll.',
+    description: 'B-roll earlier shoots filmed that this shoot can use instead of filming it again (B-roll libraries: the product\'s library, and the general one for clips without the product in them). For each of the shoot\'s b-roll shots, the library clips that fit it, best first: the most alike description, then this product\'s before general ones; `good` ones are worth suggesting, `on_shoot` ones are on the shoot already. Library clips have no beats or features: a shoot puts one under whatever beat suits it. Library shots (a library clip on the list as a shot of its own) say so, with their feature (the VOs they play under) and the clip\'s channels. Add clips with use_library_broll; list_broll_library shows the whole library.',
     inputSchema: z.object({ shoot: shootArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async ({ shoot: code }: { shoot: string, organisation?: string }, org, db) => {
@@ -882,9 +868,7 @@ export function registerShootTools(kit: ShootToolKit) {
         library_shot: true,
         feature: features.find(feature => feature.id === shot.feature_id)?.name ?? 'generic',
         clip_id: clip?.id,
-        channels: clip ? channelsOf(clip) : undefined,
-        clip_beats: clip?.sections,
-        beat_not_tagged: clip && untaggedFor(clip, shot.beat) ? true : undefined
+        channels: clip ? channelsOf(clip) : undefined
       }
     }
     return text({
@@ -896,14 +880,12 @@ export function registerShootTools(kit: ShootToolKit) {
         beat: shot.beat,
         description: shot.description,
         ticked: (bundle.libraryBroll ?? []).filter(tick => tick.shot_id === shot.id).map(tick => tick.clip.id),
-        fits: libraryMatches(clips, shot, fit, slugify).slice(0, 8).map(match => ({
+        fits: libraryMatches(clips, shot, fit).slice(0, 8).map(match => ({
           on_shoot: onShoot.has(match.clip.id) || undefined,
           clip_id: match.clip.id,
           description: match.clip.description,
           library: match.clip.product_id ? 'product' : 'general',
           channels: channelsOf(match.clip),
-          sections: match.clip.sections,
-          same_beat: match.sameSection,
           likeness: Math.round(match.likeness * 100) / 100,
           good: match.good
         }))
@@ -912,35 +894,125 @@ export function registerShootTools(kit: ShootToolKit) {
     })
   }))
 
+  server.registerTool('list_broll_library', {
+    title: 'List b-roll library',
+    description: 'The organisation\'s whole b-roll library, as Library → B-roll lists it: every clip earlier shoots filmed (copied in when a shoot goes Live), uploaded or brought in, in its product\'s library or the general one (no product in it, usable for any product). Each clip has its id, description, library, the channels it\'s for ("every" when it\'s for none in particular), the channel that filmed it, where it came from, its length, whether it\'s archived, whether Klip has edited it yet, and the shoots that use it. Filter by library, channel, a search of the descriptions, the shoot it came from, or ids; archived clips only when asked. A page at a time (offset, limit). Clips have no beats or features. Change clips with update_library_clip; use them on a shoot with use_library_broll.',
+    inputSchema: z.object({
+      library: z.string().max(120).optional().describe('"general", or a product\'s name; leave out for every library'),
+      channel: z.string().max(120).optional().describe('A channel\'s name or handle: the clips for it, and those for every channel'),
+      search: z.string().max(200).optional().describe('Words that must all be in the description'),
+      from_shoot: z.string().max(20).optional().describe('A shoot code: the clips it filmed'),
+      ids: z.array(z.string().uuid()).max(200).optional(),
+      archived: z.enum(['no', 'yes', 'only']).optional().describe('no (default): leave archived clips out; yes: include them; only: just them'),
+      unused: z.boolean().optional().describe('true: only clips no shoot uses yet'),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(200).optional().describe('Default 50'),
+      organisation: organisationArg
+    }),
+    annotations: { readOnlyHint: true }
+  }, guarded(async (args: { library?: string, channel?: string, search?: string, from_shoot?: string, ids?: string[], archived?: 'no' | 'yes' | 'only', unused?: boolean, offset?: number, limit?: number, organisation?: string }, org, db) => {
+    const [clips, channels, products, shoots] = await Promise.all([
+      db.from('broll_library').select('*').order('created_at', { ascending: false }),
+      db.from('channels').select('id, name, slug'),
+      db.from('products').select('id, name, brand:brands(name)'),
+      db.from('shoots').select('id, code')
+    ]).then(results => results.map(result => list(result as { data: unknown[] | null, error: { message: string } | null }))) as [
+      Row<'broll_library'>[], { id: string, name: string, slug: string }[], { id: string, name: string, brand: { name: string } | null }[], { id: string, code: string }[]
+    ]
+    const uses = new Map<string, string[]>()
+    for (let i = 0; i < clips.length; i += 200) {
+      const ids = clips.slice(i, i + 200).map(clip => clip.id)
+      const rows = list(await db.from('shoot_library_broll').select('library_clip_id, shoot_id').in('library_clip_id', ids))
+      for (const row of rows) {
+        const code = shoots.find(shoot => shoot.id === row.shoot_id)?.code ?? 'a shoot'
+        uses.set(row.library_clip_id, [...new Set([...(uses.get(row.library_clip_id) ?? []), code])])
+      }
+    }
+    const channelOf = (name: string) => channels.find(channel => same(channel.name, name) || same(channel.slug, name.replace(/^@/, '')))
+      ?? (() => { throw new Error(`No channel called "${name}". There's ${channels.map(channel => channel.name).join(', ') || 'none'}.`) })()
+    const channelName = (id: string | null) => channels.find(channel => channel.id === id)?.name ?? null
+    const productName = (id: string | null) => {
+      const product = products.find(entry => entry.id === id)
+      return product ? `${product.brand?.name ? `${product.brand.name} — ` : ''}${product.name}` : 'a removed product'
+    }
+    let wantedProduct: string | null | undefined
+    if (args.library?.trim()) {
+      if (same(args.library, 'general')) wantedProduct = null
+      else {
+        const product = products.find(entry => same(entry.name, args.library!) || same(productName(entry.id), args.library!))
+        if (!product) throw new Error(`No library called "${args.library}". There's general, ${products.map(entry => entry.name).join(', ') || 'and no products'}.`)
+        wantedProduct = product.id
+      }
+    }
+    const channel = args.channel?.trim() ? channelOf(args.channel) : null
+    const shoot = args.from_shoot?.trim() ? shoots.find(entry => same(entry.code, args.from_shoot!)) ?? (() => { throw new Error(`There's no shoot ${args.from_shoot}.`) })() : null
+    const words = (args.search ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const archived = args.archived ?? 'no'
+    const matching = clips.filter(clip =>
+      (archived === 'yes' || (archived === 'only' ? clip.archived : !clip.archived))
+      && (wantedProduct === undefined || clip.product_id === wantedProduct)
+      && (!channel || !clip.channel_ids.length || clip.channel_ids.includes(channel.id))
+      && (!shoot || clip.source_shoot_id === shoot.id)
+      && (!args.ids?.length || args.ids.includes(clip.id))
+      && (!args.unused || !uses.has(clip.id))
+      && words.every(word => clip.description.toLowerCase().includes(word)))
+    const offset = args.offset ?? 0
+    const limit = args.limit ?? 50
+    const page = matching.slice(offset, offset + limit)
+    const libraries = new Map<string, number>()
+    for (const clip of clips.filter(entry => !entry.archived)) {
+      const name = clip.product_id ? productName(clip.product_id) : 'general'
+      libraries.set(name, (libraries.get(name) ?? 0) + 1)
+    }
+    return text({
+      organisation: org.name,
+      in_the_library: Object.fromEntries(libraries),
+      archived: clips.filter(clip => clip.archived).length,
+      matching: matching.length,
+      showing: page.length ? `${offset + 1}–${offset + page.length} of ${matching.length}` : `none of ${matching.length}`,
+      ...(offset + page.length < matching.length ? { next_offset: offset + page.length } : {}),
+      clips: page.map(clip => ({
+        id: clip.id,
+        description: clip.description,
+        library: clip.product_id ? productName(clip.product_id) : 'general',
+        channels: clip.channel_ids.length ? clip.channel_ids.map(id => channelName(id) ?? 'another channel') : 'every',
+        filmed_on: channelName(clip.channel_id) ?? 'no channel in particular',
+        from: clip.source_shoot_id ? shoots.find(entry => entry.id === clip.source_shoot_id)?.code ?? 'a shoot' : 'uploaded or brought in',
+        seconds: clip.duration === null ? null : Math.round(Number(clip.duration) * 10) / 10,
+        edited: !!clip.source_shoot_id || !!clip.edit_version,
+        used_on: uses.get(clip.id) ?? [],
+        ...(clip.archived ? { archived: true } : {})
+      })),
+      link: link('/library?tab=broll')
+    })
+  }))
+
   server.registerTool('update_library_clip', {
     title: 'Update library clip',
-    description: 'Fix a b-roll library clip\'s tags (the organisation\'s admins only), as Library → B-roll → Edit does: the channels whose videos may use it (an empty list: every channel, only when nothing gives the channel away, e.g. hands only), its description, and its beats (the format beats it suits, or "general" for product shots). Library clips have no features: a library shot\'s feature is set on the shoot (update_broll). Later shoots find clips by these. Library shots on shoots that aren\'t Live take the new description. Clip ids come from get_broll_library.',
+    description: 'Change b-roll library clips (the organisation\'s admins only), as Library → B-roll does: the channels whose videos may use one (an empty list: every channel, only when nothing gives the channel away, e.g. hands only), its description (later shoots find clips by it, so say what\'s in the shot), and archiving it (later shoots can\'t use it; it stays in Dropbox for recipes that already play it) or restoring it. Library clips have no beats or features: a library shot\'s beat and feature are set on the shoot (update_broll). Library shots on shoots that aren\'t Live take a new description. Clip ids come from list_broll_library or get_broll_library. Confirm archiving with the person first.',
     inputSchema: z.object({
       clips: z.array(z.object({
         id: z.string().uuid(),
         description: z.string().min(1).max(500).optional(),
         channels: z.array(z.string().max(120)).max(50).optional().describe('Channel names or handles; [] for every channel'),
-        beats: z.array(z.string().max(60)).max(30).optional().describe('Replaces its beats'),
-        add_beats: z.array(z.string().max(60)).max(30).optional().describe('Adds beats to the ones it has')
+        archived: z.boolean().optional().describe('true archives it, false restores it')
       })).min(1).max(100),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ clips: changes }: { clips: { id: string, description?: string, channels?: string[], beats?: string[], add_beats?: string[] }[], organisation?: string }, org, db) => {
+  }, guarded(async ({ clips: changes }: { clips: { id: string, description?: string, channels?: string[], archived?: boolean }[], organisation?: string }, org, db) => {
     const clips = list(await db.from('broll_library').select('*').in('id', changes.map(change => change.id)))
     const channels = list(await db.from('channels').select('id, name, slug'))
     const channelOf = (name: string) => channels.find(channel => same(channel.name, name) || same(channel.slug, name.replace(/^@/, '')))
       ?? (() => { throw new Error(`No channel called "${name}". There's ${channels.map(channel => channel.name).join(', ') || 'none'}.`) })()
-    const updated: { id: string, description: string, channels: string[] | 'every', beats: string[] }[] = []
+    const updated: { id: string, description: string, channels: string[] | 'every', archived: boolean }[] = []
     for (const change of changes) {
       const clip = clips.find(entry => entry.id === change.id)
-      if (!clip) throw new Error(`There's no library clip ${change.id}: get_broll_library lists them.`)
+      if (!clip) throw new Error(`There's no library clip ${change.id}: list_broll_library lists them.`)
       const patch: Update<'broll_library'> = {}
       if (change.description !== undefined) patch.description = change.description.trim()
       if (change.channels !== undefined) patch.channel_ids = [...new Set(change.channels.map(name => channelOf(name).id))]
-      if (change.beats !== undefined || change.add_beats !== undefined) {
-        patch.sections = [...new Set([...(change.beats ?? clip.sections), ...(change.add_beats ?? [])].map(beat => slugify(beat)).filter(Boolean))]
-      }
+      if (change.archived !== undefined && change.archived !== clip.archived) patch.archived = change.archived
       if (!Object.keys(patch).length) continue
       const rows = list(await db.from('broll_library').update(patch).eq('id', clip.id).select('*'))
       if (!rows.length) throw new Error('Only the organisation\'s admins can change library clips.')
@@ -948,14 +1020,14 @@ export function registerShootTools(kit: ShootToolKit) {
       // its library shots on shoots not yet Live take its new description
       if (patch.description) {
         const ticks = list(await db.from('shoot_library_broll').select('shot_id, shoot:shoots(status)').eq('library_clip_id', clip.id)) as unknown as { shot_id: string, shoot: { status: string } | null }[]
-        const open = ticks.filter(tick => tick.shoot && tick.shoot.status !== 'live').map(tick => tick.shot_id)
+        const open = ticks.filter(tick => tick.shoot && tick.shoot.status !== 'edited').map(tick => tick.shot_id)
         if (open.length) check(await db.from('broll_shots').update({ description: patch.description }).in('id', open).eq('from_library', true))
       }
       updated.push({
         id: row.id,
         description: row.description,
         channels: row.channel_ids.length ? row.channel_ids.map(id => channels.find(channel => channel.id === id)?.name ?? 'another channel') : 'every',
-        beats: row.sections
+        archived: row.archived
       })
     }
     if (!updated.length) return failure('Nothing to change.')
@@ -964,7 +1036,7 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('use_library_broll', {
     title: 'Use library b-roll',
-    description: 'Use library clips on a shoot instead of filming them again, or take them off (until the shoot goes to editing). A clip added for a structured format\'s b-roll becomes a library shot of its own on the b-roll list, under the beat of the shot you name (or the section and beat you give), with the clip\'s description: nobody films it, and it\'s used on the channels it\'s for, or every channel when it\'s for none in particular. A clip added for a text video format\'s shot (a fixed place in the format) fills that shot. A library shot is for the named shot\'s feature unless you give one (feature: a name, or null for generic): it then only plays under VOs about that feature (library clips have no features of their own). A clip never plays twice in one video: it can go on another format, or another feature\'s shots in the same format, but not twice in one format otherwise. A clip used under a beat it isn\'t tagged for comes back in not_tagged_for_beat: ask the person whether to add the beat to it (tag_beat: true here, or update_library_clip add_beats). Use clip ids from get_broll_library, and say what you added.',
+    description: 'Use library clips on a shoot instead of filming them again, or take them off (until the shoot goes to editing). A clip added for a structured format\'s b-roll becomes a library shot of its own on the b-roll list, under the beat of the shot you name (or the section and beat you give), with the clip\'s description: nobody films it, and it\'s used on the channels it\'s for, or every channel when it\'s for none in particular. A clip added for a text video format\'s shot (a fixed place in the format) fills that shot. A library shot is for the named shot\'s feature unless you give one (feature: a name, or null for generic): it then only plays under VOs about that feature (library clips have no features of their own). A clip never plays twice in one video: it can go on another format, or another feature\'s shots in the same format, but not twice in one format otherwise. Use clip ids from get_broll_library, and say what you added.',
     inputSchema: z.object({
       shoot: shootArg,
       ticks: z.array(z.object({
@@ -973,13 +1045,12 @@ export function registerShootTools(kit: ShootToolKit) {
         section: z.string().max(20).optional().describe('Adding without shot_id: a format code on the plan'),
         beat: z.string().max(60).optional().describe('Adding without shot_id: the beat it goes under'),
         feature: z.string().max(120).nullable().optional().describe('Adding a library shot: the product feature it\'s for (it only plays under VOs about it), by name; null for generic. Defaults to the named shot\'s'),
-        tag_beat: z.boolean().optional().describe('Adding: also add the beat to the clip\'s beats when it isn\'t one of them (admins only)'),
         use: z.boolean().describe('true adds it, false takes it off')
       })).min(1).max(100),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ shoot: code, ticks }: { shoot: string, ticks: { clip_id: string, shot_id?: string, section?: string, beat?: string, feature?: string | null, tag_beat?: boolean, use: boolean }[], organisation?: string }, org, db) => {
+  }, guarded(async ({ shoot: code, ticks }: { shoot: string, ticks: { clip_id: string, shot_id?: string, section?: string, beat?: string, feature?: string | null, use: boolean }[], organisation?: string }, org, db) => {
     const bundle = await loadShoot(db, code)
     if (['editing', 'edited'].includes(bundle.shoot.status)) return failure(`${bundle.shoot.code} has gone to editing: its library b-roll is set.`)
     const clips = list(await db.from('broll_library').select('*').in('id', [...new Set(ticks.map(tick => tick.clip_id))]))
@@ -987,8 +1058,6 @@ export function registerShootTools(kit: ShootToolKit) {
     // where each clip plays already: never twice in one video (libraryClipFits)
     const placesOf = libraryPlaces(bundle)
     const features = ticks.some(tick => tick.feature) ? list(await db.from('product_features').select('id, name').eq('product_id', bundle.shoot.product_id)) : []
-    const untagged: { clip_id: string, clip: string, beat: string }[] = []
-    const tagged: string[] = []
     const twice = (clip: { id: string, description: string }, place: { format_id: string | null, text_format_id: string | null, feature_id: string | null }) => {
       if (!libraryClipFits(placesOf.get(clip.id) ?? [], place)) throw new Error(`Library clip "${clip.description}" would play twice in one video: it's on this format already (another format, or another feature's shots, are fine).`)
       placesOf.set(clip.id, [...(placesOf.get(clip.id) ?? []), place])
@@ -1046,12 +1115,6 @@ export function registerShootTools(kit: ShootToolKit) {
       }).select('id').single())!
       check(await db.from('shoot_library_broll').insert({ shoot_id: bundle.shoot.id, shot_id: row.id, library_clip_id: clip.id }))
       added.push({ shot_id: row.id, clip: clip.description, section: planFormats(bundle).find(format => format.id === formatId)?.code ?? 'general', beat })
-      if (untaggedFor(clip, beat)) {
-        if (tick.tag_beat) {
-          await tagClipWithBeat(db, clip, beat)
-          tagged.push(`${clip.description} (${beat})`)
-        } else untagged.push({ clip_id: clip.id, clip: clip.description, beat })
-      }
     }
     return text({
       organisation: org.name,
@@ -1059,8 +1122,6 @@ export function registerShootTools(kit: ShootToolKit) {
       ...(added.length ? { library_shots_added: added } : {}),
       ...(filled ? { text_shots_filled: filled } : {}),
       ...(removed ? { removed } : {}),
-      ...(tagged.length ? { tagged_with_beat: tagged } : {}),
-      ...(untagged.length ? { not_tagged_for_beat: untagged, ask: 'These clips are now used under a beat they aren\'t tagged for: ask whether to add it to their beats (update_library_clip add_beats), so later shoots find them there.' } : {}),
       link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
     })
   }))

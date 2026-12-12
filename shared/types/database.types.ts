@@ -509,7 +509,6 @@ export type Database = {
           product_visible: boolean
           raw_content_hash: string | null
           raw_path: string | null
-          sections: string[]
           source_shoot_id: string | null
           source_shot_id: string | null
           updated_at: string
@@ -531,7 +530,6 @@ export type Database = {
           product_visible?: boolean
           raw_content_hash?: string | null
           raw_path?: string | null
-          sections?: string[]
           source_shoot_id?: string | null
           source_shot_id?: string | null
           updated_at?: string
@@ -553,7 +551,6 @@ export type Database = {
           product_visible?: boolean
           raw_content_hash?: string | null
           raw_path?: string | null
-          sections?: string[]
           source_shoot_id?: string | null
           source_shot_id?: string | null
           updated_at?: string

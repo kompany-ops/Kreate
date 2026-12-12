@@ -32,7 +32,6 @@ export async function addShootBrollToLibrary(db: ReturnType<typeof useDb>, bundl
       edited_path: relative(edited.path),
       raw_path: raw ? relative(raw.path) : null,
       description: entry.description,
-      sections: entry.sections,
       product_visible: entry.product_visible,
       duration: entry.duration,
       content_hash: edited.contentHash,

@@ -52,12 +52,12 @@ export type StaticTemplate = typeof STATIC_TEMPLATES[number]
 export const STATIC_TEMPLATE_SPECS: Record<StaticTemplate, { label: string, shows: string, slots: StaticSlot[], variants: StaticVariant[], sizes: StaticSize[] }> = {
   'ios-notes': {
     label: 'iPhone Notes',
-    shows: 'An iPhone Notes page, no branding.',
+    shows: 'An iPhone Notes page, no branding; with the product, its photo pasted into the note.',
     slots: [
       { key: 'title', label: 'Title', max_words: 14, guidance: 'About 80 characters at most.', example: null, required: true },
-      { key: 'body', label: 'Body', max_words: null, guidance: null, example: null, required: true }
+      { key: 'body', label: 'Body', max_words: null, guidance: 'With the product, the photo goes after the first paragraph; a line that says just [photo] puts it there instead.', example: null, required: true }
     ],
-    variants: ['text'],
+    variants: ['text', 'text_product'],
     sizes: ['9x16']
   },
   'ios-airdrop': {

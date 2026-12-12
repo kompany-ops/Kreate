@@ -1,7 +1,6 @@
 import type { Row } from '#shared/types/models'
 import type { LibraryTick } from '#shared/utils/brollLibrary'
 import { libraryClipFits, libraryMatches } from '#shared/utils/brollLibrary'
-import { slugify } from '#shared/utils/slots'
 
 // B-roll libraries, step 2: clips earlier shoots filmed (this product's, or general ones without the
 // product in them) can be ticked for a shot instead of filming it again. A ticked clip fills the
@@ -28,7 +27,6 @@ export function useShotLibrary(options: {
   const db = useDb()
   const run = useAction()
   const toast = useToast()
-  const { isAdmin } = useAccess()
   const clips = ref<Row<'broll_library'>[]>([])
   async function load() {
     const { data } = await db.from('broll_library').select('*').eq('archived', false)
@@ -37,7 +35,7 @@ export function useShotLibrary(options: {
   }
   onMounted(load)
   const fitFor = { get productId() { return options.productId() }, get channelIds() { return options.channelIds() } }
-  const matchesFor = (shot: PickTarget) => libraryMatches(clips.value, shot, fitFor, slugify)
+  const matchesFor = (shot: PickTarget) => libraryMatches(clips.value, shot, fitFor)
   const tickedFor = (shot: Pick<Row<'broll_shots'>, 'id'>) => options.ticks().filter(tick => tick.shot_id === shot.id)
   const isTicked = (shot: Row<'broll_shots'>, clipId: string) => tickedFor(shot).some(tick => tick.clip.id === clipId)
   /** good library matches not ticked yet: worth a look before filming it */
@@ -99,32 +97,7 @@ export function useShotLibrary(options: {
       }
       options.changed()
     }, `Added ${chosen.length} library shot${chosen.length === 1 ? '' : 's'}`)
-    // clips not tagged for the beat they went under: offer to tag them, so later shoots find them there
-    const untagged = chosen.filter(clip => missingBeat(clip, target.beat))
-    if (ok && untagged.length && isAdmin.value) {
-      toast.add({
-        title: `${untagged.length === 1 ? 'That clip isn\'t' : `${untagged.length} of those clips aren't`} tagged for ${target.beat}`,
-        description: `Add ${target.beat} to ${untagged.length === 1 ? 'its' : 'their'} beats, so later shoots find ${untagged.length === 1 ? 'it' : 'them'} there?`,
-        color: 'info',
-        duration: 12000,
-        actions: [{ label: `Add ${target.beat}`, color: 'primary', variant: 'solid', onClick: () => { addBeat(untagged.map(clip => clip.id), target.beat) } }]
-      })
-    }
     return ok ? chosen.length : null
-  }
-  /** a clip used under a beat that isn't one of its beats (its sections) */
-  const missingBeat = (clip: Pick<Row<'broll_library'>, 'sections'>, beat: string) => !!slugify(beat) && !clip.sections.includes(slugify(beat))
-  /** tag clips with a beat they're used under */
-  async function addBeat(clipIds: string[], beat: string) {
-    const section = slugify(beat)
-    await run(async () => {
-      for (const id of clipIds) {
-        const sections = [...new Set([...(clipById(id)?.sections ?? options.ticks().find(tick => tick.clip.id === id)?.clip.sections ?? []), section])]
-        must(await db.from('broll_library').update({ sections }).eq('id', id))
-        updateClip(id, { sections })
-      }
-      options.changed()
-    }, `Tagged for ${beat}`)
   }
   /**
    * A library shot's feature (the VOs it plays under; clips have no features of their own): a clip
@@ -198,8 +171,6 @@ export function useShotLibrary(options: {
   }
   /** a library clip in full, for editing it (null when it isn't loaded: archived, or another product's) */
   const clipById = (id: string) => clips.value.find(clip => clip.id === id) ?? null
-  /** beats already used in the library, offered when editing a clip */
-  const knownSections = computed(() => [...new Set(clips.value.flatMap(clip => clip.sections))])
-  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, adding, pickFor, pickNew, onShoot, addShots, setTicked, setTicks, viewing, viewClip, updateClip, clipById, knownSections, canAdd, missingBeat, addBeat, featureProblem, setFeature }
+  return { matchesFor, tickedFor, isTicked, suggestedFor, labelFor, offers, picking, adding, pickFor, pickNew, onShoot, addShots, setTicked, setTicks, viewing, viewClip, updateClip, clipById, canAdd, featureProblem, setFeature }
 }
 export type ShotLibrary = ReturnType<typeof useShotLibrary>

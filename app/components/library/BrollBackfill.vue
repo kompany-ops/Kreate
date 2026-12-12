@@ -2,8 +2,8 @@
 import type { Manifest } from '#shared/utils/manifest'
 
 // Bringing in earlier b-roll (Joe, 2026-12-11): the team puts b-roll from before the libraries into
-// the general library, every clip generic (no features) and tagged with the beats it was for, to be
-// retagged over time. Two sources: Kreate's Live shoots whose b-roll isn't in a library yet (copied
+// the general library, every clip generic (no features or
+// beats), its description to be fixed over time. Two sources: Kreate's Live shoots whose b-roll isn't in a library yet (copied
 // as Add to the library does), and footage from before Kreate in a Dropbox folder (copied in raw,
 // as an upload is: Klip edits each clip the first time a shoot uses it). Nothing is moved or
 // downloaded, and a file already in a library is skipped.
@@ -12,7 +12,7 @@ const open = defineModel<boolean>('open', { default: false })
 
 const db = useDb()
 const toast = useToast()
-const { channels, formats, channelOptions } = useRefData()
+const { channels, channelOptions } = useRefData()
 
 // --- Kreate's Live shoots ---------------------------------------------------------------------
 const missing = ref<{ id: string, code: string }[]>([])
@@ -63,8 +63,7 @@ async function addShoots() {
 const folder = ref('')
 const channel = ref('any')
 const channelItems = computed(() => [{ label: 'Any channel (hands only, a neutral shot)', value: 'any' }, ...channelOptions.value])
-const knownBeats = computed(() => [...new Set(formats.value.flatMap(format => format.beats))])
-type Found = { path: string, contentHash: string | null, beats: string[], state: string }
+type Found = { path: string, contentHash: string | null, state: string }
 const found = ref<Found[]>([])
 const looking = ref(false)
 const copying = ref(false)
@@ -82,7 +81,6 @@ async function look() {
     found.value = files.filter(file => VIDEO.test(file.path)).map(file => ({
       path: file.path,
       contentHash: file.contentHash,
-      beats: beatsFromFolders(file.path, knownBeats.value, slugify),
       state: file.contentHash && known.has(file.contentHash) ? 'Already in a library' : ''
     }))
     if (!files.length) toast.add({ title: 'Nothing there', description: 'Check the folder: it\'s a path inside the Kreate Dropbox folder.', color: 'warning' })
@@ -117,7 +115,6 @@ async function copyFootage() {
         edited_path: `${GENERAL_BROLL_LIBRARY}/edited/${into}/${stem}.mp4`,
         raw_path: rawPath,
         description: descriptionFromPath(file.path),
-        sections: file.beats,
         product_visible: false,
         raw_content_hash: copied.contentHash ?? file.contentHash
       }))
@@ -137,7 +134,7 @@ const busy = computed(() => addingShoots.value || copying.value || looking.value
 </script>
 
 <template>
-  <USlideover v-model:open="open" title="Bring in earlier b-roll" description="Into the general library, every clip generic and tagged with the beats it was for. Retag them over time in this list." :dismissible="!busy" :ui="{ content: 'max-w-xl' }">
+  <USlideover v-model:open="open" title="Bring in earlier b-roll" description="Into the general library, every clip for any product. Fix their descriptions over time in this list." :dismissible="!busy" :ui="{ content: 'max-w-xl' }">
     <template #body>
       <div class="space-y-6">
         <section class="space-y-2">
@@ -145,7 +142,7 @@ const busy = computed(() => addingShoots.value || copying.value || looking.value
             Kreate's Live shoots
           </h3>
           <p class="text-sm text-muted">
-            Live shoots whose b-roll isn't in a library yet. Their edited clips (and raw files) are copied, tagged with the beats they were filmed for.
+            Live shoots whose b-roll isn't in a library yet. Their edited clips (and raw files) are copied, described as their shots were.
           </p>
           <p v-if="loadingShoots" class="text-sm text-muted">
             Looking…
@@ -169,7 +166,7 @@ const busy = computed(() => addingShoots.value || copying.value || looking.value
             Footage from before Kreate
           </h3>
           <p class="text-sm text-muted">
-            Every video under a Dropbox folder is copied in raw (the folder stays as it is). A folder named after a beat (problem, solution…) tags the clips in it with that beat. Its file and folder names become its description.
+            Every video under a Dropbox folder is copied in raw (the folder stays as it is). Its file and folder names become its description.
           </p>
           <UFormField label="Folder" help="A path inside the Kreate Dropbox folder, e.g. topdog/old-shoots/2025-06">
             <div class="flex gap-2">
@@ -185,7 +182,6 @@ const busy = computed(() => addingShoots.value || copying.value || looking.value
               <li v-for="file in found" :key="file.path" class="flex items-center justify-between gap-2 px-3 py-1.5">
                 <span class="min-w-0 truncate" :title="file.path">{{ file.path }}</span>
                 <span class="flex shrink-0 items-center gap-1">
-                  <UBadge v-for="beat in file.beats" :key="beat" :label="beat" color="neutral" variant="outline" size="sm" />
                   <span class="text-xs text-muted">{{ file.state }}</span>
                 </span>
               </li>

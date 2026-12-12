@@ -12,7 +12,7 @@ const db = useDb()
 const run = useAction()
 const toast = useToast()
 const { isAdmin } = useAccess()
-const { products, channels, formats, productOf, productOptions, channelOptions: activeChannels } = useRefData()
+const { products, channels, productOf, productOptions, channelOptions: activeChannels } = useRefData()
 
 type Clip = Row<'broll_library'>
 const rows = ref<Clip[]>([])
@@ -51,7 +51,7 @@ const visible = computed(() => rows.value.filter(row =>
   (showArchived.value || !row.archived)
   && (library.value === 'all' || (library.value === 'general' ? !row.product_id : row.product_id === library.value))
   && (channel.value === 'all' || !row.channel_ids.length || row.channel_ids.includes(channel.value))
-  && (!search.value.trim() || `${row.description} ${row.sections.join(' ')}`.toLowerCase().includes(search.value.trim().toLowerCase()))))
+  && (!search.value.trim() || row.description.toLowerCase().includes(search.value.trim().toLowerCase()))))
 const page = ref(1)
 const pageSize = 25
 const pageRows = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize))
@@ -64,7 +64,7 @@ const libraryLabel = (row: Clip) => {
 const seconds = (value: number | null) => value === null ? null : `${Math.round(Number(value) * 10) / 10}s`
 
 // --- changes ---------------------------------------------------------------------------------
-async function save(row: Clip, patch: Partial<Pick<Clip, 'archived' | 'description' | 'sections'>>) {
+async function save(row: Clip, patch: Partial<Pick<Clip, 'archived' | 'description'>>) {
   await run(async () => {
     must(await db.from('broll_library').update(patch).eq('id', row.id))
     Object.assign(row, patch)
@@ -75,13 +75,6 @@ const editing = ref<Clip | null>(null)
 function edit(row: Clip) {
   editing.value = row
 }
-const knownSections = computed(() => [...new Set(rows.value.flatMap(row => row.sections))])
-/** beats offered for an upload: the formats' and those already in the library */
-const sectionOptions = computed(() => [...new Set([
-  'general',
-  ...formats.value.flatMap(format => format.beats.map(beat => slugify(beat))),
-  ...knownSections.value
-].filter(Boolean))].sort((a, b) => a.localeCompare(b)))
 function saved(patch: ClipPatch) {
   const row = rows.value.find(entry => entry.id === editing.value?.id)
   if (row) Object.assign(row, patch)
@@ -97,7 +90,6 @@ const upload = reactive({
   library: 'general',
   channel: 'any',
   description: '',
-  sections: [] as string[],
   files: [] as File[]
 })
 const uploading = ref(false)
@@ -105,7 +97,7 @@ const progress = ref(new Map<string, number | 'done' | 'skipped' | 'failed'>())
 const uploadLibraryOptions = computed(() => [{ label: 'General (no product in it)', value: 'general' }, ...productOptions.value])
 const uploadChannelOptions = computed(() => [{ label: 'Any channel (hands only, a neutral shot)', value: 'any' }, ...activeChannels.value])
 function openUpload() {
-  Object.assign(upload, { description: '', sections: [], files: [] })
+  Object.assign(upload, { description: '', files: [] })
   progress.value = new Map()
   uploadOpen.value = true
 }
@@ -113,9 +105,6 @@ function pickFiles(event: Event) {
   const input = event.target as HTMLInputElement
   upload.files = [...(input.files ?? [])].filter(file => file.type.startsWith('video/') || /\.(mov|mp4|m4v|webm)$/i.test(file.name))
   progress.value = new Map()
-}
-function setUploadSections(value: string[]) {
-  upload.sections = [...new Set(value.map(entry => slugify(entry)).filter(Boolean))]
 }
 const fileState = (file: File) => {
   const state = progress.value.get(file.name)
@@ -170,7 +159,6 @@ async function uploadClips() {
           edited_path: editedPath,
           raw_path: rawPath,
           description,
-          sections: upload.sections,
           product_visible: !!product,
           duration: duration === null ? null : Math.round(duration * 10) / 10,
           raw_content_hash: hash
@@ -249,7 +237,6 @@ async function view(row: Clip) {
           </p>
           <div class="flex flex-wrap items-center gap-1.5">
             <UBadge :label="libraryLabel(row)" :icon="row.product_id ? 'i-lucide-package' : 'i-lucide-globe'" color="neutral" variant="subtle" size="sm" />
-            <UBadge v-for="section in row.sections" :key="section" :label="section" color="neutral" variant="outline" size="sm" />
             <span class="text-xs text-muted">
               {{ libraryChannelsLabel(row, channelName) }}
               <template v-if="row.source_shoot_id && shootCodes.get(row.source_shoot_id)"> · {{ shootCodes.get(row.source_shoot_id) }}</template>
@@ -261,7 +248,7 @@ async function view(row: Clip) {
         </div>
         <div class="flex items-center gap-2">
           <UButton icon="i-lucide-play" label="View" size="xs" color="neutral" variant="subtle" :loading="opening === row.id" @click="view(row)" />
-          <UButton v-if="isAdmin" icon="i-lucide-tag" label="Edit" size="xs" color="neutral" variant="subtle" title="Fix its channels, description and beats" @click="edit(row)" />
+          <UButton v-if="isAdmin" icon="i-lucide-tag" label="Edit" size="xs" color="neutral" variant="subtle" title="Fix its channels and description" @click="edit(row)" />
           <UButton
             v-if="isAdmin"
             :icon="row.archived ? 'i-lucide-archive-restore' : 'i-lucide-archive'"
@@ -298,19 +285,6 @@ async function view(row: Clip) {
           <UFormField label="Description" required>
             <UTextarea v-model="upload.description" :rows="2" autoresize class="w-full" placeholder="What the clips show, e.g. pouring the powder into a glass of water" :disabled="uploading" />
           </UFormField>
-          <UFormField label="Beats" help="The format beats it suits (problem, solution…), or general for product shots. Type to add one.">
-            <UInputMenu
-              :model-value="upload.sections"
-              :items="sectionOptions"
-              multiple
-              create-item
-              placeholder="Add beats…"
-              class="w-full"
-              :disabled="uploading"
-              @update:model-value="setUploadSections"
-              @create="setUploadSections([...upload.sections, $event])"
-            />
-          </UFormField>
         </div>
       </template>
       <template #footer>
@@ -323,6 +297,6 @@ async function view(row: Clip) {
 
     <LibraryBrollBackfill v-model:open="backfillOpen" @added="load" />
 
-    <LibraryClipEditor v-model:clip="editing" :known-sections="knownSections" @saved="saved" />
+    <LibraryClipEditor v-model:clip="editing" @saved="saved" />
   </div>
 </template>

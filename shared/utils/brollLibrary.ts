@@ -1,8 +1,9 @@
 // B-roll libraries (Joe, 2026-11-30; docs/spec.md "B-roll libraries"): b-roll outlives the shoot
 // that filmed it. When a shoot goes Live, each edited b-roll file in its manifest is copied (in
 // Dropbox) into its product's library, or into the general library when no product is visible in
-// any shot it was filmed for. One file is one library clip, whatever shots it filled, tagged with
-// their beats, features and description. Pure: the app does the copying and saving.
+// any shot it was filmed for. One file is one library clip, whatever shots it filled, with a
+// description and the channels it's for (no beats or features: a shoot puts it where it fits). Pure:
+// the app does the copying and saving.
 
 import type { BrollClip, Manifest } from './manifest'
 
@@ -13,15 +14,6 @@ export const GENERAL_BROLL_LIBRARY = '_b-roll'
 export const productBrollLibrary = (brandSlug: string, productSlug: string) => `${brandSlug}/${productSlug}/b-roll`
 
 const baseName = (path: string) => path.split('/').pop() ?? path
-
-/**
- * Footage from before Kreate (Joe, 2026-12-11), in a Dropbox folder: the beats a file's folders name
- * (a folder called "Problem" or "problem-shots" under a known beat), lowercased slugs. None: untagged.
- */
-export function beatsFromFolders(path: string, beats: readonly string[], slug: (text: string) => string): string[] {
-  const folders = path.split('/').slice(0, -1).map(slug)
-  return [...new Set(beats.map(slug).filter(beat => beat && folders.some(folder => folder === beat || folder.split('-').includes(beat))))]
-}
 
 /** A description for footage from before Kreate, from its file and folder names, to be retagged later. */
 export function descriptionFromPath(path: string): string {
@@ -48,7 +40,6 @@ export interface LibraryEntry {
   edited_path: string
   raw_path: string | null
   description: string
-  sections: string[]
   product_visible: boolean
   duration: number | null
   source_shoot_id: string
@@ -101,7 +92,6 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
       edited_path: libraryClipPath(library, 'edited', first.channel, shoot.shoot.code, prefixOf(first.channel, file) + baseName(file)),
       raw_path: first.raw_file ? libraryClipPath(library, 'raw', first.channel, shoot.shoot.code, prefixOf(first.channel, file) + baseName(first.raw_file)) : null,
       description: shots[0]?.description ?? first.shot?.description ?? '',
-      sections: [...new Set(places.map(place => place.section))],
       product_visible: visible,
       duration: first.duration,
       source_shoot_id: shoot.shoot.id,
@@ -122,7 +112,6 @@ export interface LibraryClipLike {
   /** the channels it may be used on; empty for every channel */
   channel_ids: string[]
   description: string
-  sections: string[]
   archived: boolean
 }
 
@@ -147,10 +136,6 @@ export function descriptionLikeness(a: string, b: string): number {
   return shared / (left.size + right.size - shared)
 }
 
-/** The folder name a shot's clips sit under: its beat (slug), or "general" for product shots. */
-export const shotSection = (shot: Pick<LibraryShotLike, 'format_id' | 'beat'>, slug: (text: string) => string) =>
-  shot.format_id ? slug(shot.beat) || 'misc' : 'general'
-
 /**
  * Can a library clip go in this shot on this shoot? It's this product's or general, not archived,
  * and for a channel of the shoot (or for every channel). Clips have no features: the shot's
@@ -164,34 +149,29 @@ export function libraryFits(clip: LibraryClipLike, shot: LibraryShotLike, shoot:
 
 export interface LibraryMatch<C> {
   clip: C
-  /** filmed for this beat (or as a product shot, for a product shot) */
-  sameSection: boolean
   /** 0 to 1, how alike the descriptions are */
   likeness: number
-  /** worth suggesting: the same beat, or a description much like the shot's */
+  /** worth suggesting: a description much like the shot's */
   good: boolean
 }
 
 /**
- * The library clips that fit a shot (libraryFits), best first: filmed for the same beat, then the
- * most alike description, then this product's before general ones.
+ * The library clips that fit a shot (libraryFits), best first: the most alike description, then
+ * this product's before general ones. Clips have no beats (Joe, 2026-12-12): the description says
+ * what's in them.
  */
 export function libraryMatches<C extends LibraryClipLike>(
   clips: C[],
   shot: LibraryShotLike,
-  shoot: { productId: string, channelIds: string[] },
-  slug: (text: string) => string
+  shoot: { productId: string, channelIds: string[] }
 ): LibraryMatch<C>[] {
-  const section = shotSection(shot, slug)
   return clips
     .filter(clip => libraryFits(clip, shot, shoot))
     .map((clip) => {
       const likeness = descriptionLikeness(clip.description, shot.description)
-      const sameSection = clip.sections.includes(section)
-      return { clip, sameSection, likeness, good: sameSection || likeness >= 0.34 }
+      return { clip, likeness, good: likeness >= 0.34 }
     })
-    .sort((a, b) => Number(b.sameSection) - Number(a.sameSection) || b.likeness - a.likeness
-      || Number(!!b.clip.product_id) - Number(!!a.clip.product_id))
+    .sort((a, b) => b.likeness - a.likeness || Number(!!b.clip.product_id) - Number(!!a.clip.product_id))
 }
 
 /**
