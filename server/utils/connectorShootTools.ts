@@ -200,6 +200,8 @@ export function registerShootTools(kit: ShootToolKit) {
           feature: shot.feature?.name ?? null,
           channel: channelName(shot.channel_id),
           status: shot.status,
+          // filmed together with these (one card on the checklist, one clip for them all)
+          film_with: shot.film_group ? bundle.broll.filter(other => other.film_group === shot.film_group && other.id !== shot.id).map(other => other.id) : undefined,
           // library clips ticked for it instead of filming (B-roll libraries)
           from_library: (bundle.libraryBroll ?? []).some(tick => tick.shot_id === shot.id)
             ? (bundle.libraryBroll ?? []).filter(tick => tick.shot_id === shot.id).map(tick => ({ clip_id: tick.clip.id, description: tick.clip.description }))
@@ -754,19 +756,20 @@ export function registerShootTools(kit: ShootToolKit) {
 
   server.registerTool('update_broll', {
     title: 'Update b-roll',
-    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for. A library shot (a library clip on the list as a shot of its own) takes its clip\'s description (change the clip with update_library_clip); its feature (the VOs it plays under: library clips have no features of their own) can change until the shoot goes to editing, as long as the clip never plays twice in one video. ' + BROLL_SHARING,
+    description: 'Change b-roll shots on a shoot, by id (get_shoot lists them): what to film, the beat it goes under, or (while it\'s a draft) the product feature it\'s for. A library shot (a library clip on the list as a shot of its own) takes its clip\'s description (change the clip with update_library_clip); its feature (the VOs it plays under: library clips have no features of their own) can change until the shoot goes to editing, as long as the clip never plays twice in one video. film_with films a shot together with other shots (they stay their own shots, but the checklist shows them as one card and one clip fills them all): only shots filmed the same way, structured videos\' shots together, text videos\' shots together, stills only with stills, never a library shot; [] films it on its own again. ' + BROLL_SHARING,
     inputSchema: z.object({
       shoot: shootArg,
       shots: z.array(z.object({
         id: z.string().uuid(),
         description: z.string().min(1).max(500).optional(),
         beat: z.string().max(60).optional(),
-        feature: z.string().max(120).nullable().optional().describe('The feature it shows, by name; null: generic')
+        feature: z.string().max(120).nullable().optional().describe('The feature it shows, by name; null: generic'),
+        film_with: z.array(z.string().uuid()).max(50).optional().describe('The shots it\'s filmed together with (exactly these; [] for on its own)')
       })).min(1).max(50),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ shoot: code, shots }: { shoot: string, shots: { id: string, description?: string, beat?: string, feature?: string | null }[], organisation?: string }, org, db) => {
+  }, guarded(async ({ shoot: code, shots }: { shoot: string, shots: { id: string, description?: string, beat?: string, feature?: string | null, film_with?: string[] }[], organisation?: string }, org, db) => {
     const bundle = await loadShoot(db, code)
     requireNotLive(bundle)
     const features = list(await db.from('product_features').select('id, name').eq('product_id', bundle.shoot.product_id))
@@ -799,9 +802,23 @@ export function registerShootTools(kit: ShootToolKit) {
         }
         patch.feature_id = featureId
       }
+      if (change.film_with !== undefined) {
+        // filmed together: one card on the checklist, one clip for them all (filmGroups.ts)
+        for (const id of change.film_with) {
+          const other = bundle.broll.find(entry => entry.id === id)
+          if (!other) throw new Error(`There's no b-roll shot ${id} on ${bundle.shoot.code}.`)
+          if (!canFilmTogether(shot, other)) throw new Error(`"${shot.description}" and "${other.description}" can't be filmed together: only shots filmed the same way (structured videos' shots together, text videos' shots together, stills only with stills, never a library shot).`)
+        }
+        const groups = filmTogether(bundle.broll, shot, change.film_with, () => crypto.randomUUID())
+        for (const [id, group] of [...groups].sort(([, a], [, b]) => Number(a !== null) - Number(b !== null))) {
+          check(await db.from('broll_shots').update({ film_group: group }).eq('id', id))
+          bundle.broll.find(entry => entry.id === id)!.film_group = group
+          if (!changed.includes(id)) changed.push(id)
+        }
+      }
       if (!Object.keys(patch).length) continue
       check(await db.from('broll_shots').update(patch).eq('id', shot.id))
-      changed.push(shot.id)
+      if (!changed.includes(shot.id)) changed.push(shot.id)
     }
     if (!changed.length) return failure('Nothing to change.')
     return text({

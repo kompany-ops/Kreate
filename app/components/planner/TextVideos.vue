@@ -84,6 +84,13 @@ const library = useShotLibrary({
   shots: () => props.bundle.broll
 })
 const libraryOpen = computed(() => !['editing', 'edited'].includes(props.bundle.shoot.status))
+/** a text shot in the Film with… list: its format, place and description */
+const filmLabel = (shot: { id: string }) => {
+  const row = props.bundle.broll.find(entry => entry.id === shot.id)
+  if (!row) return 'A shot'
+  const code = text.value.formats.find(format => format.id === row.text_format_id)?.code ?? 'A text format'
+  return `${code} shot ${row.position ?? '?'}: ${row.description || 'Untitled shot'}`
+}
 const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
 const noProductTitle = 'No product in this shot: its clips go to the general b-roll library, for any product. Click if the product is in it.'
 
@@ -243,6 +250,7 @@ const recipeCount = computed(() => text.value.formats.reduce((sum, format) => su
                   @click="updateShot(shot, { product_visible: shot.product_visible === false })"
                 />
                 <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
+                <PlannerFilmWith v-if="shotsEditable" :shot="shot" :shots="props.bundle.broll" :label-of="filmLabel" @changed="emit('changed')" />
                 <!-- clips earlier shoots filmed that fit: tick them instead of filming it again -->
                 <UButton
                   v-if="library.offers(shot)"

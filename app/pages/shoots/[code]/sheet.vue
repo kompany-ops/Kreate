@@ -163,19 +163,35 @@ watch(notDone, () => { workedOn.value = new Set() })
 const keep = (key: string) => { if (notDone.value) workedOn.value.add(key) }
 const stillToDo = (key: string, done: boolean) => !notDone.value || !done || workedOn.value.has(key)
 
-/** B-roll by beat, then each text video format's shots in order. */
+/**
+ * A b-roll card: one shot, or shots filmed together (the planner's Film with…, Joe 2026-12-12). They
+ * stay their own shots, but show as one card under the first one's heading, and a clip added on it
+ * fills every one of them on that channel (one file, as the b-roll bin ticks it).
+ */
+interface BrollCard { key: string, shots: Row<'broll_shots'>[] }
+const cardShots = (shot: Row<'broll_shots'>) => filmGroupOf(visibleBroll.value, shot)
+const cardDone = (card: BrollCard) => card.shots.every(shot => shot.status === 'skipped' || brollDoneInView(shot))
+const cardSkipped = (card: BrollCard) => card.shots.every(shot => shot.status === 'skipped')
+
+/** B-roll by beat, then each text video format's shots in order; shots filmed together are one card. */
 const brollGroups = computed(() => {
   const groupOfShot = (shot: Row<'broll_shots'>) => shot.text_format_id ?? `beat:${shot.beat}`
   const keys = [...new Set(visibleBroll.value.map(groupOfShot))].sort((a, b) => Number(!a.startsWith('beat:')) - Number(!b.startsWith('beat:')))
+  const placed = new Set<string>()
   return keys.map((key) => {
     const format = bundle.value.text?.formats.find(entry => entry.id === key)
-    return {
-      title: format ? `${format.code} · ${format.name} (text video)` : key.slice(5),
-      shots: visibleBroll.value
-        .filter(shot => groupOfShot(shot) === key && stillToDo(shot.id, shot.status === 'skipped' || brollDoneInView(shot)))
-        .sort((a, b) => format ? (a.position ?? 0) - (b.position ?? 0) : a.sort_order - b.sort_order)
+    const shots = visibleBroll.value
+      .filter(shot => groupOfShot(shot) === key)
+      .sort((a, b) => format ? (a.position ?? 0) - (b.position ?? 0) : a.sort_order - b.sort_order)
+    const cards: BrollCard[] = []
+    for (const shot of shots) {
+      if (shot.film_group && placed.has(shot.film_group)) continue
+      if (shot.film_group) placed.add(shot.film_group)
+      const card = { key: shot.film_group ?? shot.id, shots: cardShots(shot) }
+      if (stillToDo(card.key, cardDone(card))) cards.push(card)
     }
-  }).filter(group => group.shots.length)
+    return { title: format ? `${format.code} · ${format.name} (text video)` : key.slice(5), cards }
+  }).filter(group => group.cards.length)
 })
 
 /** Ticked off out of what's showing (b-roll counts when it's on screen). */
@@ -446,6 +462,64 @@ function brollSaved(shot: Row<'broll_shots'>, target: string) {
     icon: 'i-lucide-copy-plus',
     actions: [{ label: 'Use for more shots', onClick: () => openReuse(target) }]
   })
+}
+
+// --- a card's shots, channel by channel -----------------------------------------------------------
+/** every channel any of the card's shots is filmed on (in view) */
+const cardChannels = (card: BrollCard) => {
+  const seen = new Map<string, { id: string | null, name: string | null }>()
+  for (const shot of card.shots) {
+    if (shot.status === 'skipped') continue
+    for (const channel of brollChannels(shot)) if (!seen.has(channel.id ?? 'shared')) seen.set(channel.id ?? 'shared', channel)
+  }
+  return [...seen.values()]
+}
+const cardShotsOn = (card: BrollCard, channelId: string | null) =>
+  card.shots.filter(shot => shot.status !== 'skipped' && allChannelIds(shot).includes(channelId))
+/** the shot a new clip on this channel is added for; the card's others on the channel get it too */
+const cardOwner = (card: BrollCard, channelId: string | null) => cardShotsOn(card, channelId)[0]!
+const cardAlso = (card: BrollCard, channelId: string | null) => cardShotsOn(card, channelId).slice(1)
+  .map(shot => ({ shot, slot: nextBrollSlot(shot, channelId) }))
+  .filter(entry => entry.slot !== null)
+  .map(entry => ({ target: clipTarget.broll(entry.shot.id, channelId, entry.slot!), path: brollClipFolder(entry.shot, channelId) }))
+/** the card's clips on a channel, each once (one clip fills several of its shots) */
+const cardClips = (card: BrollCard, channelId: string | null) => {
+  const shown: { shot: Row<'broll_shots'>, index: number, target: string }[] = []
+  const covered = new Set<string>()
+  for (const shot of cardShotsOn(card, channelId)) {
+    for (const index of brollSlots(shot, channelId)) {
+      const target = clipTarget.broll(shot.id, channelId, index)
+      if (covered.has(target)) continue
+      for (const spot of brollSpots(target)) covered.add(spot)
+      covered.add(target)
+      shown.push({ shot, index, target })
+    }
+  }
+  return shown
+}
+/** channels where some shot of the card still wants clips */
+const cardChannelsShort = (card: BrollCard) => [...new Set(card.shots.filter(shot => shot.status !== 'skipped').flatMap(brollChannelsShort))]
+const cardAllChannels = (card: BrollCard) => [...new Set(card.shots.filter(shot => shot.status !== 'skipped').flatMap(allChannelIds))]
+/** how a card names its other shots: "F01 · problem: …" or "TF02 shot 3: …" */
+function filmShotLabel(shot: Row<'broll_shots'>) {
+  const text = bundle.value.text?.formats.find(entry => entry.id === shot.text_format_id)
+  const where = text ? `${text.code} shot ${shot.position ?? '?'}` : shot.beat
+  return `${where}: ${shot.description || 'Untitled shot'}`
+}
+function cardChanged(card: BrollCard) {
+  keep(card.key)
+  for (const shot of card.shots) brollClipChanged(shot)
+}
+function cardSaved(card: BrollCard, target: string) {
+  keep(card.key)
+  const [first, ...rest] = card.shots
+  for (const shot of rest) brollClipChanged(shot)
+  if (first) brollSaved(first, target)
+}
+function skipCard(card: BrollCard) {
+  keep(card.key)
+  const skipping = !cardSkipped(card)
+  for (const shot of card.shots) if ((shot.status === 'skipped') !== skipping) skipBroll(shot)
 }
 
 // The checklist is live on every phone: clips added elsewhere, ticks, skips, b-roll counts,
@@ -932,80 +1006,87 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
         </h3>
         <div class="space-y-1.5">
           <div
-            v-for="shot in group.shots"
-            :key="shot.id"
+            v-for="card in group.cards"
+            :key="card.key"
             class="rounded-lg border border-default px-3 py-2"
             :class="{
-              'border-success/40 bg-success/5': brollDoneInView(shot),
-              'opacity-60': shot.status === 'skipped'
+              'border-success/40 bg-success/5': cardDone(card) && !cardSkipped(card),
+              'opacity-60': cardSkipped(card)
             }"
           >
             <div class="flex items-start gap-3">
               <div class="min-w-0 flex-1">
-                <p class="text-highlighted" :class="{ 'line-through': shot.status === 'skipped' }">
-                  {{ shot.description || 'Untitled shot' }}
+                <p class="text-highlighted" :class="{ 'line-through': cardSkipped(card) }">
+                  {{ card.shots[0]!.description || 'Untitled shot' }}
                 </p>
-                <p v-if="libraryClipsFor(shot)" class="text-xs text-primary">
-                  {{ libraryClipsFor(shot) }} clip{{ libraryClipsFor(shot) === 1 ? '' : 's' }} from the library: only the channels listed still film it
+                <!-- shots filmed together (the planner's Film with…): one clip fills them all -->
+                <p v-if="card.shots.length > 1" class="text-xs text-primary">
+                  <UIcon name="i-lucide-link" class="mr-0.5 inline size-3 align-[-2px]" />
+                  Also for {{ card.shots.slice(1).map(filmShotLabel).join('; ') }}. One clip fills them all.
+                </p>
+                <p v-if="card.shots.some(libraryClipsFor)" class="text-xs text-primary">
+                  {{ card.shots.reduce((sum, shot) => sum + libraryClipsFor(shot), 0) }} clip{{ card.shots.reduce((sum, shot) => sum + libraryClipsFor(shot), 0) === 1 ? '' : 's' }} from the library: only the channels listed still film it
                 </p>
                 <p class="text-xs text-muted">
-                  <template v-if="allChannelIds(shot).length > 1">
-                    {{ allChannelIds(shot).length - brollChannelsShort(shot).length }}/{{ allChannelIds(shot).length }} channels filmed<template v-if="clipsNeeded > 1">
+                  <template v-if="cardAllChannels(card).length > 1">
+                    {{ cardAllChannels(card).length - cardChannelsShort(card).length }}/{{ cardAllChannels(card).length }} channels filmed<template v-if="clipsNeeded > 1">
                       · {{ clipsNeeded }} clips each
                     </template>
                   </template>
                   <template v-else>
-                    {{ shot.clips_filmed }}/{{ clipsNeeded }} clip{{ clipsNeeded === 1 ? '' : 's' }}
+                    {{ cardClips(card, cardAllChannels(card)[0] ?? null).length }}/{{ clipsNeeded }} clip{{ clipsNeeded === 1 ? '' : 's' }}
                   </template>
                 </p>
                 <p
-                  v-if="shot.status !== 'skipped' && brollStillNeeded(shot).length && brollStillNeeded(shot).length < allChannelIds(shot).length"
+                  v-if="!cardSkipped(card) && cardChannelsShort(card).length && cardChannelsShort(card).length < cardAllChannels(card).length"
                   class="text-xs"
-                  :class="brollDoneInView(shot) ? 'text-warning' : 'text-muted'"
+                  :class="cardDone(card) ? 'text-warning' : 'text-muted'"
                 >
-                  Still needed from {{ brollStillNeeded(shot).join(', ') }}
+                  Still needed from {{ cardChannelsShort(card).map(id => channelName(id) ?? 'every channel').join(', ') }}
                 </p>
               </div>
               <UButton
                 v-if="isAdmin"
-                :label="shot.status === 'skipped' ? 'Unskip' : 'Skip'"
+                :label="cardSkipped(card) ? 'Unskip' : 'Skip'"
                 size="sm"
                 color="neutral"
-                :variant="shot.status === 'skipped' ? 'solid' : 'ghost'"
-                @click="skipBroll(shot)"
+                :variant="cardSkipped(card) ? 'solid' : 'ghost'"
+                @click="skipCard(card)"
               />
             </div>
-            <!-- per channel: an add-clip button for the next free slot; each clip shows below once added -->
-            <div v-for="channel in brollChannels(shot)" :key="channel.id ?? 'shared'" class="mt-2">
-              <div v-if="shot.status !== 'skipped'" class="flex flex-wrap items-center gap-2">
+            <!-- per channel: an add-clip button for the next free slot (filling every shot of the card there); each clip shows below once added -->
+            <div v-for="channel in cardChannels(card)" :key="channel.id ?? 'shared'" class="mt-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <UBadge v-if="channel.name" :label="channel.name" color="neutral" variant="outline" size="sm" class="w-20 justify-center" />
                 <ClipCapture
-                  v-if="nextBrollSlot(shot, channel.id) !== null"
+                  v-if="nextBrollSlot(cardOwner(card, channel.id), channel.id) !== null"
                   part="actions"
-                  :photo="shot.still"
+                  :photo="cardOwner(card, channel.id).still"
                   :shoot="shoot.code"
-                  :target="clipTarget.broll(shot.id, channel.id, nextBrollSlot(shot, channel.id)!)"
-                  :path="brollClipFolder(shot, channel.id)"
+                  :target="clipTarget.broll(cardOwner(card, channel.id).id, channel.id, nextBrollSlot(cardOwner(card, channel.id), channel.id)!)"
+                  :path="brollClipFolder(cardOwner(card, channel.id), channel.id)"
+                  :also="cardAlso(card, channel.id)"
                   :rules="clipRules"
-                  :label="brollClipLabel(shot, channel.name, nextBrollSlot(shot, channel.id)!)"
+                  :label="brollClipLabel(cardOwner(card, channel.id), channel.name, nextBrollSlot(cardOwner(card, channel.id), channel.id)!)"
                   :spot-info="(target: string) => clipSpotInfo(bundle, target)"
-                  @saved="(target: string) => brollSaved(shot, target)"
-                  @removed="brollClipChanged(shot)"
+                  @saved="(target: string) => cardSaved(card, target)"
+                  @removed="cardChanged(card)"
                   @library="reloadSoon"
                 />
               </div>
               <ClipCapture
-                v-for="index in brollSlots(shot, channel.id)"
-                :key="index"
+                v-for="clip in cardClips(card, channel.id)"
+                :key="clip.target"
                 part="clip"
                 class="mt-2"
                 :shoot="shoot.code"
-                :target="clipTarget.broll(shot.id, channel.id, index)"
-                :path="brollClipFolder(shot, channel.id)"
-                :label="brollClipLabel(shot, channel.name, index)"
-                :photo="shot.still"
-                @removed="brollClipChanged(shot)"
-                @reuse="(target: string) => shot.still ? undefined : openReuse(target)"
+                :target="clip.target"
+                :path="brollClipFolder(clip.shot, channel.id)"
+                :label="brollClipLabel(clip.shot, channel.name, clip.index)"
+                :photo="clip.shot.still"
+                :together="card.shots.length > 1 ? card.shots.map(shot => shot.id) : undefined"
+                @removed="cardChanged(card)"
+                @reuse="(target: string) => clip.shot.still ? undefined : openReuse(target)"
               />
             </div>
           </div>

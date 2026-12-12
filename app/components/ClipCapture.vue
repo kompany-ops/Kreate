@@ -43,6 +43,8 @@ const props = withDefaults(defineProps<{
   spotInfo?: (target: string) => ClipSpotInfo | null
   /** a photo (a still for static ads) instead of a video: checked for size only */
   photo?: boolean
+  /** b-roll shots filmed together with this one (Film with…): the clip is theirs as one, so Remove takes it off them all */
+  together?: string[]
 }>(), { part: 'all', rules: () => DEFAULT_CLIP_RULES, expectedSeconds: 0, size: 'sm' })
 
 // A saved clip is what ticks a deliverable off: `saved` when this target gains one,
@@ -51,8 +53,10 @@ const emit = defineEmits<{ saved: [target: string], removed: [], reuse: [target:
 
 const { clipFor, elsewhere, save, remove, duplicateOf, brollSpots, assignBroll, unassignBroll } = useClipUpload()
 const broll = computed(() => isBrollTarget(props.target))
-/** a b-roll clip's other shots: the same file ticked for them */
-const otherShots = computed(() => broll.value ? Math.max(0, brollSpots(props.target).length - 1) : 0)
+/** the spots a clip fills on shots filmed together with this one (this one's included) */
+const togetherSpots = computed(() => props.together ? brollSpots(props.target).filter(spot => props.together!.includes(spot.split(':')[1] ?? '')) : [props.target])
+/** a b-roll clip's other shots: the same file ticked for them (shots filmed together with this one aren't others) */
+const otherShots = computed(() => broll.value ? Math.max(0, brollSpots(props.target).length - Math.max(1, togetherSpots.value.length)) : 0)
 const { confirmDialog } = useConfirm()
 const toast = useToast()
 const clip = computed(() => clipFor(props.target))
@@ -210,7 +214,7 @@ async function removeClip() {
       confirmLabel: 'Take it off'
     }))) return
     try {
-      await unassignBroll(props.target)
+      for (const spot of togetherSpots.value.length ? togetherSpots.value : [props.target]) await unassignBroll(spot)
     } catch (error) {
       toast.add({ title: 'Couldn\'t take it off', description: error instanceof Error ? error.message : undefined, color: 'error', icon: 'i-lucide-triangle-alert' })
       return

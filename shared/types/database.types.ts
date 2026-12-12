@@ -594,6 +594,7 @@ export type Database = {
           created_at: string
           created_by: string | null
           description: string
+          film_group: string | null
           feature_id: string | null
           format_id: string | null
           from_library: boolean
@@ -615,6 +616,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           description?: string
+          film_group?: string | null
           feature_id?: string | null
           format_id?: string | null
           from_library?: boolean
@@ -636,6 +638,7 @@ export type Database = {
           created_at?: string
           created_by?: string | null
           description?: string
+          film_group?: string | null
           feature_id?: string | null
           format_id?: string | null
           from_library?: boolean

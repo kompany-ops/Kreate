@@ -12,8 +12,8 @@ import { brollBeats } from '#shared/utils/shootsheet'
 // its clips go in b-roll/<beat>/<feature>/ and only under VOs about that feature; otherwise it's
 // generic b-roll for its beat. The feature is set while the shoot is a draft (it names the folder).
 // Structured videos only (Joe, 2026-12-11): a text video format's shots are planned in Text videos →
-// Formats. Shots are never linked: one clip that fits several shots (structured or text) is ticked
-// against each on the checklist (the b-roll bin).
+// Formats. Shots are never linked here, but shots can be filmed together (Film with…, Joe 2026-12-12):
+// one card on the checklist, and one clip fills them all.
 export interface BrollFormat {
   id: string
   code: string
@@ -139,9 +139,8 @@ const library = useShotLibrary({
   shots: () => props.shots
 })
 // A library shot (from_library) is a library clip on the list as a shot of its own: its clip is
-// shown, viewed and edited (description, channels, beats) here, and nobody films it. Its
-// feature (the VOs it plays under) can change while the library is open; a clip used under a beat
-// it isn't tagged for is offered the tag.
+// shown, viewed and edited (description, channels) here, and nobody films it. Its feature (the VOs
+// it plays under) can change while the library is open.
 const libraryClipOf = (shot: Row<'broll_shots'>) => library.tickedFor(shot)[0]?.clip ?? null
 const channelName = (id: string) => channels.value.find(entry => entry.id === id)?.name
 /** a library shot's features, each checked for the once-per-video rule (clips have no features of their own) */
@@ -164,6 +163,14 @@ async function clipEdited(patch: ClipPatch) {
   })
 }
 const libraryOpenHere = computed(() => props.libraryOpen && !props.locked)
+
+/** a structured shot in the Film with… list: its format, beat and description */
+const filmLabel = (shot: { id: string }) => {
+  const row = props.shots.find(entry => entry.id === shot.id)
+  if (!row) return 'A shot'
+  const code = props.formats.find(format => format.id === row.format_id)?.code ?? 'No format'
+  return `${code} · ${row.beat}: ${row.description || 'Untitled shot'}`
+}
 
 async function update(shot: Row<'broll_shots'>, patch: Update<'broll_shots'>) {
   await run(async () => {
@@ -292,7 +299,7 @@ async function remove(shot: Row<'broll_shots'>) {
                 color="neutral"
                 variant="ghost"
                 aria-label="Edit this library clip"
-                title="Edit the clip: its channels, description and beats"
+                title="Edit the clip: its channels and description"
                 @click="editingClip = library.clipById(libraryClipOf(shot)!.id)"
               />
               <UButton
@@ -368,6 +375,7 @@ async function remove(shot: Row<'broll_shots'>) {
                 size="sm"
               />
               <UBadge v-if="shot.status !== 'planned'" :label="shot.status" :color="ITEM_STATUS_COLORS[shot.status]" variant="subtle" size="sm" />
+              <PlannerFilmWith v-if="isAdmin" :shot="shot" :shots="props.shots" :label-of="filmLabel" :disabled="props.locked" @changed="emit('changed')" />
               <UButton
                 v-if="props.draft"
                 icon="i-lucide-x"
