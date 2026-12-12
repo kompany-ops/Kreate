@@ -114,6 +114,11 @@ async function removeCopy(copy: Row<'static_copies'>) {
   if (!(await confirmDialog({ title: `Delete ${copy.code}?`, confirmLabel: 'Delete', danger: true }))) return
   if (await run(() => removeStaticCopy(db, props.bundle, copy.id), `${copy.code} deleted`)) emit('changed')
 }
+/** a format's copy as listed: each copy, or the editor where the copy being edited was; a new copy's editor last */
+function copyRows(formatId: string): { key: string, copy: Row<'static_copies'> | null }[] {
+  const rows = copiesOf(formatId).map(copy => ({ key: copy.id, copy: copy.id === editing.value ? null : copy }))
+  return editing.value === `new:${formatId}` ? [...rows, { key: editing.value, copy: null }] : rows
+}
 const slotLabel = (format: Row<'static_formats'>, key: string) => slotsOf(format).find(slot => slot.key === key)?.label ?? key
 const slotOf = (format: Row<'static_formats'>, key: string) => slotsOf(format).find(slot => slot.key === key)
 
@@ -151,24 +156,6 @@ const STILL_HELP: Record<StillKind, string> = {
   product: 'Photos of the product, on each channel: for the formats\' product variants.',
   avatar: 'Photos of each person: for the formats\' person variants. A frame from a filmed hook or CTA works too.'
 }
-
-// --- static settings ----------------------------------------------------------------------------
-const settingsForm = reactive({ wording: props.bundle.shoot.static_wording_variations, batch: Math.round(Number(props.bundle.shoot.static_submission_rate) * 1000) / 10 })
-watch(() => props.bundle.shoot, (shoot) => {
-  settingsForm.wording = shoot.static_wording_variations
-  settingsForm.batch = Math.round(Number(shoot.static_submission_rate) * 1000) / 10
-})
-async function saveSettings() {
-  const ok = await run(async () => {
-    must(await db.from('shoots').update({
-      static_wording_variations: Math.max(0, Math.round(settingsForm.wording)),
-      static_submission_rate: Math.min(100, Math.max(0, settingsForm.batch)) / 100
-    }).eq('id', props.bundle.shoot.id))
-  }, 'Static settings saved')
-  if (ok) emit('changed')
-}
-const settingsChanged = computed(() => settingsForm.wording !== props.bundle.shoot.static_wording_variations
-  || settingsForm.batch !== Math.round(Number(props.bundle.shoot.static_submission_rate) * 1000) / 10)
 </script>
 
 <template>
@@ -229,9 +216,10 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
             This format has no copy slots yet: give it some in Library → Statics.
           </p>
 
-          <!-- its copy (the one being edited shows in the editor below) -->
-          <div v-for="copy in copiesOf(format.id).filter(entry => entry.id !== editing)" :key="copy.id" class="rounded-lg border border-default p-3">
-            <template v-if="copy">
+          <!-- its copy; the one being edited opens in its place, a new one at the end -->
+          <template v-for="entry in copyRows(format.id)" :key="entry.key">
+          <div v-if="entry.copy" class="rounded-lg border border-default p-3">
+            <template v-for="copy in [entry.copy]" :key="copy.id">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-mono font-semibold text-highlighted">{{ copy.code }}</span>
                 <UBadge v-if="copy.tags.includes(AI_DRAFT_TAG)" label="AI draft" icon="i-lucide-sparkles" color="primary" variant="subtle" size="sm" />
@@ -281,10 +269,10 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
             </template>
           </div>
 
-          <!-- writing or changing a copy -->
-          <div v-if="editing && draftCopy.formatId === format.id" class="space-y-3 rounded-lg border border-primary/40 p-3">
+          <div v-else class="space-y-3 rounded-lg border border-primary/40 p-3">
+            <!-- writing or changing a copy -->
             <p class="text-sm font-semibold text-highlighted">
-              {{ editing.startsWith('new:') ? `New copy for ${format.code}` : statics.copies.find(copy => copy.id === editing)?.code }}
+              {{ editing?.startsWith('new:') ? `New copy for ${format.code}` : statics.copies.find(copy => copy.id === editing)?.code }}
             </p>
             <div v-for="slot in draftCopy.slots" :key="slot.slot" class="space-y-1.5">
               <UFormField
@@ -329,6 +317,7 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
               <span v-if="copyProblem" class="text-xs text-error">{{ copyProblem }}</span>
             </div>
           </div>
+          </template>
         </section>
       </div>
     </UCard>
@@ -395,26 +384,6 @@ const settingsChanged = computed(() => settingsForm.wording !== props.bundle.sho
           </div>
         </div>
       </div>
-    </UCard>
-
-    <!-- static settings -->
-    <UCard v-if="statics.formats.length">
-      <template #header>
-        <h2 class="font-semibold text-highlighted">
-          Static settings
-        </h2>
-      </template>
-      <fieldset :disabled="!isAdmin || live" class="grid gap-4 sm:grid-cols-2">
-        <UFormField label="Wording mixes" help="Extra static ads per copy from mixing its slots' other wordings (0 = first wordings only)">
-          <UInputNumber v-model="settingsForm.wording" :min="0" :max="50" class="w-full" />
-        </UFormField>
-        <UFormField label="Static batch size (%)" help="Share of the shoot's static ads each static batch submits">
-          <UInputNumber v-model="settingsForm.batch" :min="0" :max="100" :step="0.5" class="w-full" />
-        </UFormField>
-      </fieldset>
-      <template v-if="isAdmin && !live" #footer>
-        <UButton label="Save static settings" size="sm" :disabled="!settingsChanged" @click="saveSettings" />
-      </template>
     </UCard>
   </div>
 </template>
