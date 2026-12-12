@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, randomBytes, randomInt, 
 import type { KeyObject } from 'node:crypto'
 import type { H3Event } from 'h3'
 import { serverSupabaseUser } from '#supabase/server'
+import { kanvasAccessFor, type KanvasAccess } from '../../shared/utils/kanvasAccess'
 
 // Klip's license (Phase 5). Klip connects with a code (/api/license/device/*: a member
 // approves it in Kreate, so Klip never signs in to Supabase), gets a token, and checks it offline with
@@ -29,6 +30,10 @@ export interface License {
   klipPurchased: boolean
   /** how it has Klip, for showing only */
   klipAccess: KlipAccess
+  /** the org has Kanvas (the same token serves both apps; Kanvas reads only these two) */
+  kanvasPurchased: boolean
+  /** how it has Kanvas, for showing only */
+  kanvasAccess: KanvasAccess
   /** when the trial ends (ms since epoch), while trialing */
   trialEndsAt: number | null
   issuedAt: number
@@ -77,6 +82,8 @@ export async function issueLicense(event: H3Event, orgId: string, userId: string
     subscriptionState: state.entitled ? 'active' : 'lapsed',
     klipPurchased: klipAccess !== 'none',
     klipAccess,
+    kanvasPurchased: kanvasAccessFor(klipAccess) !== 'none',
+    kanvasAccess: kanvasAccessFor(klipAccess),
     trialEndsAt,
     issuedAt,
     expiresAt

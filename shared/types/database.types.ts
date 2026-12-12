@@ -1111,6 +1111,7 @@ export type Database = {
       }
       license_device_codes: {
         Row: {
+          app: string
           approved_at: string | null
           created_at: string
           device_code_hash: string
@@ -1123,6 +1124,7 @@ export type Database = {
           user_id: string | null
         }
         Insert: {
+          app?: string
           approved_at?: string | null
           created_at?: string
           device_code_hash: string
@@ -1135,6 +1137,7 @@ export type Database = {
           user_id?: string | null
         }
         Update: {
+          app?: string
           approved_at?: string | null
           created_at?: string
           device_code_hash?: string

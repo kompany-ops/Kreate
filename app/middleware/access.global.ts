@@ -16,9 +16,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo('/login?denied=1')
   }
 
-  // connecting Klip picks its own org, and works whatever the subscription (the license says)
+  // connecting Klip or Kanvas picks its own org, and works whatever the subscription (the license says)
   // connecting an AI app picks its own org too
-  if (to.path === '/klip/activate' || to.path === '/oauth/consent') return
+  if (to.path === '/klip/activate' || to.path === '/kanvas/activate' || to.path === '/oauth/consent') return
   // Your account is theirs, whatever the organisation's state; it's also where they pick one
   if (to.path === '/account') return
   if (needsPicker.value) return navigateTo('/account')
