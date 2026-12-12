@@ -22,13 +22,14 @@
           "key": "body",
           "label": "Body",
           "max_words": null,
-          "guidance": null,
+          "guidance": "With the product, the photo goes after the first paragraph; a line that says just [photo] puts it there instead.",
           "example": null,
           "required": true
         }
       ],
       "variants": [
-        "text"
+        "text",
+        "text_product"
       ],
       "sizes": [
         "9x16"
