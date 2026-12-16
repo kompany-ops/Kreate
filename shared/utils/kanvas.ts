@@ -8,7 +8,7 @@ import {
 } from './statics'
 
 /** The contract version in docs/contract-kanvas.md, its example index, and Kanvas's copy. */
-export const KANVAS_CONTRACT_VERSION = 2
+export const KANVAS_CONTRACT_VERSION = 3
 
 // --- the static plan (manifest.plan.static) ------------------------------------------------
 
@@ -47,7 +47,6 @@ export interface PlanStill {
   id: string
   kind: 'product' | 'avatar'
   description: string
-  count: number
   feature: string | null
 }
 
@@ -126,7 +125,6 @@ export function buildStaticPlan(bundle: StaticPlanBundle): PlanStatic | null {
       id: still.id,
       kind: still.kind as 'product' | 'avatar',
       description: still.description,
-      count: still.count,
       feature: featureSlug(still.feature_id)
     }))
   }
@@ -139,26 +137,29 @@ export function staticPlanHashInput(plan: PlanStatic | null) {
     // template only on a template format, so plans from before version 2 keep their hash
     formats: plan.formats.map(({ references, template, ...format }) => ({ ...format, ...(template ? { template } : {}), references: references.map(ref => ref.path) })),
     copies: plan.copies.map(copy => ({ code: copy.code, format: copy.format, filled: copy.filled })),
-    stills: plan.stills.map(still => ({ id: still.id, kind: still.kind, count: still.count })),
+    stills: plan.stills.map(still => ({ id: still.id, kind: still.kind })),
     kit: plan.brand_kit ? { colors: plan.brand_kit.colors, fonts: plan.brand_kit.fonts.map(font => font.family), logos: plan.brand_kit.logos.map(logo => logo.path) } : null
   }
 }
 
+/** The stills' photos as filed (manifest.static_assets, contract v3): the shoot's product photos, and each channel's avatar photos. */
+export interface StillAssets { product: string[], avatar: Record<string, string[]> }
+
 /**
- * Each still's photos once filmed (§5, manifest.static_assets), relative to the shoot folder: product
- * photos by channel, avatar photos by person. From the shoot's raw/ listing, relative to raw/.
+ * Each still's photos once filmed (§5, manifest.static_assets), relative to the shoot folder: the
+ * shoot's product photos (`raw/stills/product/`, taken once by anyone) and each channel's avatar
+ * photos (`raw/<channel>/stills/avatar/`). From the shoot's raw/ listing, relative to raw/.
  */
-export function stillAssets(rawRelative: string[]): { product: Record<string, string[]>, avatar: Record<string, string[]> } {
-  const product: Record<string, string[]> = {}
+export function stillAssets(rawRelative: string[]): StillAssets {
+  const product: string[] = []
   const avatar: Record<string, string[]> = {}
   const image = /\.(jpe?g|png|heic|heif|webp)$/i
   for (const path of [...rawRelative].sort()) {
     if (!image.test(path)) continue
     const parts = path.split('/')
-    // <channel>/stills/product/<photo>, <channel>/stills/avatar/<person>/<photo>
-    if (parts[1] !== 'stills') continue
-    if (parts[2] === 'product' && parts.length === 4) (product[parts[0]!] ??= []).push(`raw/${path}`)
-    if (parts[2] === 'avatar' && parts.length === 5) (avatar[parts[3]!] ??= []).push(`raw/${path}`)
+    // stills/product/<photo>, <channel>/stills/avatar/<photo>
+    if (parts[0] === 'stills' && parts[1] === 'product' && parts.length === 3) product.push(`raw/${path}`)
+    if (parts[1] === 'stills' && parts[2] === 'avatar' && parts.length === 4) (avatar[parts[0]!] ??= []).push(`raw/${path}`)
   }
   return { product, avatar }
 }

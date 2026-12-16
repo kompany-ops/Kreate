@@ -368,7 +368,7 @@ export function registerStaticTools(kit: StaticToolKit) {
       kind: still.kind,
       description: still.description,
       feature: statics(bundle).features?.find(feature => feature.id === still.feature_id)?.name ?? null,
-      photos_wanted: still.count,
+      // one photo: a product still once for the shoot, an avatar still on each channel
       photos_taken: still.photos_filmed,
       status: still.status
     }))
@@ -378,43 +378,41 @@ export function registerStaticTools(kit: StaticToolKit) {
 
   server.registerTool('add_still_shots', {
     title: 'Add still shots',
-    description: 'Add photos to take on a draft shoot for its static ads: product stills (taken on each channel) and avatar stills (of each person). Formats with product or person variants need them.',
+    description: 'Add photos to take on a draft shoot for its static ads: product stills (one photo each, taken once for the whole shoot by anyone; every channel uses it) and avatar stills (one photo each on every channel: the channel\'s face, the person or their dog). Formats with product or person variants need them.',
     inputSchema: z.object({
       shoot: shootArg,
       stills: z.array(z.object({
         kind: stillKindInput,
         description: z.string().min(1).max(500).describe('What to photograph, e.g. "The pack on a kitchen counter, label to camera"'),
-        feature: z.string().max(120).optional().describe('A product still about one feature, by name'),
-        count: z.number().int().min(1).max(20).optional().describe('How many photos to take (default 3)')
+        feature: z.string().max(120).optional().describe('A product still about one feature, by name')
       })).min(1).max(20),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async (input: { shoot: string, stills: { kind: StillKind, description: string, feature?: string, count?: number }[], organisation?: string }, org, db) => {
+  }, guarded(async (input: { shoot: string, stills: { kind: StillKind, description: string, feature?: string }[], organisation?: string }, org, db) => {
     const bundle = await loadShoot(db, input.shoot)
-    await addStillShots(db, bundle, input.stills.map(still => ({ kind: still.kind, description: still.description, count: still.count, feature_id: featureId(bundle, still.feature) ?? null })))
+    await addStillShots(db, bundle, input.stills.map(still => ({ kind: still.kind, description: still.description, feature_id: featureId(bundle, still.feature) ?? null })))
     const after = await loadShoot(db, bundle.shoot.code)
     return text({ added: input.stills.length, organisation: org.name, shoot: after.shoot.code, stills: describeStills(after), link: staticsLink(after.shoot.code) })
   }))
 
   server.registerTool('update_still_shots', {
     title: 'Update still shots',
-    description: 'Change a shoot\'s stills: what to photograph, the feature, or how many photos. Only what you pass changes.',
+    description: 'Change a shoot\'s stills: what to photograph or the feature. Only what you pass changes.',
     inputSchema: z.object({
       shoot: shootArg,
       stills: z.array(z.object({
         id: z.string().uuid().describe('The still\'s id (get_shoot)'),
         description: z.string().min(1).max(500).optional(),
-        feature: z.string().max(120).nullable().optional().describe('A feature by name; null clears'),
-        count: z.number().int().min(1).max(20).optional()
+        feature: z.string().max(120).nullable().optional().describe('A feature by name; null clears')
       })).min(1).max(20),
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async (input: { shoot: string, stills: { id: string, description?: string, feature?: string | null, count?: number }[], organisation?: string }, org, db) => {
+  }, guarded(async (input: { shoot: string, stills: { id: string, description?: string, feature?: string | null }[], organisation?: string }, org, db) => {
     const bundle = await loadShoot(db, input.shoot)
     for (const still of input.stills) {
-      await updateStillShot(db, bundle, still.id, { description: still.description, count: still.count, feature_id: featureId(bundle, still.feature) })
+      await updateStillShot(db, bundle, still.id, { description: still.description, feature_id: featureId(bundle, still.feature) })
     }
     const after = await loadShoot(db, bundle.shoot.code)
     return text({ updated: input.stills.length, organisation: org.name, shoot: after.shoot.code, stills: describeStills(after), link: staticsLink(after.shoot.code) })
@@ -459,7 +457,7 @@ export function shootStaticsSummary(bundle: LoadedShoot, link: string) {
         ai_draft: copy.tags.includes(AI_DRAFT_TAG) || undefined
       }
     }),
-    stills: statics.stills.map(still => ({ id: still.id, kind: still.kind, description: still.description, feature: feature(still.feature_id) ?? undefined, photos_wanted: still.count, photos_taken: still.photos_filmed })),
+    stills: statics.stills.map(still => ({ id: still.id, kind: still.kind, description: still.description, feature: feature(still.feature_id) ?? undefined, photos_taken: still.photos_filmed })),
     wording_mixes: bundle.shoot.static_wording_variations,
     batch_size_pct: Math.round(Number(bundle.shoot.static_submission_rate) * 1000) / 10,
     link

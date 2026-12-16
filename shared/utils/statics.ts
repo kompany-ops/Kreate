@@ -368,8 +368,9 @@ export function stillsNeeded(variants: readonly string[]): Record<StillKind, boo
   }
 }
 /**
- * The stills to suggest (§5): a product hero and a product in hand for product variants; a portrait,
- * a person holding the product and, on channels with a dog, the person with the dog, for avatar ones.
+ * The stills to suggest (§5): a product hero and a product in hand for product variants (one photo
+ * each, for the whole shoot); for avatar ones (one photo on each channel) a portrait, the face of the
+ * channel holding the product and, on channels with a dog, the person with the dog.
  */
 export function suggestedStills(kind: StillKind, withDog = false): string[] {
   return kind === 'product'

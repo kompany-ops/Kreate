@@ -137,24 +137,24 @@ const slotList = (slots: string[]) => slots.map(slot => `{{${slot}}}`).join(', '
 // --- stills -------------------------------------------------------------------------------------
 const needs = computed(() => stillsNeeded(statics.value.formats.flatMap(format => format.variants)))
 const stillsOf = (kind: StillKind) => statics.value.stills.filter(still => still.kind === kind)
-const newStill = reactive({ kind: 'product' as StillKind, description: '', feature_id: null as string | null, count: 3 })
+const newStill = reactive({ kind: 'product' as StillKind, description: '', feature_id: null as string | null })
 async function addStill(kind: StillKind) {
   if (!newStill.description.trim()) return
-  const ok = await run(() => addStillShots(db, props.bundle, [{ kind, description: newStill.description, feature_id: newStill.feature_id, count: newStill.count }]))
+  const ok = await run(() => addStillShots(db, props.bundle, [{ kind, description: newStill.description, feature_id: newStill.feature_id }]))
   if (ok) {
-    Object.assign(newStill, { description: '', feature_id: null, count: 3 })
+    Object.assign(newStill, { description: '', feature_id: null })
     emit('changed')
   }
 }
-async function changeStill(still: Row<'still_shots'>, patch: { description?: string, count?: number, feature_id?: string | null }) {
+async function changeStill(still: Row<'still_shots'>, patch: { description?: string, feature_id?: string | null }) {
   if (await run(() => updateStillShot(db, props.bundle, still.id, patch))) emit('changed')
 }
 async function removeStill(still: Row<'still_shots'>) {
   if (await run(() => removeStillShots(db, props.bundle, [still.id]))) emit('changed')
 }
 const STILL_HELP: Record<StillKind, string> = {
-  product: 'Photos of the product, on each channel: for the formats\' product variants.',
-  avatar: 'Photos of each person: for the formats\' person variants. A frame from a filmed hook or CTA works too.'
+  product: 'One photo of each, taken once for the whole shoot by anyone: for the formats\' product variants, on every channel.',
+  avatar: 'One photo of each on every channel (the channel\'s face: you, or your dog): for the formats\' person variants. Without one, a frame from a filmed hook or CTA works too.'
 }
 </script>
 
@@ -360,16 +360,6 @@ const STILL_HELP: Record<StillKind, string> = {
               aria-label="Feature"
               @update:model-value="changeStill(still, { feature_id: $event as string | null })"
             />
-            <UInputNumber
-              :model-value="still.count"
-              :min="1"
-              :max="20"
-              :disabled="!isAdmin"
-              class="w-28"
-              :aria-label="kind === 'product' ? 'Photos per channel' : 'Photos per person'"
-              @update:model-value="changeStill(still, { count: Number($event) })"
-            />
-            <span class="text-xs text-muted">per {{ kind === 'product' ? 'channel' : 'person' }}</span>
             <UButton v-if="editable" icon="i-lucide-x" size="xs" color="neutral" variant="ghost" aria-label="Remove still" @click="removeStill(still)" />
           </div>
           <div v-if="editable" class="flex flex-wrap items-center gap-2">

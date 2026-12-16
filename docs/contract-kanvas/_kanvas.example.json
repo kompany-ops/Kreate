@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "kanvas_version": "0.1.0",
   "plan_hash": "sha256:3f1c0d6e9a2b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5",
   "shoot": "S001",

@@ -37,8 +37,10 @@ const input = (overrides: Partial<StaticRecipeInput> = {}): StaticRecipeInput =>
   shoot: 'S001',
   plan: plan(),
   channels: [{ slug: 'nix', people: ['joe', 'mak'] }, { slug: 'whiskey', people: ['joe'] }],
-  productPhotos: { nix: ['raw/nix/stills/product/1.jpg', 'raw/nix/stills/product/2.jpg'] },
-  avatars: { 'nix|joe': ['raw/nix/stills/avatar/joe/a.jpg'], 'nix|mak': [], 'whiskey|joe': ['edited/whiskey/hooks/joe/H01.mp4'] },
+  // contract v3: the shoot's product stills (every channel uses them), each channel's avatar stills
+  productPhotos: ['raw/stills/product/1.jpg', 'raw/stills/product/2.jpg'],
+  channelAvatars: {},
+  avatars: { 'nix|joe': ['edited/nix/hooks/joe/H01.mp4'], 'nix|mak': [], 'whiskey|joe': ['edited/whiskey/hooks/joe/H01.mp4'] },
   ...overrides
 })
 
@@ -49,20 +51,27 @@ describe('static recipes', () => {
     expect(summary).toEqual([
       // A01 for every channel: first wordings, then the one mix (headline's second wording)
       'nix|-|SF01.text|A01', 'nix|-|SF01.text_product|A01', 'nix|-|SF01.text|A01.2.1', 'nix|-|SF01.text_product|A01.2.1',
-      // A02 is for nix only, a person variant: Joe has an avatar still, Mak has nothing to show
+      // A02 is for nix only, a person variant: nix has no avatar still, so Joe's hook (Mak has nothing to show)
       'nix|joe|SF02.text_avatar|A02',
-      // whiskey has no product stills: no product variant there (Kanvas never draws the product)
-      'whiskey|-|SF01.text|A01', 'whiskey|-|SF01.text|A01.2.1'
+      // the shoot's product stills are every channel's
+      'whiskey|-|SF01.text|A01', 'whiskey|-|SF01.text_product|A01', 'whiskey|-|SF01.text|A01.2.1', 'whiskey|-|SF01.text_product|A01.2.1'
     ])
+    // no product still on the shoot: no product variant (Kanvas never draws the product)
+    expect(buildStaticRecipes(input({ productPhotos: [] })).some(recipe => recipe.variant === 'text_product')).toBe(false)
+  })
+
+  it('makes a person variant once per channel with an avatar still, showing it', () => {
+    const recipes = buildStaticRecipes(input({ channelAvatars: { nix: ['raw/nix/stills/avatar/a.jpg'] } }))
+    const avatars = recipes.filter(recipe => recipe.variant === 'text_avatar')
+    expect(avatars.map(recipe => [recipe.channel, recipe.person, recipe.assets.avatar])).toEqual([['nix', null, ['raw/nix/stills/avatar/a.jpg']]])
+    expect(avatars[0]!.id).toMatch(/^S001_nix_SF02\.text_avatar_A02_[0-9a-f]{8}$/)
   })
 
   it('fills the copy, picks photos in turn, and names each recipe the same way every time', () => {
     const recipes = buildStaticRecipes(input())
     const products = recipes.filter(recipe => recipe.channel === 'nix' && recipe.variant === 'text_product')
-    expect(products.map(recipe => recipe.assets.product)).toEqual([['raw/nix/stills/product/1.jpg'], ['raw/nix/stills/product/2.jpg']])
+    expect(products.map(recipe => recipe.assets.product)).toEqual([['raw/stills/product/1.jpg'], ['raw/stills/product/2.jpg']])
     expect(products[1]!.copy.slots).toEqual({ headline: 'Dinner, solved', sub: 'Two chews' })
-    // no product stills on whiskey: no product recipe
-    expect(recipes.some(recipe => recipe.channel === 'whiskey' && recipe.variant === 'text_product')).toBe(false)
     const avatar = recipes.find(recipe => recipe.person === 'joe')!
     expect(avatar.id).toMatch(/^S001_nix_joe_SF02\.text_avatar_A02_[0-9a-f]{8}$/)
     expect(products[1]!.id).toMatch(/^S001_nix_SF01\.text_product_A01\.2\.1_[0-9a-f]{8}$/)
@@ -74,7 +83,7 @@ describe('static recipes', () => {
     expect(buildStaticRecipes(input({ plan: plan({ wording_variations: 0 }) })).some(recipe => copyKey(recipe.copy).includes('.'))).toBe(false)
   })
 
-  it('reads a Live manifest: avatar stills first, else a person\'s hooks and CTAs on the channel', () => {
+  it('reads a Live manifest: the shoot\'s product stills, each channel\'s avatar stills, else a person\'s hooks and CTAs', () => {
     const built = staticInputFromManifest({
       plan: {
         shoot: { code: 'S001' },
@@ -82,14 +91,24 @@ describe('static recipes', () => {
         channels: [{ slug: 'nix' }],
         static: plan()
       },
-      static_assets: { product: {}, avatar: { joe: ['raw/nix/stills/avatar/joe/a.jpg'] } },
+      static_assets: { product: ['raw/stills/product/p.jpg'], avatar: { nix: ['raw/nix/stills/avatar/a.jpg'] } },
       clips: [
         { kind: 'hook', channel: 'nix', person: 'mak', file: 'nix/hooks/mak/H01.mp4' },
         { kind: 'hook', channel: 'nix', person: 'mak', file: 'nix/hooks/mak/H01-2.mp4', option: 2 },
         { kind: 'vo', channel: 'nix', person: 'mak', file: 'nix/vo/mak/problem/V01.mp4' }
       ]
     })!
-    expect(built.avatars).toEqual({ 'nix|joe': ['raw/nix/stills/avatar/joe/a.jpg'], 'nix|mak': ['edited/nix/hooks/mak/H01.mp4'] })
+    expect(built.productPhotos).toEqual(['raw/stills/product/p.jpg'])
+    expect(built.channelAvatars).toEqual({ nix: ['raw/nix/stills/avatar/a.jpg'] })
+    expect(built.avatars).toEqual({ 'nix|joe': [], 'nix|mak': ['edited/nix/hooks/mak/H01.mp4'] })
+    // a manifest from before contract v3: product stills by channel, avatar stills by person
+    const legacy = staticInputFromManifest({
+      plan: { shoot: { code: 'S001' }, people: [{ slug: 'joe', channels: ['nix'] }], channels: [{ slug: 'nix' }], static: plan() },
+      static_assets: { product: { nix: ['raw/nix/stills/product/1.jpg'] }, avatar: { joe: ['raw/nix/stills/avatar/joe/a.jpg'] } },
+      clips: []
+    })!
+    expect(legacy.productPhotos).toEqual(['raw/nix/stills/product/1.jpg'])
+    expect(legacy.avatars).toEqual({ 'nix|joe': ['raw/nix/stills/avatar/joe/a.jpg'] })
     expect(staticInputFromManifest({ plan: { shoot: { code: 'S1' }, people: [], channels: [] }, clips: [] })).toBeNull()
   })
 })

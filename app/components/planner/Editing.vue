@@ -131,7 +131,7 @@ const result = ref<EditsCheck | null>(null)
 let index: KlipIndex | null = null
 let brollShots = new Map<string, BrollTick[]>()
 /** each still's photos in raw/, for static recipes */
-let stills: ReturnType<typeof stillAssets> = { product: {}, avatar: {} }
+let stills: ReturnType<typeof stillAssets> = { product: [], avatar: {} }
 /** text videos: each channel's stills for each text format shot (contract §7b) */
 let textStills: ReturnType<typeof textStillAssets> = {}
 /** Klip's sidecar beside each library clip the shoot ticked (`<file>.klip.json`, contract v6), by full path */

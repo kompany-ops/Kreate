@@ -1,6 +1,6 @@
 # Kreate ↔ Kanvas contract
 
-contract_version: 2
+contract_version: 3
 
 The agreement between **Kreate** (which decides which static ads exist) and **Kanvas** (which prepares assets and renders them). This file is identical in both repos: Kreate's `docs/contract-kanvas.md` and Kanvas's `docs/contract.md`, each with the example index beside it (`contract-kanvas/_kanvas.example.json` here, `contract/_kanvas.example.json` there). It works like the Kreate ↔ Klip contract (`docs/contract.md`) and sits beside it: Klip edits a shoot's video, Kanvas makes its static ads, and they share the shoot folder.
 
@@ -23,8 +23,9 @@ UGC/
   _kanvas/plates/<format code>/<reference hash>.png     plates, per format, shared by every shoot
   [brand]/_kit/                                         the brand kit's files in Dropbox: logo/, fonts/, packshots/
   [brand]/[product]/shoots/[S###]/
-    raw/[channel]/stills/product/<photo>                product stills, loose (like b-roll)
-    raw/[channel]/stills/avatar/[person]/<photo>        avatar stills per person, under the first of their channels on the shoot
+    raw/stills/product/<photo>                          product stills: the shoot's, one photo each, taken once by anyone (v3)
+    raw/[channel]/stills/avatar/<photo>                 avatar stills: one photo each on every channel (v3)
+    edited/stills/product/…                             <photo>.cutout.png (product stills' cut-outs)
     edited/[channel]/stills/…                           <photo>.cutout.png, frame-<take>-<n>.png
     edited/_kanvas.json                                 Kanvas's index (§5)
     statics.json                                        every valid static recipe, grouped by channel (§4)
@@ -72,7 +73,7 @@ interface PlanStatic {
     slots: { slot: string, text: string, alternates: { text: string }[] }[]   // as written
     filled: Record<string, { slot: string, text: string, alternates: string[] }[]>   // per channel slug, slots filled
   }[]
-  stills: { id: string, kind: 'product' | 'avatar', description: string, count: number, feature: string | null }[]
+  stills: { id: string, kind: 'product' | 'avatar', description: string, feature: string | null }[]   // one photo each (v3): product for the shoot, avatar on each channel
 }
 ```
 
@@ -99,7 +100,7 @@ Copy longer than the screen holds is shrunk to fit; past the smallest size it is
 A Live manifest also has `static_assets`: each still's photos as filed, relative to the shoot folder.
 
 ```ts
-static_assets: { product: Record<string /* channel */, string[]>, avatar: Record<string /* person */, string[]> }
+static_assets: { product: string[] /* the shoot's */, avatar: Record<string /* channel */, string[]> }
 ```
 
 ## 4. `statics.json` (Kreate writes, when the shoot goes Live)
@@ -116,9 +117,9 @@ interface StaticsFile {
 
 interface StaticRecipe {
   id: string                    // "S001_topdognix_SF03.text_product_A02.1.2_<hash of asset picks>";
-                                // person variants add the person: "S001_topdognix_joe_SF03.text_avatar_A02_<hash>"
+                                // a person variant from a take adds the person: "S001_topdognix_joe_SF03.text_avatar_A02_<hash>"
   channel: string
-  person: string | null         // the avatar; null on text and text_product
+  person: string | null         // the person whose take shows them; null on text and text_product, and when the channel's avatar still shows
   format: string                // static format code, "SF03"
   variant: 'text' | 'text_product' | 'text_avatar' | 'text_product_avatar'
   copy: { code: string, wordings: number[],          // "A02", which wording of each slot (1 = the first)
@@ -128,7 +129,7 @@ interface StaticRecipe {
 }
 ```
 
-- **Which recipes exist** (Kreate's rules): one format, one variant, one copy (one wording of each slot), for one channel. `text` is always made. `text_product` (and `text_product_avatar`) is made only when the channel has product stills, with one of them, rotated across recipes: Kanvas never draws the product itself, so with no product still there is no product recipe. Person variants are made once per person on the channel who has an avatar still, or else a filmed hook or CTA (their first wordings); `assets.avatar` is a still in `raw/` or a take in `edited/` to take a frame from.
+- **Which recipes exist** (Kreate's rules): one format, one variant, one copy (one wording of each slot), for one channel. `text` is always made. `text_product` (and `text_product_avatar`) is made on every channel when the shoot has a product still, with one of them, rotated across recipes: Kanvas never draws the product itself, so with no product still there is no product recipe. Person variants are made once on a channel with an avatar still (`person` null, `assets.avatar` that still); on a channel without one, once per person on it with a filmed hook or CTA (their first wordings, `assets.avatar` a take in `edited/` to take a frame from).
 - **Asset paths** are relative to the shoot folder: `raw/…/stills/…` for photos as filmed, `edited/…` for takes. Kanvas maps a photo to its own cut-out (in `edited/`, listed in its index) when it renders.
 - The format's definition and the brand kit are in `manifest.json` → `plan.static`: a recipe only names them.
 - Same inputs, same IDs. Recipes are fixed once Live; batches name them by ID.
@@ -212,7 +213,8 @@ The plan and the files Kanvas reads don't change, so this doesn't change `contra
 ## 11. Decisions
 
 - **Assets relative to the shoot folder** (2026-11-20): recipes name photos as filmed in `raw/` (or takes in `edited/`); Kanvas maps them to its cut-outs, so Kreate builds recipes without waiting for Kanvas's prep.
-- **Avatar stills under one channel** (2026-11-20): a person's avatar stills are filed under the first of their channels on the shoot (by name) and used on all of them.
+- **Avatar stills under one channel** (2026-11-20; replaced in version 3): a person's avatar stills were filed under the first of their channels on the shoot.
+- **One photo per still** (2026-12-12, version 3): a still is one photo. A product still is the shoot's, taken once by anyone (`raw/stills/product/`), and every channel's product recipes use it; an avatar still is each channel's (`raw/<channel>/stills/avatar/`), so a person variant there shows the channel's face. `plan.static.stills` has no `count`, and `static_assets` is `{ product: string[], avatar: Record<channel, string[]> }`.
 - **Scores**: static batches are scored apart from video's. Elements are the static format, the variant, the copy (with its wordings) and the person in a person variant, kept as `avatar` so it never mixes with video's `person`.
 - **No drawn products** (2026-12-09, version 2): the product always comes from a photo, never drawn by the image model, since a drawn label can't be checked against anything. No product still, no product recipe; `generated_product` and `product: 'generated'` are gone.
 - **Template formats** (2026-12-09, version 2): iPhone screens drawn by code (§3a), 9x16 only, with a `thread` slot kind for conversations, and the `copy_too_long` flag.

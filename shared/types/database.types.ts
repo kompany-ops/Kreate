@@ -3098,7 +3098,6 @@ export type Database = {
       }
       still_shots: {
         Row: {
-          count: number
           created_at: string
           created_by: string | null
           description: string
@@ -3113,7 +3112,6 @@ export type Database = {
           updated_at: string
         }
         Insert: {
-          count?: number
           created_at?: string
           created_by?: string | null
           description?: string
@@ -3128,7 +3126,6 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          count?: number
           created_at?: string
           created_by?: string | null
           description?: string

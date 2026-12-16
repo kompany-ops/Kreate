@@ -97,12 +97,12 @@ A shoot that has static formats with product or avatar variants asks for **still
 **still_shots** (like broll_shots)
 - `shoot_id`, `kind text check (kind in ('product','avatar'))`, `description text`, `sort_order`
 - `feature_id` (optional, product stills): the product feature it shows
-- `count int default 3`: photos wanted per channel (product) or per person (avatar)
+- one photo each (Joe, 2026-12-12; Kanvas contract v3, migration `20270101000000` drops `count`): a **product still** is the shoot's, taken once by anyone, and every channel uses it; an **avatar still** is each channel's (the channel's face: the person, or their dog)
 - `status` (`planned`, `filmed`, `skipped`)
 
-Suggested shots come from the variants: a product hero and a product in hand for product variants; a face-to-camera portrait, a person holding the product, and (on dog channels) the person with the dog for avatar variants. They can be edited, added and removed while the shoot is a draft.
+Suggested shots come from the variants: a product hero and a product in hand for product variants; a face-to-camera portrait, holding the product, and (on dog channels) the person with the dog for avatar variants. They can be edited, added and removed while the shoot is a draft.
 
-**Checklist:** a **Stills** section after B-roll. Product stills: a row per channel, **Add photo** (pressed as often as wanted). Avatar stills: a row per person. Photos go through the same phone-first upload [§10a, §12]: saved on the phone, then uploaded straight to Dropbox, loose with autorename like b-roll. Checks: at least 1080 px on the short side; anything else saves without asking.
+**Checklist:** a **Stills** section after B-roll. Product stills: one photo each, for the whole shoot, added by anyone (everyone sees them). Avatar stills: one photo on each channel, a row per channel (a person sees their own channels). Photos go through the same phone-first upload [§10a, §12]: saved on the phone, then uploaded straight to Dropbox, loose with autorename like b-roll. Checks: at least 1080 px on the short side; anything else saves without asking.
 
 **Folders** (additions to [§10d]; the same list is in the contract):
 
@@ -111,8 +111,8 @@ UGC/
   _kanvas/plates/                          Kanvas's plates, per format (Kreate never reads them)
   [brand]/_kit/                            logo/, fonts/, packshots/
   [brand]/[product]/shoots/[S###]/
-    raw/[channel]/stills/product/          product stills
-    raw/[channel]/stills/avatar/[person]/  avatar stills
+    raw/stills/product/                    product stills (the shoot's)
+    raw/[channel]/stills/avatar/           avatar stills (each channel's)
     statics.json
     batches/SB01.json, SB01.csv
     renders/SB01/[channel]/                static renders
@@ -130,8 +130,8 @@ Built when the shoot goes Live, alongside the video recipes [§12b], into `stati
 - **One format, one variant, one copy** (one wording of each slot), for **one channel**, filled for that channel.
 - **Variants the format supports, whose ingredients are there:**
   - `text`: always;
-  - `text_product`: always, using the channel's product stills and the brand's packshots when there are any (recorded as picks); with none, it's still made and Kanvas will draw the product (it's flagged, §7);
-  - avatar variants: once per person on the channel who has an avatar still on the shoot or a filmed hook or CTA take; a person with neither gets none.
+  - `text_product`: on every channel when the shoot has a product still, with one of them (recorded as picks); with none, no product recipe (Kanvas never draws the product, contract v2);
+  - avatar variants: once on a channel with an avatar still (contract v3); on a channel without one, once per person on it with a filmed hook or CTA take; a person with neither gets none.
 - **Wording mixes:** a copy whose slots have alternates makes up to `static_wording_variations` extra recipes, each a different combination (never all first wordings: that's the base). IDs add the wordings after the copy code, as VOs do (`A02.1.2`).
 - **Asset picks:** for product variants, the stills are picked in a fixed order, varied across recipes, so different recipes use different photos where there are several. Deterministic.
 - **IDs:** `S001_topdognix_SF03.text_product_A02.1.2_<hash of picks>`; avatar variants add the person (`S001_topdognix_joe_SF03.text_avatar_A02_<hash>`). Same inputs, same ID.

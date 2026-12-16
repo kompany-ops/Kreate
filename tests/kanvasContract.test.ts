@@ -35,7 +35,7 @@ describe('the Kanvas contract', () => {
     const { index, error } = parseKanvasIndex(example)
     expect(error).toBeUndefined()
     expect(index!.renders).toHaveLength(3)
-    expect(parseKanvasIndex({ ...example, schema_version: 1 }).error).toMatch(/contract version 1; Kreate reads version 2/)
+    expect(parseKanvasIndex({ ...example, schema_version: 1 }).error).toMatch(/contract version 1; Kreate reads version 3/)
     expect(parseKanvasIndex({ ...example, renders: [{ ...example.renders[0], product: 'generated' }] }).error).toMatch(/isn't valid/)
     expect(parseKanvasIndex({ ...example, renders: [{ recipe: 'x' }] }).error).toMatch(/isn't valid/)
   })
@@ -46,17 +46,18 @@ describe('the Kanvas contract', () => {
     expect(index!.renders[1]!.flags.map(flag => flag.code)).toEqual(['text_mismatch', 'copy_too_long'])
   })
 
-  it('files stills by channel (product) and person (avatar), relative to the shoot folder', () => {
+  it('files product stills for the shoot and avatar stills by channel (v3), relative to the shoot folder', () => {
     expect(stillAssets([
-      'topdognix/stills/product/IMG_2.jpg',
-      'topdognix/stills/product/IMG_1.HEIC',
-      'topdognix/stills/avatar/joe/me.png',
-      'topdognix/stills/avatar/joe/notes.txt',
+      'stills/product/IMG_2.jpg',
+      'stills/product/IMG_1.HEIC',
+      'topdognix/stills/avatar/me.png',
+      'topdognix/stills/avatar/notes.txt',
       'topdognix/hooks/joe/H01.mov',
-      'topdognix/stills/product/nested/x.jpg'
+      'stills/product/nested/x.jpg',
+      'topdognix/stills/product/old.jpg'
     ])).toEqual({
-      product: { topdognix: ['raw/topdognix/stills/product/IMG_1.HEIC', 'raw/topdognix/stills/product/IMG_2.jpg'] },
-      avatar: { joe: ['raw/topdognix/stills/avatar/joe/me.png'] }
+      product: ['raw/stills/product/IMG_1.HEIC', 'raw/stills/product/IMG_2.jpg'],
+      avatar: { topdognix: ['raw/topdognix/stills/avatar/me.png'] }
     })
   })
 })

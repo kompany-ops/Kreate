@@ -203,7 +203,8 @@ export async function removeStaticCopy(db: Db, bundle: LoadedShoot, id: string) 
   check(await db.from('static_copies').delete().eq('id', id))
 }
 
-export interface StillShotInput { kind?: StillKind, description?: string, feature_id?: string | null, count?: number }
+/** A still is one photo (Joe, 2026-12-12): a product still for the shoot, an avatar still on each channel. */
+export interface StillShotInput { kind?: StillKind, description?: string, feature_id?: string | null }
 
 /** Add stills to a draft shoot's list. */
 export async function addStillShots(db: Db, bundle: LoadedShoot, shots: StillShotInput[]) {
@@ -217,14 +218,13 @@ export async function addStillShots(db: Db, bundle: LoadedShoot, shots: StillSho
       kind: shot.kind,
       description: shot.description.trim(),
       feature_id: shot.kind === 'product' ? shot.feature_id ?? null : null,
-      count: Math.min(20, Math.max(1, Math.round(shot.count ?? 3))),
       sort_order: start + index
     }
   })
   if (rows.length) check(await db.from('still_shots').insert(rows))
 }
 
-/** Change a still: its description, feature or how many photos it wants. */
+/** Change a still: its description or feature. */
 export async function updateStillShot(db: Db, bundle: LoadedShoot, id: string, input: StillShotInput) {
   const still = staticsOf(bundle).stills.find(entry => entry.id === id)
   if (!still) throw new Error('That still isn\'t on this shoot.')
@@ -234,7 +234,6 @@ export async function updateStillShot(db: Db, bundle: LoadedShoot, id: string, i
     fields.description = input.description.trim()
   }
   if (input.feature_id !== undefined) fields.feature_id = still.kind === 'product' ? input.feature_id : null
-  if (input.count !== undefined) fields.count = Math.min(20, Math.max(1, Math.round(input.count)))
   if (Object.keys(fields).length) check(await db.from('still_shots').update(fields).eq('id', id))
 }
 

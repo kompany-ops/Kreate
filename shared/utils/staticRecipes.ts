@@ -36,9 +36,11 @@ export interface StaticRecipeInput {
   plan: PlanStatic
   /** each channel's slug with the people on it (slugs) */
   channels: { slug: string, people: string[] }[]
-  /** product stills by channel, relative to the shoot folder */
-  productPhotos: Record<string, string[]>
-  /** what can show each person on each channel ("<channel>|<person>"): avatar stills, else their hook and CTA takes */
+  /** the shoot's product stills, relative to the shoot folder: every channel uses them (contract v3) */
+  productPhotos: string[]
+  /** each channel's avatar stills (contract v3): its person variants show them, once per channel */
+  channelAvatars: Record<string, string[]>
+  /** a channel with no avatar still: what can show each person on it ("<channel>|<person>"), their hook and CTA takes */
   avatars: Record<string, string[]>
 }
 
@@ -49,15 +51,17 @@ export const copyKey = (copy: StaticRecipe['copy']) => copy.wordings.some(option
 /**
  * Every valid static recipe (§6): one format, one variant, one copy (one wording of each slot), for
  * one channel. A variant is made where its ingredients are: text always; with the product only when
- * the channel has product stills (Kanvas never draws it, contract version 2); with a person once per person on the
- * channel who has an avatar still or a filmed hook or CTA. A copy with other wordings makes up to the
+ * the shoot has a product still (Kanvas never draws it, contract version 2), on every channel; with a
+ * person once per channel that has an avatar still (contract version 3), else once per person on the
+ * channel with a filmed hook or CTA. A copy with other wordings makes up to the
  * shoot's wording mixes more, each a different combination. Photos are picked in a fixed order,
  * varied across recipes.
  */
 export function buildStaticRecipes(input: StaticRecipeInput): StaticRecipe[] {
   const recipes: StaticRecipe[] = []
   for (const channel of [...input.channels].sort((a, b) => a.slug.localeCompare(b.slug))) {
-    const products = input.productPhotos[channel.slug] ?? []
+    const products = input.productPhotos
+    const channelAvatars = input.channelAvatars[channel.slug] ?? []
     let productTurn = 0
     const avatarTurns = new Map<string, number>()
     for (const copy of input.plan.copies) {
@@ -75,10 +79,18 @@ export function buildStaticRecipes(input: StaticRecipeInput): StaticRecipe[] {
           const needs = variantNeeds(variant)
           // Kanvas never draws the product (contract version 2): no product still, no product recipe
           if (needs.product && !products.length) continue
-          const people = needs.avatar ? channel.people.filter(person => (input.avatars[`${channel.slug}|${person}`] ?? []).length) : [null]
+          // the channel's avatar still, once; else each person's takes on the channel
+          const people: (string | null)[] = !needs.avatar ? [null]
+            : channelAvatars.length ? [null]
+              : channel.people.filter(person => (input.avatars[`${channel.slug}|${person}`] ?? []).length)
           for (const person of people) {
             const assets: StaticRecipe['assets'] = {}
             if (needs.product && products.length) assets.product = [products[productTurn++ % products.length]!]
+            if (needs.avatar && !person) {
+              const turn = avatarTurns.get('') ?? 0
+              avatarTurns.set('', turn + 1)
+              assets.avatar = [channelAvatars[turn % channelAvatars.length]!]
+            }
             if (person) {
               const sources = input.avatars[`${channel.slug}|${person}`]!
               const turn = avatarTurns.get(person) ?? 0
@@ -98,20 +110,24 @@ export function buildStaticRecipes(input: StaticRecipeInput): StaticRecipe[] {
 /** The input from a Live manifest: its static plan, and the stills and takes Klip and the checklist filed. */
 export function staticInputFromManifest(manifest: {
   plan: { shoot: { code: string }, people: { slug: string, channels: string[] }[], channels: { slug: string }[], static?: PlanStatic | null }
-  static_assets?: { product: Record<string, string[]>, avatar: Record<string, string[]> }
+  static_assets?: { product: string[] | Record<string, string[]>, avatar: Record<string, string[]> }
   clips: { kind: string, channel: string, person?: string, file?: string, option?: number | null }[]
 }): StaticRecipeInput | null {
   const plan = manifest.plan.static
   if (!plan) return null
-  const assets = manifest.static_assets ?? { product: {}, avatar: {} }
+  const assets = manifest.static_assets ?? { product: [], avatar: {} }
+  // before contract v3, product photos were by channel and avatar photos by person: those still read
+  const legacy = !Array.isArray(assets.product)
+  const productPhotos = Array.isArray(assets.product) ? assets.product : [...new Set(Object.values(assets.product).flat())].sort()
   const channels = manifest.plan.channels.map(channel => ({
     slug: channel.slug,
     people: manifest.plan.people.filter(person => person.channels.includes(channel.slug)).map(person => person.slug)
   }))
+  const channelAvatars: Record<string, string[]> = legacy ? {} : assets.avatar
   const avatars: Record<string, string[]> = {}
   for (const channel of channels) {
     for (const person of channel.people) {
-      const stills = assets.avatar[person] ?? []
+      const stills = legacy ? assets.avatar[person] ?? [] : []
       // no avatar still: a frame from their hooks and CTAs on this channel (first wordings), in edited/
       const takes = manifest.clips
         .filter(clip => (clip.kind === 'hook' || clip.kind === 'cta') && clip.channel === channel.slug && clip.person === person && clip.file && !(clip.option && clip.option > 1))
@@ -120,7 +136,7 @@ export function staticInputFromManifest(manifest: {
       avatars[`${channel.slug}|${person}`] = stills.length ? stills : takes
     }
   }
-  return { shoot: manifest.plan.shoot.code, plan, channels, productPhotos: assets.product, avatars }
+  return { shoot: manifest.plan.shoot.code, plan, channels, productPhotos, channelAvatars, avatars }
 }
 
 // --- the static batch loop (§7) ----------------------------------------------------------------
@@ -257,8 +273,8 @@ export function staticsFile(input: { shoot: string, manifestVersion: number, gen
 
 /**
  * The static ads a shoot will make, estimated before it's filmed (the calculator's Statics line):
- * planned stills are taken as filmed, and anyone with a hook or CTA on a channel (or avatar stills
- * planned) can be shown there. Counted per channel, with a static batch's size.
+ * planned stills are taken as filmed: a product still is the shoot's, an avatar still each
+ * channel's, and without one anyone with a hook or CTA on a channel can be shown there. Counted per channel, with a static batch's size.
  */
 export function estimateStatics(bundle: {
   shoot: { code: string, slot_values?: unknown, static_wording_variations?: number, static_submission_rate?: number }
@@ -283,14 +299,15 @@ export function estimateStatics(bundle: {
   for (const channel of bundle.channels) {
     for (const person of bundle.people) {
       const filmsHere = bundle.items.some(item => (item.kind === 'hook' || item.kind === 'cta') && item.person_id === person.id && item.channel_id === channel.id && item.status !== 'skipped')
-      if (avatarStills || filmsHere) avatars[`${channel.slug}|${person.slug}`] = ['planned']
+      if (filmsHere) avatars[`${channel.slug}|${person.slug}`] = ['planned']
     }
   }
   const recipes = buildStaticRecipes({
     shoot: bundle.shoot.code,
     plan,
     channels,
-    productPhotos: productStills ? Object.fromEntries(bundle.channels.map(channel => [channel.slug, ['planned']])) : {},
+    productPhotos: productStills ? ['planned'] : [],
+    channelAvatars: avatarStills ? Object.fromEntries(bundle.channels.map(channel => [channel.slug, ['planned']])) : {},
     avatars
   })
   return {

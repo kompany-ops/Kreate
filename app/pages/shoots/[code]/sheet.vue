@@ -2,7 +2,7 @@
 import type { BrollShot } from '#shared/utils/loadShoot'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, brollWanted, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
+import { PRODUCT_STILL_OWNER, brollChannelIds, brollWanted, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
 import { libraryCoveredChannels } from '#shared/utils/brollLibrary'
 import type { Row } from '#shared/types/models'
 
@@ -597,29 +597,32 @@ function skipBroll(shot: Row<'broll_shots'>) {
 }
 
 // --- stills (statics spec §5) ----------------------------------------------------------------
-// Photos for static ads: product stills on each channel, avatar stills of each person, as many as
-// each still asks for. Like b-roll they go loose into their folder, and the still is ticked off once
-// every channel (or person) has its photos.
+// Photos for static ads, one each (Joe, 2026-12-12): a product still once for the whole shoot, by
+// anyone; an avatar still on each channel. Like b-roll they go loose into their folder, and the
+// still is ticked off once it has its photo (an avatar still, on every channel).
 const showStills = computed(() => show.value === 'all' || show.value === 'stills')
-/** who a still's photos are for: every channel (product) or person (avatar) on the shoot */
+/** one photo each */
+const STILL_PHOTOS = 1
+/** who a still's photo is for: the shoot (product, anyone takes it) or each channel (avatar) */
 const stillOwnersAll = (still: Row<'still_shots'>): { id: string, name: string }[] => still.kind === 'product'
-  ? bundle.value.channels.map(channel => ({ id: channel.id, name: channel.name }))
-  : bundle.value.people.map(entry => ({ id: entry.id, name: entry.name }))
-/** …the ones in view: a person sees their own channels, or themselves */
+  ? [{ id: PRODUCT_STILL_OWNER, name: 'Anyone' }]
+  : bundle.value.channels.map(channel => ({ id: channel.id, name: channel.name }))
+/** …the ones in view: a product still for everyone, an avatar still on a person's own channels */
 const stillOwners = (still: Row<'still_shots'>) => stillOwnersAll(still).filter(owner => !person.value
-  || (still.kind === 'product' ? bundle.value.channelPeople?.[owner.id]?.includes(person.value.id) : owner.id === person.value.id))
+  || still.kind === 'product' || bundle.value.channelPeople?.[owner.id]?.includes(person.value.id))
 const visibleStills = computed(() => notOnShoot.value ? [] : (bundle.value.statics?.stills ?? []).filter(still => stillOwners(still).length))
 const MAX_STILL_PHOTOS = 40
 const stillSlots = (still: Row<'still_shots'>, ownerId: string) =>
   Array.from({ length: MAX_STILL_PHOTOS }, (_, index) => index).filter(index => taken(clipTarget.still(still.id, ownerId, index)))
 const nextStillSlot = (still: Row<'still_shots'>, ownerId: string) => {
   const used = stillSlots(still, ownerId)
+  if (used.length >= STILL_PHOTOS) return null
   return Array.from({ length: MAX_STILL_PHOTOS }, (_, index) => index).find(index => !used.includes(index)) ?? null
 }
-const stillDone = (still: Row<'still_shots'>) => stillOwnersAll(still).every(owner => stillSlots(still, owner.id).length >= still.count)
+const stillDone = (still: Row<'still_shots'>) => stillOwnersAll(still).every(owner => stillSlots(still, owner.id).length >= STILL_PHOTOS)
 const stillDoneInView = (still: Row<'still_shots'>) => still.status === 'filmed'
-  || (still.status !== 'skipped' && stillOwners(still).every(owner => stillSlots(still, owner.id).length >= still.count))
-const stillsShort = (still: Row<'still_shots'>) => stillOwnersAll(still).filter(owner => stillSlots(still, owner.id).length < still.count).map(owner => owner.name)
+  || (still.status !== 'skipped' && stillOwners(still).every(owner => stillSlots(still, owner.id).length >= STILL_PHOTOS))
+const stillsShort = (still: Row<'still_shots'>) => stillOwnersAll(still).filter(owner => stillSlots(still, owner.id).length < STILL_PHOTOS).map(owner => owner.name)
 const stillGroups = computed(() => (['product', 'avatar'] as const).map(kind => ({
   kind,
   title: kind === 'product' ? 'Product' : 'Avatar',
@@ -645,8 +648,8 @@ function skipStill(still: Row<'still_shots'>) {
     status: still.status === 'skipped' ? (stillDone(still) ? 'filmed' : 'planned') : 'skipped'
   })
 }
-const stillPhotoFolder = (still: Row<'still_shots'>, ownerId: string) => `${stillFolder(bundle.value, still.kind as 'product' | 'avatar', ownerId)}/`
-const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number) => `${owner} photo ${index + 1} of ${still.description || 'this still'}`
+const stillPhotoFolder = (still: Row<'still_shots'>, ownerId: string) => `${stillFolder(bundle.value, still.kind as 'product' | 'avatar', still.kind === 'product' ? null : ownerId)}/`
+const stillPhotoLabel = (still: Row<'still_shots'>, owner: string) => `${still.kind === 'product' ? 'The' : `${owner}'s`} photo of ${still.description || 'this still'}`
 
 </script>
 
@@ -1094,7 +1097,7 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
       </div>
     </section>
 
-    <!-- stills for static ads: photos per channel (product) or per person (avatar) -->
+    <!-- stills for static ads: one photo each, for the shoot (product) or on each channel (avatar) -->
     <section v-if="showStills && stillGroups.length" class="mt-8">
       <h2 class="mb-2 text-sm font-semibold text-highlighted uppercase">
         Stills
@@ -1119,8 +1122,12 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                   {{ still.description || 'Untitled still' }}
                 </p>
                 <p class="text-xs text-muted">
-                  {{ still.count }} photo{{ still.count === 1 ? '' : 's' }} per {{ still.kind === 'product' ? 'channel' : 'person' }}
-                  · {{ stillOwnersAll(still).length - stillsShort(still).length }}/{{ stillOwnersAll(still).length }} done
+                  <template v-if="still.kind === 'product'">
+                    One photo for the whole shoot, by anyone
+                  </template>
+                  <template v-else>
+                    One photo on each channel · {{ stillOwnersAll(still).length - stillsShort(still).length }}/{{ stillOwnersAll(still).length }} done
+                  </template>
                 </p>
                 <p
                   v-if="still.status !== 'skipped' && stillsShort(still).length && stillsShort(still).length < stillOwnersAll(still).length"
@@ -1141,8 +1148,7 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
             </div>
             <div v-for="owner in stillOwners(still)" :key="owner.id" class="mt-2">
               <div v-if="still.status !== 'skipped'" class="flex flex-wrap items-center gap-2">
-                <UBadge :label="owner.name" color="neutral" variant="outline" size="sm" class="w-24 justify-center truncate" />
-                <span class="text-xs text-muted tabular-nums">{{ stillSlots(still, owner.id).length }}/{{ still.count }}</span>
+                <UBadge v-if="still.kind !== 'product'" :label="owner.name" color="neutral" variant="outline" size="sm" class="w-24 justify-center truncate" />
                 <ClipCapture
                   v-if="nextStillSlot(still, owner.id) !== null"
                   part="actions"
@@ -1150,7 +1156,7 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                   :shoot="shoot.code"
                   :target="clipTarget.still(still.id, owner.id, nextStillSlot(still, owner.id)!)"
                   :path="stillPhotoFolder(still, owner.id)"
-                  :label="stillPhotoLabel(still, owner.name, nextStillSlot(still, owner.id)!)"
+                  :label="stillPhotoLabel(still, owner.name)"
                   :spot-info="(target: string) => clipSpotInfo(bundle, target)"
                   @saved="stillPhotoChanged(still)"
                   @removed="stillPhotoChanged(still)"
@@ -1165,7 +1171,7 @@ const stillPhotoLabel = (still: Row<'still_shots'>, owner: string, index: number
                 :shoot="shoot.code"
                 :target="clipTarget.still(still.id, owner.id, index)"
                 :path="stillPhotoFolder(still, owner.id)"
-                :label="stillPhotoLabel(still, owner.name, index)"
+                :label="stillPhotoLabel(still, owner.name)"
                 @removed="stillPhotoChanged(still)"
               />
             </div>

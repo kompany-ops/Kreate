@@ -275,7 +275,8 @@ export interface Manifest {
    * Static ads (MANIFEST_SCHEMA_VERSION 13): each still's photos once filmed, relative to the shoot
    * folder: product stills by channel, avatar stills by person.
    */
-  static_assets?: { product: Record<string, string[]>, avatar: Record<string, string[]> }
+  /** the stills' photos (Kanvas contract v3): the shoot's product photos, each channel's avatar photos */
+  static_assets?: { product: string[], avatar: Record<string, string[]> }
   /**
    * text videos (contract §7b, manifest 19): each channel's stills for each text format shot, by
    * `<format code>:<position>`, relative to the shoot folder (raw: Klip doesn't edit them)
@@ -474,7 +475,7 @@ export function buildManifest(
     plan,
     clips,
     // the stills' photos, for static recipes (only for a shoot with static formats)
-    ...('static' in plan ? { static_assets: options.stills ?? { product: {}, avatar: {} } } : {}),
+    ...('static' in plan ? { static_assets: options.stills ?? { product: [], avatar: {} } } : {}),
     // text videos: their stills and songs (only for a shoot that makes them)
     ...('text' in plan ? { text_stills: options.textStills ?? {}, text_tracks: options.textTracks ?? {} } : {}),
     ...(options.overridden?.length ? { overridden: options.overridden } : {})

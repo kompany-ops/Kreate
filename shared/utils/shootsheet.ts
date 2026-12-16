@@ -533,19 +533,17 @@ export function brollFolder(bundle: ShootBundle, shot: Pick<BundleBroll, 'format
 }
 
 /**
- * Stills for static ads (statics spec §5), loose in their folder like b-roll: product stills per
- * channel (`raw/<channel>/stills/product/`), avatar stills per person under the first of their
- * channels on the shoot (`raw/<channel>/stills/avatar/<person>/`).
+ * Stills for static ads (statics spec §5; Joe 2026-12-12, Kanvas contract v3), one photo each, loose
+ * in their folder like b-roll: a product still is the shoot's, taken once by anyone
+ * (`raw/stills/product/`); an avatar still is each channel's (`raw/<channel>/stills/avatar/`).
+ * `channelId` is the avatar still's channel (product stills ignore it).
  */
-export function stillFolder(bundle: ShootBundle, kind: 'product' | 'avatar', owner: string, stage: ClipStage = 'raw'): string {
-  if (kind === 'product') return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, owner)}/stills/product`
-  const person = bundle.people.find(entry => entry.id === owner)?.slug ?? 'unknown'
-  return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, avatarChannel(bundle, owner))}/stills/avatar/${person}`
+export function stillFolder(bundle: ShootBundle, kind: 'product' | 'avatar', channelId: string | null, stage: ClipStage = 'raw'): string {
+  if (kind === 'product') return `${shootFolder(bundle)}/${stage}/stills/product`
+  return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, channelId)}/stills/avatar`
 }
-/** The channel a person's avatar stills sit under: the first of theirs on the shoot, by name. */
-export function avatarChannel(bundle: Pick<ShootBundle, 'channels' | 'channelPeople'>, personId: string): string | null {
-  return [...channelsFor(bundle, personId)].sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null
-}
+/** The owner a product still's photo is filed under on the checklist: the shoot, not a channel. */
+export const PRODUCT_STILL_OWNER = 'shoot'
 
 // --- recordings ----------------------------------------------------------------
 
@@ -747,7 +745,7 @@ export function clipSpotInfo(
   if (kind === 'still') {
     const still = bundle.statics?.stills.find(entry => entry.id === id)
     if (!still) return null
-    const owner = still.kind === 'product' ? channelName(part) : bundle.people.find(person => person.id === part)?.name
+    const owner = still.kind === 'product' ? null : channelName(part)
     return { shot: `still:${still.id}`, label: [`still "${still.description}"`, owner].filter(Boolean).join(' · ') }
   }
   return null
@@ -1042,10 +1040,10 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
     folders.add(shot.folder)
     folders.add(shot.raw_folder)
   }
-  // stills for static ads: product per channel, avatar per person
+  // stills for static ads: product stills the shoot's, avatar stills each channel's
   const stills = bundle.statics?.stills.filter(still => still.status !== 'skipped') ?? []
-  if (stills.some(still => still.kind === 'product')) for (const channel of bundle.channels) folders.add(stillFolder(bundle, 'product', channel.id))
-  if (stills.some(still => still.kind === 'avatar')) for (const person of bundle.people) folders.add(stillFolder(bundle, 'avatar', person.id))
+  if (stills.some(still => still.kind === 'product')) folders.add(stillFolder(bundle, 'product', null))
+  if (stills.some(still => still.kind === 'avatar')) for (const channel of bundle.channels) folders.add(stillFolder(bundle, 'avatar', channel.id))
   return [...folders].sort()
 }
 
@@ -1057,7 +1055,7 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * section and feature it fills (the same `file` in several entries); each entry's `shot` is the one
  * it fills there.
  * 13: the plan follows shoot sheet 12 (`static`), and a Live manifest of a shoot with static formats
- * carries `static_assets`: each still's photos, by channel (product) and person (avatar).
+ * carries `static_assets`: each still's photos (Kanvas contract v3: the shoot's product photos, and each channel's avatar photos; before it, by channel and person).
  * 12: a hook or CTA clip can be another wording of it (`option` 2, 3…, its file `<code>-<option>`);
  * the plan follows shoot sheet 11.
  * 11: the manifest carries `plan_hash` (what Klip works from, hashed); take clips carry `role`,
