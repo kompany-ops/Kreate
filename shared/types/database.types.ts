@@ -2548,7 +2548,6 @@ export type Database = {
       }
       shoots: {
         Row: {
-          broll_variations: number
           code: string
           created_at: string
           created_by: string | null
@@ -2583,7 +2582,6 @@ export type Database = {
           wording_variations: number
         }
         Insert: {
-          broll_variations?: number
           code?: string
           created_at?: string
           created_by?: string | null
@@ -2618,7 +2616,6 @@ export type Database = {
           wording_variations?: number
         }
         Update: {
-          broll_variations?: number
           code?: string
           created_at?: string
           created_by?: string | null

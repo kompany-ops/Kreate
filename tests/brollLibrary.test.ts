@@ -128,13 +128,13 @@ describe('planning from the libraries', () => {
     expect(descriptionLikeness('Hood going up slowly', 'hood going up')).toBeGreaterThan(0.5)
   })
 
-  it('covers a channel once it has the clips it needs from the library', () => {
+  it('covers a channel once it has a clip from the library', () => {
     const ticks = [
-      { id: 't1', shot_id: 's1', clip: clip('a') },
-      { id: 't2', shot_id: 's1', clip: clip('b', { channel_ids: [] }) }
+      { id: 't1', shot_id: 's1', clip: clip('a', { channel_ids: ['c1'] }) }
     ]
-    expect([...libraryCoveredChannels(['s1'], ['c1', 'c2'], ticks, 1)].sort()).toEqual(['c1', 'c2'])
-    expect([...libraryCoveredChannels(['s1'], ['c1', 'c2'], ticks, 2)]).toEqual(['c1'])
-    expect([...libraryCoveredChannels(['s2'], ['c1', 'c2'], ticks, 1)]).toEqual([])
+    expect([...libraryCoveredChannels(['s1'], ['c1', 'c2'], ticks)]).toEqual(['c1'])
+    // a clip for every channel covers them all
+    expect([...libraryCoveredChannels(['s1'], ['c1', 'c2'], [...ticks, { id: 't2', shot_id: 's1', clip: clip('b', { channel_ids: [] }) }])].sort()).toEqual(['c1', 'c2'])
+    expect([...libraryCoveredChannels(['s2'], ['c1', 'c2'], ticks)]).toEqual([])
   })
 })

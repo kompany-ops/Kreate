@@ -180,7 +180,7 @@ describe('buildShootsheet', () => {
     expect(sheet.schema_version).toBe(12)
     // custom slots are the shoot's own
     expect(sheet.shoot.slot_values).toEqual({ benefit: 'calmer walks' })
-    expect(sheet.shoot).toMatchObject({ code: 'S014', date: '2026-10-20', broll_variations: 3, submission_rate: 0.15 })
+    expect(sheet.shoot).toMatchObject({ code: 'S014', date: '2026-10-20', broll_variations: 1, submission_rate: 0.15 })
     expect(sheet.channels[0]).toEqual({ slug: 'topdognix', folder_slug: 'nix', dogs: ['nix'] })
     // a modular format: every beat over b-roll
     expect(sheet.formats).toEqual([{ ...format, kind: 'modular', beat_display: { problem: 'face', product: 'face', result: 'face' } }])

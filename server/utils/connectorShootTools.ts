@@ -145,7 +145,6 @@ export function registerShootTools(kit: ShootToolKit) {
         kit: shoot.kit,
         batch_size_pct: Math.round(Number(shoot.submission_rate) * 1000) / 10,
         target_per_channel: shoot.runway_target,
-        broll_variations: shoot.broll_variations,
         cast_mixes: shoot.vo_variations,
         wording_mixes: shoot.wording_variations,
         location_notes: shoot.location_notes,
@@ -219,7 +218,7 @@ export function registerShootTools(kit: ShootToolKit) {
   // --- setup ----------------------------------------------------------------------------------------
   server.registerTool('update_shoot', {
     title: 'Update shoot',
-    description: 'Change a shoot\'s setup: product, date, people, channels, formats, static formats and static settings (wording mixes, batch size), text video formats and text, custom slot values, batch size, target per channel, b-roll variations, cast and wording mixes, kit, location notes, notes and which treatments it has on. Only what you pass changes. While it\'s a draft everything can change; once planned, only batch size, target, kit, notes and treatments (until it goes to editing). Taking people, channels or formats off takes their lines (and a format\'s VOs and b-roll) off the shot list.',
+    description: 'Change a shoot\'s setup: product, date, people, channels, formats, static formats and static settings (wording mixes, batch size), text video formats and text, custom slot values, batch size, target per channel, cast and wording mixes, kit, location notes, notes and which treatments it has on. Only what you pass changes. While it\'s a draft everything can change; once planned, only batch size, target, kit, notes and treatments (until it goes to editing). Taking people, channels or formats off takes their lines (and a format\'s VOs and b-roll) off the shot list.',
     inputSchema: z.object({
       shoot: shootArg,
       product_id: z.string().uuid().optional().describe('Another product (from list_brands). Only while it has no VOs.'),
@@ -231,7 +230,6 @@ export function registerShootTools(kit: ShootToolKit) {
       custom_slots: z.record(z.string().max(60), z.string().max(500).nullable()).optional().describe('Custom slot values for this shoot, e.g. {"benefit": "calmer walks"}; null removes one. Built-in and channel slots fill themselves.'),
       batch_size_pct: z.number().min(0).max(100).optional().describe('The share of the shoot\'s valid recipes each batch submits, %'),
       target_per_channel: z.number().int().min(1).max(10_000).optional().describe('Submissions per channel per month'),
-      broll_variations: z.number().int().min(1).max(10).optional(),
       cast_mixes: z.number().int().min(0).max(50).optional().describe('Mixes of cast members\' beats per VO per channel (0 = none)'),
       wording_mixes: z.number().int().min(0).max(50).optional().describe('Extra combinations of alternate beat wordings per person (0 = first wordings only)'),
       kit: z.enum(['audition', 'scale', 'custom']).optional(),
@@ -252,7 +250,7 @@ export function registerShootTools(kit: ShootToolKit) {
     annotations: { readOnlyHint: false, destructiveHint: true }
   }, guarded(async (input: {
     shoot: string, product_id?: string, date?: string | null, people?: string[], channels?: string[], add_formats?: string[], remove_formats?: string[],
-    custom_slots?: Record<string, string | null>, batch_size_pct?: number, target_per_channel?: number, broll_variations?: number,
+    custom_slots?: Record<string, string | null>, batch_size_pct?: number, target_per_channel?: number,
     cast_mixes?: number, wording_mixes?: number, kit?: string, location_notes?: string | null, notes?: string | null,
     treatments?: Record<string, boolean>, add_static_formats?: string[], remove_static_formats?: string[],
     static_wording_mixes?: number, static_batch_size_pct?: number, add_text_formats?: string[], remove_text_formats?: string[],
@@ -261,7 +259,7 @@ export function registerShootTools(kit: ShootToolKit) {
     let bundle = await loadShoot(db, input.shoot)
     requireNotLive(bundle)
     const changed: string[] = []
-    const draftOnly = (['product_id', 'date', 'people', 'channels', 'add_formats', 'remove_formats', 'custom_slots', 'broll_variations', 'cast_mixes', 'wording_mixes', 'add_static_formats', 'remove_static_formats', 'add_text_formats', 'remove_text_formats', 'add_texts', 'remove_texts', 'text_channels'] as const)
+    const draftOnly = (['product_id', 'date', 'people', 'channels', 'add_formats', 'remove_formats', 'custom_slots', 'cast_mixes', 'wording_mixes', 'add_static_formats', 'remove_static_formats', 'add_text_formats', 'remove_text_formats', 'add_texts', 'remove_texts', 'text_channels'] as const)
       .filter(key => input[key] !== undefined)
     if (draftOnly.length) requireDraft(bundle, `its ${draftOnly.join(', ').replaceAll('_', ' ')}`)
 
@@ -276,7 +274,6 @@ export function registerShootTools(kit: ShootToolKit) {
     if (input.date !== undefined) patch.shoot_date = input.date
     if (input.batch_size_pct !== undefined) patch.submission_rate = input.batch_size_pct / 100
     if (input.target_per_channel !== undefined) patch.runway_target = input.target_per_channel
-    if (input.broll_variations !== undefined) patch.broll_variations = input.broll_variations
     if (input.cast_mixes !== undefined) patch.vo_variations = input.cast_mixes
     if (input.wording_mixes !== undefined) patch.wording_variations = input.wording_mixes
     if (input.kit !== undefined) patch.kit = input.kit

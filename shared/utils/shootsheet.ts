@@ -201,8 +201,8 @@ export interface ShootBundle {
     code: string
     shoot_date: string | null
     status: string
-    /** b-roll selections per hook + VO + CTA, and clips per channel per b-roll shot */
-    broll_variations: number
+    /** gone (Joe, 2026-12-16): ignored if there; the plan always says 1, for Klip */
+    broll_variations?: number
     /** mixed versions per VO per channel (beats swapped between the people cast on it) */
     vo_variations?: number
     /** extra versions per VO from combining alternate beat wordings, per person */
@@ -670,7 +670,7 @@ export const BROLL_CLIP_SECONDS = 1.8
  * Planner warnings: VOs whose b-roll would run out. The treatments that play b-roll (Over b-roll,
  * greenscreen, picture-in-picture) play it under every VO beat that's filmed (never the hook or
  * CTA), from the channel's b-roll that can go under the VO (generic, or for its feature): a clip
- * about BROLL_CLIP_SECONDS long, each shot filmed `broll_variations` times per channel. A clip never
+ * about BROLL_CLIP_SECONDS long, each shot filmed once per channel. A clip never
  * plays twice in a video, so where the VO runs longer than that the speaker shows full frame
  * instead. This says where, from each beat's script length at the speech pace.
  */
@@ -682,8 +682,7 @@ export function brollShortfalls(
   if (!names.length) return []
   const named = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
   const scriptOf = (item: ShootBundle['items'][number]) => item.script_override ?? item.script_snapshot ?? ''
-  const clipsPerShot = Math.max(1, Number(bundle.shoot.broll_variations) || 1)
-  const seconds = (shots: number) => shots * clipsPerShot * BROLL_CLIP_SECONDS
+  const seconds = (shots: number) => shots * BROLL_CLIP_SECONDS
   const round = (value: number) => Math.round(value)
   const warnings: string[] = []
   const checked = new Set<string>()
@@ -835,7 +834,8 @@ export function buildShootsheet(bundle: ShootBundle) {
       date: bundle.shoot.shoot_date,
       brand: { name: bundle.brand.name, slug: bundle.brand.slug },
       product: { name: bundle.product.name, slug: bundle.product.slug },
-      broll_variations: bundle.shoot.broll_variations,
+      // b-roll variations are gone (Joe, 2026-12-16): always one selection, one clip per shot per channel
+      broll_variations: 1,
       vo_variations: bundle.shoot.vo_variations ?? 0,
       wording_variations: bundle.shoot.wording_variations ?? 0,
       submission_rate: Number(bundle.shoot.submission_rate),

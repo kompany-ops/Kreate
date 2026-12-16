@@ -51,8 +51,6 @@ export interface CalcInput {
   brollShots?: { channelId: string | null, status?: string, channels?: (string | null)[] }[]
   /** the share of valid recipes batched for submission */
   submissionRate: number
-  /** b-roll selections per hook + VO + CTA, each its own recipe (default 1) */
-  brollVariations?: number
   /** mixed versions per VO per channel, beats swapped between the people cast on it (default 0) */
   voVariations?: number
   /** extra versions per VO from combining alternate beat wordings, per person (default 0) */
@@ -137,8 +135,8 @@ export const DEFAULT_CALC_SETTINGS: CalcSettings = {
  * person on each channel: recipes = hooks × VOs × CTAs, except that a VO linked to hooks and/or
  * CTAs only counts the ones it's linked to. A VO cast on several people on a channel also makes
  * up to `voVariations` mixes there (beats from different people), each with anyone's hooks and
- * CTAs on the channel. Every hook + VO + CTA makes up to `brollVariations` recipes (different
- * b-roll): an upper bound, as the footage may not stretch to that many different selections. Time counts each recording once: a
+ * CTAs on the channel. Every hook + VO + CTA makes one recipe (one b-roll selection: b-roll
+ * variations are gone, Joe 2026-12-16). Time counts each recording once: a
  * script that uses no channel slot is filmed once and used on every channel.
  */
 export function calculate(input: CalcInput): CalcResult {
@@ -204,7 +202,6 @@ export function calculate(input: CalcInput): CalcResult {
   })
   const personResult = (id: string) => perPerson.find(person => person.id === id)!
 
-  const brollVariations = Math.max(1, input.brollVariations ?? 1)
   const voVariations = Math.max(0, input.voVariations ?? 0)
   const wordingVariations = Math.max(0, input.wordingVariations ?? 0)
   /** a VO's versions by one person: its first wordings, plus wording mixes */
@@ -271,7 +268,7 @@ export function calculate(input: CalcInput): CalcResult {
       for (const body of bodyItems) {
         // a standalone VO is the whole video: its own hook and CTA
         if (body.standalone) {
-          recipes += withTreatments(body, versionsOf(body) * brollVariations)
+          recipes += withTreatments(body, versionsOf(body))
           concepts += versionsOf(body)
           continue
         }
@@ -280,7 +277,7 @@ export function calculate(input: CalcInput): CalcResult {
           warn(`${body.label ?? 'A VO'}: none of its linked ${!withHooks && body.linkedHooks?.length ? 'hooks' : 'CTAs'} are on this shoot for ${person.name} on ${channel.name}`)
         }
         const mixes = hookCtaMixes(allowedOf(hookItems, body.linkedHooks), allowedOf(ctaItems, body.linkedCtas))
-        recipes += withTreatments(body, (versionsOf(body) * withHooks * withCtas + mixes) * brollVariations)
+        recipes += withTreatments(body, versionsOf(body) * withHooks * withCtas + mixes)
         concepts += versionsOf(body) * withHooks + mixes
       }
       result.hooks += hooks
@@ -303,7 +300,7 @@ export function calculate(input: CalcInput): CalcResult {
       // a standalone VO's mixes are whole videos; a modular one's go with anyone's hooks and CTAs here
       const withHooks = performances[0]!.standalone ? 1 : allowed(onChannel.filter(item => item.kind === 'hook'), performances[0]!.linkedHooks)
       const withCtas = performances[0]!.standalone ? 1 : allowed(onChannel.filter(item => item.kind === 'cta'), performances[0]!.linkedCtas)
-      result.recipes += withTreatments(performances[0]!, mixes * withHooks * withCtas * brollVariations)
+      result.recipes += withTreatments(performances[0]!, mixes * withHooks * withCtas)
       result.concepts += mixes * withHooks
     }
   })

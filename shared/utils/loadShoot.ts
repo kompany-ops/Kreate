@@ -285,7 +285,7 @@ export function bundleToCalcInput(
       if (!brollWanted(bundle, shot)) return []
       const scoped = !!(shot.feature || shot.format_id || shot.text_format_id)
       const channels = brollChannelIds(bundle, shot)
-      const covered = libraryCoveredChannels(shot.id ? [shot.id] : [], channels, bundle.libraryBroll ?? [], bundle.shoot.broll_variations)
+      const covered = libraryCoveredChannels(shot.id ? [shot.id] : [], channels, bundle.libraryBroll ?? [])
       const left = channels.filter(channel => !covered.has(channel))
       return [{
         channelId: shot.channel_id ?? null,
@@ -294,7 +294,6 @@ export function bundleToCalcInput(
       }]
     }),
     submissionRate: Number(bundle.shoot.submission_rate),
-    brollVariations: bundle.shoot.broll_variations,
     voVariations: bundle.shoot.vo_variations ?? 0,
     wordingVariations: bundle.shoot.wording_variations ?? 0,
     // the treatments that are on, and every combination of them on different sections (as the recipes make them)

@@ -89,8 +89,8 @@ const shortHash = (text: string) => hash(text).toString(16).padStart(8, '0')
 
 /**
  * Every text recipe a Live manifest (19+) can make. For each channel, each text it shows and each
- * format: up to `broll_variations` versions with different footage (the format's shots filled from
- * that channel's clips and stills, least used first, no file twice in a video, and with no still the
+ * format: one version (the format's shots filled from that channel's clips and stills, least used
+ * first, no footage twice in a video, and with no still the
  * clips long enough together to cover the video), each with one of the format's songs long enough
  * for it (with a margin), rotating. Lengths are Klip's (`estimateTextSeconds`). A combination missing
  * footage or a long-enough song isn't made; `missing` says why.
@@ -99,7 +99,8 @@ export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'pl
   const plan = (manifest.plan as { text?: PlanText }).text
   if (manifest.schema_version < 19 || !plan) return { recipes: [], missing: [] }
   const shoot = manifest.plan.shoot.code
-  const variations = Math.max(1, Number(manifest.plan.shoot.broll_variations) || 1)
+  // one version per text and format (b-roll variations are gone, Joe 2026-12-16)
+  const variations = 1
   const channels = (manifest.plan.channels as { slug: string, name?: string }[]).map(channel => channel.slug)
   const recipes: TextRecipe[] = []
   const missing = new Set<string>()
@@ -333,18 +334,17 @@ export const TEXT_KLIP_VERSION = 8
 
 /**
  * The planner's estimate of a shoot's text videos (spec §9 Calculator): per channel, each format
- * with songs times its text for that channel, in up to the shoot's b-roll variations. The most it can make: once
- * filmed, a format with fewer clips than variations makes fewer versions, and a song shorter than a
- * text leaves it out.
+ * with songs times its text for that channel, one version each. The most it can make: once filmed,
+ * a song shorter than a text leaves it out.
  */
 export function estimateTextVideos(bundle: {
-  shoot: { broll_variations?: number | null, submission_rate?: number | string | null }
+  shoot: { submission_rate?: number | string | null }
   channels: { id: string, name: string }[]
   text?: BundleText
 }): { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null {
   const text = bundle.text
   if (!text?.formats.some(format => textsFor(text, format.id).length)) return null
-  const variations = Math.max(1, Number(bundle.shoot.broll_variations) || 1)
+  const variations = 1
   const formats = text.formats.filter(format => format.tracks.length)
   const perChannel = bundle.channels.map(channel => ({
     name: channel.name,

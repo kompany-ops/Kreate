@@ -194,17 +194,16 @@ export interface LibraryTick {
 }
 
 /**
- * The channels where a shot (with the shots linked to it, `groupIds`) has the clips it needs from
- * the library already: `needed` ticked clips there (the shoot's b-roll variations). Those channels
- * don't film it.
+ * The channels where a shot (with the shots linked to it, `groupIds`) has a clip from the library
+ * already (one clip per shot per channel: b-roll variations are gone). Those channels don't film it.
  */
-export function libraryCoveredChannels(groupIds: string[], channels: (string | null)[], ticks: LibraryTick[], needed: number): Set<string | null> {
+export function libraryCoveredChannels(groupIds: string[], channels: (string | null)[], ticks: LibraryTick[]): Set<string | null> {
   const count = new Map<string | null, number>()
   for (const tick of ticks) {
     if (!groupIds.includes(tick.shot_id)) continue
     for (const channel of libraryChannels(tick.clip, channels)) count.set(channel, (count.get(channel) ?? 0) + 1)
   }
-  return new Set(channels.filter(channel => (count.get(channel) ?? 0) >= Math.max(1, needed)))
+  return new Set(channels.filter(channel => (count.get(channel) ?? 0) >= 1))
 }
 
 /** Where a shot plays: its structured format's videos, or its text video format's. */

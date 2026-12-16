@@ -296,11 +296,11 @@ function toggleSkip(items: BundleItem[]) {
 }
 
 /**
- * A shot takes as many clips as you like on each channel: they fill numbered slots, and there's
- * always one more free slot to add to. The shot is filmed once every channel has as many clips
- * as the shoot has b-roll variations (each variation picks different clips).
+ * A shot takes as many clips as you like on each channel (different footage each): they fill
+ * numbered slots, and there's always one more free slot to add to. The shot is filmed once every
+ * channel has a clip (b-roll variations, which asked for several, are gone: Joe 2026-12-16).
  */
-const clipsNeeded = computed(() => Math.max(1, bundle.value.shoot.broll_variations || 1))
+const clipsNeeded = computed(() => 1)
 const MAX_BROLL_CLIPS = 40
 
 const rowChannelIds = (shot: Row<'broll_shots'>): (string | null)[] => brollChannelIds(bundle.value, shot as BrollShot)
@@ -317,7 +317,7 @@ const nextBrollSlot = (shot: Row<'broll_shots'>, channelId: string | null) => {
  */
 const allChannelIds = (shot: Row<'broll_shots'>): (string | null)[] => {
   const channels = rowChannelIds(shot)
-  const covered = libraryCoveredChannels([shot.id], channels, bundle.value.libraryBroll ?? [], clipsNeeded.value)
+  const covered = libraryCoveredChannels([shot.id], channels, bundle.value.libraryBroll ?? [])
   return channels.filter(channel => !covered.has(channel))
 }
 /** library clips ticked for a shot, for the line under it */

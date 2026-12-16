@@ -151,14 +151,12 @@ describe('calculate: VOs linked to hooks and CTAs', () => {
 })
 
 describe('calculate: variations', () => {
-  it('multiplies by b-roll variations and adds mixes of VOs cast on several people', () => {
+  it('adds mixes of VOs cast on several people (one b-roll selection each: no b-roll variations)', () => {
     const on = (personId: string, kind: 'hook' | 'body' | 'cta', templateId: string) => ({ personId, channelId: 'nix', kind, templateId, ctaMode: kind === 'cta' ? 'sync' : undefined, beats: kind === 'body' ? 3 : undefined })
     const items = [on('joe', 'hook', 'h1'), on('sam', 'hook', 'h2'), on('joe', 'cta', 'c1'), on('sam', 'cta', 'c1'), on('joe', 'body', 'v1'), on('sam', 'body', 'v1')]
     const input = base(items, { people: [people[0]!, { id: 'sam', name: 'sam' }], channels: [channels[0]!] })
     // solo: Joe 1 × 1 × 1, Sam 1 × 1 × 1
     expect(calculate(input).totals.recipes).toBe(2)
-    // two b-roll selections each
-    expect(calculate({ ...input, brollVariations: 2 }).totals.recipes).toBe(4)
     // plus 3 mixes of V1 (2 people, 3 beats: up to 6), each with both hooks and both CTAs
     expect(calculate({ ...input, voVariations: 3 }).totals.recipes).toBe(2 + 3 * 2 * 2)
     expect(calculate({ ...input, voVariations: 99 }).totals.recipes).toBe(2 + 6 * 2 * 2)

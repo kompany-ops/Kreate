@@ -10,7 +10,7 @@ const props = defineProps<{
   unfilled: { code: string, slots: string[] }[]
   /** static ads, for a shoot with static formats (estimated: planned stills taken as filmed) */
   statics?: { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null
-  /** text videos, for a shoot with text formats and text (the most it can make: up to its b-roll variations per text and format) */
+  /** text videos, for a shoot with text formats and text (the most it can make: one per text and format) */
   text?: { recipes: number, perChannel: { name: string, recipes: number }[], batch: number } | null
 }>()
 

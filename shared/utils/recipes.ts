@@ -17,7 +17,8 @@
 // product shots only when the beat's own clips run short. Fresh clips first; a clip can come back
 // later in the video, but never straight after itself. A VO
 // CTA plays over b-roll too: product shots first. The stitcher trims. Each version + hook + CTA
-// gets up to `broll_variations` different b-roll selections, each its own recipe.
+// gets one b-roll selection (b-roll variations are gone, Joe 2026-12-16: they added little variety
+// and had people filming one clip several times; a manifest's `broll_variations` is ignored).
 // B-roll filed for a product feature (b-roll/<beat>/<feature>/) only goes under VOs about that
 // feature; generic b-roll goes under any VO. A VO linked to hooks and/or CTAs only goes with those
 // (by code); the link is one-way, so they still go with other VOs.
@@ -329,8 +330,8 @@ const CTA_BEAT = 'cta'
 /** Every valid recipe in a manifest (see the rules above). */
 export function buildRecipes(manifest: Manifest): Recipe[] {
   const shoot = manifest.plan.shoot.code
-  // older manifests have none of these: one b-roll selection, no mixing, first wordings only
-  const brollVariations = Math.max(1, Number(manifest.plan.shoot.broll_variations) || 1)
+  // one b-roll selection (b-roll variations are gone); older manifests have none of these: no mixing, first wordings only
+  const brollVariations = 1
   const voVariations = Math.max(0, Number(manifest.plan.shoot.vo_variations) || 0)
   const wordingVariations = Math.max(0, Number(manifest.plan.shoot.wording_variations) || 0)
   const takes = manifest.clips.filter((clip): clip is TakeClip => clip.kind !== 'broll')

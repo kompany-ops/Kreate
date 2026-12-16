@@ -125,7 +125,6 @@ const form = reactive({
   shoot_date: '',
   submission_pct: 5,
   runway_target: 60,
-  broll_variations: 1,
   vo_variations: 1,
   wording_variations: 1,
   kit: 'custom',
@@ -138,7 +137,6 @@ watch(shoot, (value) => {
     shoot_date: value.shoot_date ?? '',
     submission_pct: Math.round(Number(value.submission_rate) * 1000) / 10,
     runway_target: value.runway_target,
-    broll_variations: value.broll_variations,
     vo_variations: value.vo_variations,
     wording_variations: value.wording_variations,
     kit: value.kit,
@@ -192,7 +190,6 @@ const saveSetup = () => patchShoot({
   shoot_date: form.shoot_date || null,
   submission_rate: Math.min(100, Math.max(0, Number(form.submission_pct) || 0)) / 100,
   runway_target: Math.max(1, Math.round(Number(form.runway_target) || 1)),
-  broll_variations: Math.min(10, Math.max(1, Math.round(Number(form.broll_variations) || 1))),
   vo_variations: Math.min(50, Math.max(0, Math.round(Number(form.vo_variations) || 0))),
   wording_variations: Math.min(50, Math.max(0, Math.round(Number(form.wording_variations) || 0))),
   kit: form.kit,
@@ -1146,9 +1143,6 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
                     <span class="text-xs text-muted">/ month</span>
                   </template>
                 </UInput>
-              </UFormField>
-              <UFormField label="B-roll variations" help="Different b-roll selections per hook + VO + CTA, each its own recipe (used in later batches). Also the clips each channel films of every b-roll shot.">
-                <UInput v-model.number="form.broll_variations" type="number" min="1" max="10" class="w-full" :disabled="!isDraft" @change="saveSetup" />
               </UFormField>
               <UFormField label="Cast mixes" help="On a channel where a VO is cast on several people, how many mixes of their beats to make, alongside each person's own. 0 = no mixing.">
                 <UInput v-model.number="form.vo_variations" type="number" min="0" max="50" class="w-full" :disabled="!isDraft" @change="saveSetup" />

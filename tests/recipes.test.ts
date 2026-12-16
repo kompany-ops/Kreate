@@ -283,15 +283,11 @@ describe('variations', () => {
     return m
   }
 
-  it('gives each hook + VO + CTA up to broll_variations different b-roll selections, keeping the first one\u2019s id', () => {
+  it('gives each hook + VO + CTA one b-roll selection, whatever an older manifest\u2019s broll_variations says', () => {
     const clips = [take('hook', 'H01', 'joe', 'nix'), ...vo('V01', 'joe', 'nix', [['problem', 3]]), take('cta', 'C01', 'joe', 'nix'), ...nixBroll]
     const [single] = buildRecipes(manifest(clips))
-    const recipes = buildRecipes(withVariations(clips, 2))
-    expect(recipes).toHaveLength(2)
-    expect(recipes.map(recipe => recipe.id)).toContain(single!.id)
-    expect(recipes[0]!.vo.beats[0]!.broll).not.toEqual(recipes[1]!.vo.beats[0]!.broll)
-    // both can go in one batch: the batch fills to its size
-    expect(chooseBatch(recipes, { size: 2 })).toHaveLength(2)
+    const recipes = buildRecipes(withVariations(clips, 3))
+    expect(recipes.map(recipe => recipe.id)).toEqual([single!.id])
   })
 
   it('stops at as many different selections as the b-roll allows', () => {

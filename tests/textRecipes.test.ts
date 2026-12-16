@@ -23,7 +23,7 @@ function manifest(overrides: Partial<Manifest> = {}): Manifest {
     schema_version: 19,
     version: 1,
     generated_at: '2026-12-04T00:00:00Z',
-    plan: { shoot: { code: 'S020', broll_variations: 2 }, channels: [{ slug: 'mak' }, { slug: 'jo' }], text } as unknown as Manifest['plan'],
+    plan: { shoot: { code: 'S020', broll_variations: 3 }, channels: [{ slug: 'mak' }, { slug: 'jo' }], text } as unknown as Manifest['plan'],
     clips: [
       clip('mak', textSection('TF01', 1), 'mak/b-roll/_text/TF01/1/a.mp4'),
       clip('mak', textSection('TF01', 1), 'mak/b-roll/_text/TF01/1/b.mp4'),
@@ -42,8 +42,9 @@ describe('buildTextRecipes', () => {
   it('makes each text over each format on each channel, with that channel\'s footage and lines', () => {
     const { recipes, missing } = buildTextRecipes(manifest())
     const mak = recipes.filter(recipe => recipe.channel === 'mak')
-    // T01 and H01 over TF01 (two clips: two versions) and TF02 (one clip: one version)
-    expect(mak.map(recipe => `${recipe.text.code}/${recipe.format.code}`)).toEqual(['T01/TF01', 'T01/TF01', 'T01/TF02', 'H01/TF01', 'H01/TF01', 'H01/TF02'])
+    // T01 and H01 over TF01 and TF02, one version each (b-roll variations are gone: an older
+    // manifest's broll_variations is ignored)
+    expect(mak.map(recipe => `${recipe.text.code}/${recipe.format.code}`)).toEqual(['T01/TF01', 'T01/TF02', 'H01/TF01', 'H01/TF02'])
     const first = mak[0]!
     expect(first).toMatchObject({ kind: 'text', channel: 'mak', title: 'T01 over TF01', text: { code: 'T01', lines: [{ text: 'Stop scrolling', role: 'hook' }, { text: 'Try this' }] } })
     expect(first.shots).toEqual([
@@ -51,8 +52,6 @@ describe('buildTextRecipes', () => {
       { path: 'raw/mak/b-roll/_text/TF01/2/p.jpg', kind: 'still', seconds: 2 }
     ])
     expect(first.id).toMatch(/^S020_mak_T01_TF01_[0-9a-f]{8}$/)
-    // versions use different clips
-    expect(new Set(mak.filter(recipe => recipe.text.code === 'T01' && recipe.format.code === 'TF01').map(recipe => recipe.shots[0]!.path)).size).toBe(2)
     // jo has no still for TF01 shot 2, and no TF02 clip: none made there, and it says why
     expect(recipes.filter(recipe => recipe.channel === 'jo')).toEqual([])
     expect(missing).toEqual(expect.arrayContaining(['TF01 on jo: shot 2 has no photo', 'TF02 on jo: shot 1 has no clip']))
@@ -60,7 +59,7 @@ describe('buildTextRecipes', () => {
   it('rotates through a format\'s songs, skipping ones shorter than the video', () => {
     const { recipes } = buildTextRecipes(manifest())
     const tf01 = recipes.filter(recipe => recipe.format.code === 'TF01').map(recipe => recipe.track)
-    expect(tf01).toEqual(['calm', 'upbeat', 'calm', 'upbeat'])
+    expect(tf01).toEqual(['calm', 'upbeat'])
     expect(recipes.filter(recipe => recipe.format.code === 'TF02').every(recipe => recipe.track === 'long')).toBe(true)
   })
   it('never uses the same file twice in a video', () => {
@@ -99,7 +98,7 @@ describe('buildTextRecipes', () => {
   it('needs a song half a second longer than the video', () => {
     // T01 runs 3.2 s: 3.5 s is too short, 3.8 s will do
     const { recipes, missing } = buildTextRecipes(manifest({ text_tracks: { TF01: [song('calm', 3.5), song('upbeat', 3.8)], TF02: [song('short', 3.6)] } }))
-    expect(recipes.filter(recipe => recipe.format.code === 'TF01' && recipe.text.code === 'T01').map(recipe => recipe.track)).toEqual(['upbeat', 'upbeat'])
+    expect(recipes.filter(recipe => recipe.format.code === 'TF01' && recipe.text.code === 'T01').map(recipe => recipe.track)).toEqual(['upbeat'])
     expect(missing).toContain('TF02: no song as long as T01 (about 4s)')
   })
   it('makes clips without a still cover the video, swapping a short one for a longer one', () => {
@@ -138,7 +137,7 @@ describe('text batches', () => {
     const pick = pickTextBatch(recipes, { size: 10, records, exclude: new Set([recipes[0]!.id]) })
     expect(pick.recipes.some(recipe => recipe.text.code === 'H01')).toBe(false)
     expect(pick.recipes.some(recipe => recipe.id === recipes[0]!.id)).toBe(false)
-    expect(pick.dropped).toBe(3)
+    expect(pick.dropped).toBe(2)
   })
   it('codes text batches TB01, TB02… and lists them for people', () => {
     expect(nextTextBatchCode([])).toBe('TB01')
@@ -193,14 +192,14 @@ describe('textStillAssets', () => {
 describe('estimateTextVideos', () => {
   const text = (id: string, channel: string | null) => ({ id, code: id, source: 'text' as const, template_id: id, lines: [{ text: 'Hi' }], cast_channel_id: channel })
   const format = (code: string, songs: number) => ({ id: code, code, name: code, description: null, shots: [], tracks: Array.from({ length: songs }, (_, i) => ({ id: `${i}`, title: `${i}`, path: '', duration: 30 })) })
-  it('counts each text for a channel over each format with songs, in up to the b-roll variations', () => {
+  it('counts each text for a channel over each format with songs, one version each', () => {
     const estimate = estimateTextVideos({
-      shoot: { broll_variations: 2, submission_rate: 0.1 },
+      shoot: { submission_rate: 0.1 },
       channels: [{ id: 'c1', name: 'Mak' }, { id: 'c2', name: 'Jo' }],
       text: { formats: [format('TF01', 2), format('TF02', 1), format('TF03', 0)], texts: [text('T01', null), text('H01', 'c1')] }
     })
-    // Mak: 2 texts × 2 formats with songs × 2 = 8; Jo: 1 × 2 × 2 = 4
-    expect(estimate).toEqual({ recipes: 12, perChannel: [{ name: 'Mak', recipes: 8 }, { name: 'Jo', recipes: 4 }], batch: 1 })
+    // Mak: 2 texts × 2 formats with songs = 4; Jo: 1 × 2 = 2
+    expect(estimate).toEqual({ recipes: 6, perChannel: [{ name: 'Mak', recipes: 4 }, { name: 'Jo', recipes: 2 }], batch: 1 })
   })
   it('is left out without both text and formats', () => {
     expect(estimateTextVideos({ shoot: {}, channels: [], text: { formats: [format('TF01', 1)], texts: [] } })).toBeNull()
@@ -212,13 +211,13 @@ describe('text in its format (2026-12-09)', () => {
     const owned: PlanText = { ...text, texts: [{ ...text.texts[0]!, format: 'TF02' }, text.texts[1]!] }
     const mak = buildTextRecipes(manifest({ plan: { shoot: { code: 'S020', broll_variations: 2 }, channels: [{ slug: 'mak' }, { slug: 'jo' }], text: owned } as unknown as Manifest['plan'] })).recipes
       .filter(recipe => recipe.channel === 'mak')
-    expect(mak.map(recipe => `${recipe.text.code}/${recipe.format.code}`)).toEqual(['T01/TF02', 'H01/TF01', 'H01/TF01', 'H01/TF02'])
+    expect(mak.map(recipe => `${recipe.text.code}/${recipe.format.code}`)).toEqual(['T01/TF02', 'H01/TF01', 'H01/TF02'])
   })
   it('counts only each format\'s own text in the estimate', () => {
     const format = (code: string) => ({ id: code, code, name: code, description: null, shots: [], tracks: [{ id: 'm', title: 'm', path: '', duration: 30 }], all_tracks: [] })
     const own = (id: string, formatId: string) => ({ id, code: id, source: 'text' as const, template_id: id, format_id: formatId, lines: [{ text: 'Hi' }], cast_channel_id: null })
     const estimate = estimateTextVideos({
-      shoot: { broll_variations: 1, submission_rate: 0.1 },
+      shoot: { submission_rate: 0.1 },
       channels: [{ id: 'c1', name: 'Mak' }],
       text: { formats: [format('TF01'), format('TF02')], texts: [own('T01', 'TF01'), own('T02', 'TF01'), own('T03', 'TF02')] }
     })
