@@ -12,7 +12,7 @@ import type { BundleText, TextLine } from './textVideos'
 import { textsFor } from './textVideos'
 import type { ElementRecord } from './batchLoop'
 import { elementState } from './batchLoop'
-import { batchSize, hash } from './recipes'
+import { batchSize, footageKey, hash } from './recipes'
 
 export interface TextRecipeShot {
   /** a clip: relative to edited/ (a library clip: absolute). A still: relative to the shoot folder (raw/…) */
@@ -152,12 +152,13 @@ export function buildTextRecipes(manifest: Pick<Manifest, 'schema_version' | 'pl
           const inVideo = new Set<string>()
           const shots: TextRecipeShot[] = []
           for (const shot of format.shots) {
-            const options = footage(format.code, shot.position, shot.kind).filter(path => !inVideo.has(path))
+            // one piece of footage once a video, however many files it's in (footageKey)
+            const options = footage(format.code, shot.position, shot.kind).filter(path => !inVideo.has(footageKey(path)))
             if (!options.length) break
             // least used first; a stable hash spreads ties across texts and versions
             options.sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0) || hash(`${text.code}|${version}|${a}`) - hash(`${text.code}|${version}|${b}`))
             const path = options[0]!
-            inVideo.add(path)
+            inVideo.add(footageKey(path))
             shots.push({ path, kind: shot.kind, ...(shot.seconds ? { seconds: shot.seconds } : {}) })
           }
           if (shots.length < format.shots.length) {

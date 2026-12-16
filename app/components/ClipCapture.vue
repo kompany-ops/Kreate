@@ -51,7 +51,7 @@ const props = withDefaults(defineProps<{
 // `removed` when it loses it.
 const emit = defineEmits<{ saved: [target: string], removed: [], reuse: [target: string], library: [] }>()
 
-const { clipFor, elsewhere, save, remove, duplicateOf, brollSpots, assignBroll, unassignBroll } = useClipUpload()
+const { clipFor, elsewhere, save, remove, duplicateOf, sameFootage, brollSpots, assignBroll, unassignBroll } = useClipUpload()
 const broll = computed(() => isBrollTarget(props.target))
 /** the spots a clip fills on shots filmed together with this one (this one's included) */
 const togetherSpots = computed(() => props.together ? brollSpots(props.target).filter(spot => props.together!.includes(spot.split(':')[1] ?? '')) : [props.target])
@@ -131,7 +131,23 @@ async function send(file: File) {
   // every shot it fits); for a take it's usually a mix-up
   if (props.spotInfo) {
     const spots = [props.target, ...(props.also ?? []).map(spot => spot.target)]
-    const duplicate = duplicateOf(props.shoot, file, spots, props.spotInfo)
+    // b-roll and stills: the same footage, by its camera name or content (a renamed or re-exported
+    // copy too); takes: the same file by name and size
+    const footage = broll.value || props.target.startsWith('still:')
+    checking.value = footage
+    const same = footage ? await sameFootage(props.shoot, file, spots, props.spotInfo).catch(() => null).finally(() => (checking.value = false)) : null
+    // never twice in one shot: each clip of a shot is different footage (a video would repeat it)
+    if (same?.sameShot) {
+      toast.add({
+        title: 'Already added for this shot',
+        description: `That's the same footage as ${same.label}${same.by ? ` (added on ${same.by}'s phone)` : ''}. Each clip of a shot needs different footage: film another take, or leave the slot empty.`,
+        color: 'warning',
+        icon: 'i-lucide-copy-x',
+        duration: 10000
+      })
+      return
+    }
+    const duplicate = footage ? same : duplicateOf(props.shoot, file, spots, props.spotInfo)
     if (duplicate && broll.value && isBrollTarget(duplicate.target)) {
       if (!(await confirmDialog({
         title: 'Already added for another shot',

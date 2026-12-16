@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrollClip, Manifest, TakeClip } from '../shared/utils/manifest'
 import type { Recipe } from '../shared/utils/recipes'
 import { elementId, elementRecords, elementState, pickBatch, recipeElements } from '../shared/utils/batchLoop'
-import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, SPEAKER_STRETCH_SECONDS, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
+import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, SPEAKER_STRETCH_SECONDS, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, footageKey, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
 
 /** every block and text Klip could make for a take, so any treatment has what it needs */
 const everything = (file: string) => ({
@@ -128,6 +128,34 @@ describe('buildRecipes', () => {
     expect(product!.speaker_from).toBe(0)
     const all = recipeBroll(recipe!)
     expect(new Set(all).size).toBe(all.length)
+  })
+
+  it('never plays one piece of footage twice in a video, whatever its files are called (S009)', () => {
+    // the same video added to three clip slots, kept by Dropbox as IMG_5067, IMG_5067 (1), IMG_5067 (2),
+    // and in another beat's folder too: one piece of footage, played once; the speaker takes over after
+    const m = manifest([
+      take('hook', 'H01', 'jess', 'arlo'),
+      ...vo('V05', 'jess', 'arlo', [['product', 9], ['result', 4]]),
+      take('cta', 'C03', 'jess', 'arlo'),
+      clip('arlo', 'product', 'IMG_5067', 2.267), clip('arlo', 'product', 'IMG_5067 (1)', 2.1), clip('arlo', 'product', 'IMG_5067 (2)', 2.267),
+      clip('arlo', 'product', 'IMG_5070', 3.567), clip('arlo', 'result', 'IMG_5070 (1)', 3.567), clip('arlo', 'result', 'IMG_5168', 1.417)
+    ])
+    m.schema_version = 18
+    const [recipe] = buildRecipes(m)
+    const all = recipeBroll(recipe!)
+    expect(new Set(all.map(footageKey)).size).toBe(all.length)
+    expect(all.filter(file => footageKey(file) === 'img_5067')).toHaveLength(1)
+    // product had 5.8s of different footage for 9s: the speaker shows for the rest
+    expect(recipe!.vo.beats[0]!.speaker_from).not.toBeNull()
+  })
+
+  it('knows footage by its camera name, not its file name', () => {
+    expect(footageKey('arlo/b-roll/product/IMG_5067 (3).mp4')).toBe('img_5067')
+    expect(footageKey('_b-roll/edited/arlo/S008_IMG_5067.mp4')).toBe('img_5067')
+    expect(footageKey('_b-roll/edited/arlo/S008_result_IMG_1446.mp4')).toBe('img_1446')
+    expect(footageKey('_b-roll/raw/any/UP251207_PXL_20251207_101500.mov')).toBe('pxl_20251207_101500')
+    expect(footageKey('nix/b-roll/problem/scratching.mp4')).toBe('scratching')
+    expect(footageKey('nix/b-roll/problem/IMG_1.mp4')).not.toBe(footageKey('nix/b-roll/problem/IMG_12.mp4'))
   })
 
   it('shows the speaker throughout a beat its clips cover less than half of, and holds the last frame over a tiny gap', () => {

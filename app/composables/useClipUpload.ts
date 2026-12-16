@@ -659,6 +659,47 @@ export const useClipUpload = () => {
     return null
   }
 
+  /**
+   * The same footage already on this shoot as b-roll or a still, on any phone (Joe, 2026-12-16,
+   * after S009 had one video in several clip slots of a shot, so a video repeated it). A file is the
+   * same footage when it has the camera's name of another (footageKey: Dropbox's " (1)" doesn't count)
+   * and about its size (iOS re-exports a video a few bytes apart), or, by another name, exactly its
+   * size and the same content (Dropbox's content hash: the file is only read when a size matches).
+   * `sameShot`: it's on the shot (and channel) this is for, which needs different footage in each slot.
+   */
+  async function sameFootage(
+    shoot: string,
+    file: File,
+    spots: string[],
+    spotInfo: (target: string) => ClipSpotInfo | null
+  ): Promise<{ label: string, by: string | null, target: string, sameShot: boolean } | null> {
+    const shootId = shootIds.get(shoot)
+    const here = spotInfo(spots[0]!)
+    const footage = (target: string) => isBrollTarget(target) || target.startsWith('still:')
+    const candidates: { target: string, name: string, size: number | null, by: string | null, file: Blob | null, path: string | null }[] = [
+      ...[...clips.entries()].filter(([target, clip]) => clip.shoot === shoot && footage(target))
+        .map(([target, clip]) => ({ target, name: clip.name, size: clip.size, by: null, file: clip.file ?? null, path: clip.path })),
+      ...[...shared.entries()].filter(([target, clip]) => clip.shootId === shootId && footage(target) && !clips.has(target))
+        .map(([target, clip]) => ({ target, name: clip.fileName, size: clip.size, by: clip.by, file: null, path: clip.state === 'uploaded' ? clip.path : null }))
+    ].filter(other => !spots.includes(other.target))
+    const near = (a: number | null) => a !== null && Math.abs(a - file.size) <= Math.max(a, file.size) * 0.02
+    let mineHash: string | null = null
+    const hashOf = async (other: typeof candidates[number]) =>
+      other.file ? dropboxContentHash(other.file) : other.path ? dropboxContentHashAt(other.path) : null
+    for (const other of candidates) {
+      let same = footageKey(other.name) === footageKey(file.name) && (other.size === null || near(other.size))
+      if (!same && other.size === file.size) {
+        mineHash ??= await dropboxContentHash(file)
+        same = (await hashOf(other).catch(() => null)) === mineHash
+      }
+      if (!same) continue
+      const info = spotInfo(other.target)
+      const sameShot = !!info && !!here && info.shot === here.shot && (info.brollChannel ?? null) === (here.brollChannel ?? null)
+      return { label: info?.label ?? 'another shot', by: other.by, target: other.target, sameShot }
+    }
+    return null
+  }
+
   /** Each phone's clips for a shoot (by whoever added them), for the upload progress. */
   function phones(shootId: string) {
     const byPhone = new Map<string, { name: string, total: number, uploaded: number }>()
@@ -692,6 +733,7 @@ export const useClipUpload = () => {
     /** whether a target has footage on any phone (this one included) */
     taken: (target: string) => clips.has(target) || shared.has(target),
     duplicateOf,
+    sameFootage,
     brollSpots,
     assignBroll,
     brollClips,

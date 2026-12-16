@@ -243,6 +243,20 @@ export async function dropboxRoot(): Promise<string> {
   return (await getAccess()).root
 }
 
+/** A file's Dropbox content hash, by its full path (null when it isn't there). Nothing is downloaded. */
+export async function dropboxContentHashAt(path: string): Promise<string | null> {
+  try {
+    const metadata = await withRetries(token => $fetch<{ content_hash?: string }>('https://api.dropboxapi.com/2/files/get_metadata', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: { path }
+    }))
+    return metadata.content_hash ?? null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Copy a file to another spot (both relative to the root), inside Dropbox: nothing is downloaded.
  * When something's already there (an earlier run) it's kept. Gives the path in Dropbox's case and

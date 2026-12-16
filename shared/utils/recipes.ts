@@ -194,9 +194,24 @@ export function hash(text: string): number {
 }
 const shortHash = (text: string) => hash(text).toString(16).padStart(8, '0')
 
-/** The b-roll one video has played so far: a clip is never played twice in a video. */
+/** The b-roll one video has played so far, by footage (footageKey): it's never played twice in a video. */
 export interface BrollState {
   uses: Map<string, number>
+}
+
+/**
+ * The footage a b-roll file is, whatever it's called (Joe, 2026-12-16, after S009 played one clip
+ * several times: the same video was added to several clip slots, and Dropbox kept each upload as
+ * "IMG_5067 (1)", "IMG_5067 (2)"…, a few bytes apart as iOS re-exports it). The camera's name for it,
+ * without Dropbox's " (n)", a library clip's shoot or upload prefix (S008_, UP251207_, OLD251211_) or
+ * a beat-folder prefix, lowercased: two files with one key are one piece of footage.
+ */
+export function footageKey(file: string): string {
+  let stem = (file.split('/').pop() ?? file).replace(/\.[^.]+$/, '').replace(/ \(\d+\)$/, '')
+  stem = stem.replace(/^(?:S\d{3,}|UP\d{6}|OLD\d{6})_/i, '')
+  // a camera's own name (IMG_5067, PXL_20251207_…, VID_…) wherever it sits in the stem
+  const camera = stem.match(/(?:IMG|VID|MVI|DSC|PXL|GOPR|DJI)_?[0-9][0-9_]*/i)
+  return (camera ? camera[0] : stem).replace(/_+$/, '').toLowerCase()
 }
 
 /** a shortfall shorter than this is covered by the last clip holding its last frame, not a cut to the speaker */
@@ -229,9 +244,14 @@ export interface BrollCover {
  */
 function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = [], speaker = true, stretch = false): BrollCover {
   const order = (clips: BrollClip[]) => [...clips].sort((a, b) => hash(`${seed}|${a.file}`) - hash(`${seed}|${b.file}`))
-  const files = new Set<string>()
-  const pool = [...order(own), ...order(extra), ...order(rest)]
-    .filter(clip => (clip.duration ?? 0) > 0 && !state.uses.has(clip.file) && !files.has(clip.file) && !!files.add(clip.file))
+  // one piece of footage once, however many files it's in (footageKey)
+  const seen = new Set<string>()
+  const pool = [...order(own), ...order(extra), ...order(rest)].filter((clip) => {
+    const key = footageKey(clip.file)
+    if ((clip.duration ?? 0) <= 0 || state.uses.has(key) || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   const picks: BrollClip[] = []
   let covered = 0
   for (const clip of pool) {
@@ -246,10 +266,10 @@ function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: Bro
   if (speaker && stretch && covered < duration) {
     while (picks.length && duration - covered < SPEAKER_STRETCH_SECONDS) covered -= picks.pop()!.duration!
     if (covered < BROLL_MIN_SECONDS) return { files: [], speakerFrom: 0 }
-    for (const clip of picks) state.uses.set(clip.file, 1)
+    for (const clip of picks) state.uses.set(footageKey(clip.file), 1)
     return { files: picks.map(clip => clip.file), speakerFrom: Math.round(covered * 1000) / 1000 }
   }
-  for (const clip of picks) state.uses.set(clip.file, 1)
+  for (const clip of picks) state.uses.set(footageKey(clip.file), 1)
   // before manifest 18 a shortfall under SPEAKER_MIN_SECONDS held the last clip's last frame
   const short = speaker ? duration - covered : 0
   return { files: picks.map(clip => clip.file), speakerFrom: short >= SPEAKER_MIN_SECONDS ? Math.round(covered * 1000) / 1000 : null }
