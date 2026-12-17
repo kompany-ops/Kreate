@@ -654,6 +654,23 @@ describe('batches', () => {
     }
   })
 
+  it('weights the VO above everything after treatments: every VO in before any comes back (S012)', () => {
+    // one person on one channel, 5 hooks, 4 VOs and a CTA, with b-roll for every beat: 20 recipes
+    const many = buildRecipes(manifest([
+      ...['H01', 'H02', 'H03', 'H04', 'H05'].map(code => take('hook', code, 'mak', 'whiskey')),
+      ...['V01', 'V02', 'V03', 'V04'].flatMap(code => vo(code, 'mak', 'whiskey', [['problem', 2]])),
+      take('cta', 'C01', 'mak', 'whiskey'),
+      ...['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].map(name => clip('whiskey', 'problem', name, 2))
+    ]))
+    expect(many).toHaveLength(20)
+    const batch = chooseBatch(many, { size: 10 })
+    const vos = batch.map(recipe => recipe.vo.code)
+    // the first four are four different VOs, and over ten no VO is in more than once more than another
+    expect(new Set(vos.slice(0, 4)).size).toBe(4)
+    const counts = ['V01', 'V02', 'V03', 'V04'].map(code => vos.filter(entry => entry === code).length)
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1)
+  })
+
   it('never batches a recipe twice', () => {
     const first = chooseBatch(recipes, { size: 2 })
     const exclude = new Set(first.map(recipe => recipe.id))

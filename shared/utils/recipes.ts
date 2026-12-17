@@ -748,6 +748,9 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     // counts as one), so every batch has an even mix of them (Joe, 2026-12-01)
     count(channelTreatment(recipe)),
     options.prefer?.(recipe) ?? 0,
+    // then the VO, weighted above everything else (Joe, 2026-12-17, after S012's B01 had one VO six
+    // times and another none): no VO comes back until every VO has had its turn
+    count(`vo:${recipe.vo.item_id}`),
     count(`pair:${pairKey(recipe)}`),
     closest.get(recipe.id) ?? 0,
     brollReuse(recipe),
@@ -756,7 +759,7 @@ export function chooseBatch(recipes: Recipe[], options: BatchOptions): Recipe[] 
     count(`format:${recipe.vo.format}`),
     count(`hook_type:${recipe.hook.hook_type}`),
     options.favour?.(recipe) ?? 0,
-    count(`hook:${recipe.hook.item_id}`) + count(`vo:${recipe.vo.item_id}`),
+    count(`hook:${recipe.hook.item_id}`),
     count(`cta:${recipe.cta.item_id}`),
     [...parts.get(recipe.id)!.broll].reduce((sum, file) => sum + count(`broll:${file}`), 0),
     hash(recipe.id)
