@@ -65,6 +65,9 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
   const byFile = new Map<string, BrollClip[]>()
   for (const clip of manifest.clips) {
     if (clip.kind !== 'broll') continue
+    // a library clip the shoot used is in the manifest by its full Dropbox path: it's in a library
+    // already (copying it from the shoot's folder failed, S012, 2026-12-17)
+    if (clip.file.startsWith('/')) continue
     byFile.set(clip.file, [...(byFile.get(clip.file) ?? []), clip])
   }
   // two files with one name on a channel (in different beat folders) would land on one library

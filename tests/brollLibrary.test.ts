@@ -45,6 +45,15 @@ describe('libraryEntries', () => {
     expect(loose).toMatchObject({ product_id: 'p1', product_visible: true, source_shot_id: null })
   })
 
+  it('leaves out library clips the shoot used: they are in a library already (S012)', () => {
+    const manifest = { clips: [
+      clip('IMG_1', 'hood'),
+      { ...clip('IMG_9', 'coffee'), file: '/UGC/_b-roll/edited/wellbymak/PILOTS/Tick Mitt/IMG_9.mp4', raw_file: '/UGC/_b-roll/raw/wellbymak/PILOTS/Tick Mitt/IMG_9.mov' }
+    ] } as unknown as Pick<Manifest, 'clips'>
+    expect(libraryEntries(shoot, manifest, 'popflex/cloud-hoodie/shoots/S008').map(entry => entry.from.edited))
+      .toEqual(['popflex/cloud-hoodie/shoots/S008/edited/wellbymak/b-roll/why/IMG_1.mp4'])
+  })
+
   it('brings earlier shoots into the general library', () => {
     const manifest = { clips: [
       clip('IMG_1', 'hood'),
