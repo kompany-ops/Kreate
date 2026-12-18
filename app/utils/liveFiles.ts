@@ -7,7 +7,8 @@ import type { Manifest } from '#shared/utils/manifest'
  */
 export async function writeRecipesFile(base: string, shootCode: string, manifest: Manifest, recipes = buildRecipes(manifest), textRecipes = buildTextRecipes(manifest).recipes) {
   await dropboxUploader.writeText(`${base}/recipes.json`, JSON.stringify({
-    schema_version: RECIPES_SCHEMA_VERSION,
+    // 8 only with beat sections (contract §7c): older Klips refuse a newer file
+    schema_version: recipesFileVersion(recipes),
     shoot: shootCode,
     manifest_version: manifest.version,
     generated_at: manifest.generated_at,

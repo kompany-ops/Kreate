@@ -33,7 +33,13 @@ const context = computed(() => groupSlotContext(props.bundle, props.group.items.
 const beats = computed(() => {
   if (primary.value.kind !== 'body') return []
   const versions = props.group.items.map(item => parseBeats(item.script_snapshot))
-  return versions[0]!.map((beat, index) => ({ beat: beat.beat, script: mergeVariants(versions.map(version => version[index]?.script ?? '')) }))
+  // the first beat's text merged across channels, and each further section's the same way; the
+  // rest (other wordings) as the first channel has it, so editing the lines keeps it
+  return versions[0]!.map((beat, index): Beat => ({
+    ...beat,
+    script: mergeVariants(versions.map(version => version[index]?.script ?? '')),
+    ...(beat.parts?.length ? { parts: beat.parts.map((part, at) => ({ ...part, script: mergeVariants(versions.map(version => version[index]?.parts?.[at]?.script ?? '')) })) } : {})
+  }))
 })
 const text = computed(() => mergeVariants(props.group.items.map(item => typeof item.script_snapshot === 'string' ? item.script_snapshot : '')))
 /** a hook or CTA's other wordings, for everyone (wording 2, 3…) */
@@ -43,12 +49,15 @@ const MAX_WORDINGS = MAX_ALTERNATES + 1
 const wordingLines = computed(() => {
   if (primary.value.kind !== 'body') return []
   const versions = props.group.items.map(item => parseBeats(item.script_snapshot))
-  return versions[0]!.flatMap((beat, index) => beatWordings(beat).map(wording => ({
-    key: takeKey(beat.beat, wording.option),
-    label: takeLabel(takeKey(beat.beat, wording.option)),
+  return versions[0]!.flatMap((beat, index) => beatSections(beat).flatMap(section => beatWordings(section).map(wording => ({
+    key: takeKey(beat.beat, wording.option, section.part),
+    label: takeLabel(takeKey(beat.beat, wording.option, section.part)),
     hook_type: wording.hook_type,
-    script: mergeVariants(versions.map(version => beatWordings(version[index] ?? { beat: beat.beat, script: '' })[wording.option - 1]?.script ?? ''))
-  })))
+    script: mergeVariants(versions.map((version) => {
+      const same = version[index] ? beatSection(version[index]!, section.part) : undefined
+      return same ? beatWordings(same)[wording.option - 1]?.script ?? '' : ''
+    }))
+  }))))
 })
 
 /** VOs: the codes of the hooks / CTAs it only goes with (null = any) */
@@ -87,19 +96,24 @@ const allAlternates = ref<string[]>([])
 
 function startEditAll(addWording = false) {
   allText.value = text.value
-  allBeats.value = beats.value.map(beat => ({ ...beat }))
+  allBeats.value = beats.value.map(beat => ({ ...beat, ...(beat.parts ? { parts: beat.parts.map(part => ({ ...part })) } : {}) }))
   allAlternates.value = [...alternates.value, ...(addWording ? [''] : [])]
   editingLibrary.value = false
   editingAll.value = true
 }
 
 const canSaveAll = computed(() => primary.value.kind === 'body'
-  ? allBeats.value.every(beat => beat.script.trim())
+  ? allBeats.value.every(beat => beatSections(beat).every(section => section.script.trim()))
   : !!allText.value.trim())
 
 function saveAll() {
   if (primary.value.kind === 'body') {
-    emit('updateGroup', { script_snapshot: allBeats.value.map(beat => ({ beat: beat.beat, script: beat.script.trim() })) })
+    // every section's first wording as edited; other wordings kept as they are
+    emit('updateGroup', { script_snapshot: allBeats.value.map(beat => ({
+      ...beat,
+      script: beat.script.trim(),
+      ...(beat.parts?.length ? { parts: beat.parts.map(part => ({ ...part, script: part.script.trim() })) } : {})
+    })) })
   } else {
     const line = allText.value.trim()
     // wordings are frozen once planned; empty and repeated ones are dropped
@@ -221,9 +235,14 @@ const editItems = computed<DropdownMenuItem[]>(() => [
         <!-- edit for everyone: this shoot's copy only -->
         <div v-else-if="editingAll" class="space-y-2 rounded-lg border border-default p-2.5">
           <template v-if="group.kind === 'body'">
-            <UFormField v-for="beat in allBeats" :key="beat.beat" :label="beat.beat" size="xs">
-              <ScriptEditor v-model="beat.script" />
-            </UFormField>
+            <template v-for="beat in allBeats" :key="beat.beat">
+              <UFormField :label="beat.parts?.length ? `${beat.beat}, part 1` : beat.beat" size="xs">
+                <ScriptEditor v-model="beat.script" />
+              </UFormField>
+              <UFormField v-for="(part, at) in beat.parts ?? []" :key="at" :label="`${beat.beat}, part ${at + 2}`" size="xs">
+                <ScriptEditor v-model="part.script" />
+              </UFormField>
+            </template>
           </template>
           <template v-else>
             <UFormField :label="alternates.length || allAlternates.length ? 'Wording 1' : undefined" size="xs">

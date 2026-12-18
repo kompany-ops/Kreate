@@ -18,15 +18,55 @@ export interface BeatAlternate {
   hook_type?: string | null
 }
 
+/**
+ * A further section of a beat (Joe, 2026-12-17): more to say than one take holds, so the beat goes
+ * on in another take, played straight after. Each section has its own wordings.
+ */
+export interface BeatPart {
+  script: string
+  /** other wordings of this section, each filmed as its own take */
+  alternates?: BeatAlternate[]
+}
+
 export interface Beat {
   beat: string
-  /** the first wording */
+  /** the first wording (of the first section) */
   script: string
   /** a standalone format's hook beat: the first wording's hook type */
   hook_type?: string | null
-  /** other wordings of the beat, each filmed as its own take */
+  /** other wordings of the beat (of its first section), each filmed as its own take */
+  alternates?: BeatAlternate[]
+  /** the beat's further sections, in order (section 2, 3…): each its own take, played after the one before */
+  parts?: BeatPart[]
+}
+
+/** One section of a beat: section 1 is the beat itself, then each of its parts. */
+export interface BeatSection {
+  beat: string
+  /** 1 = the beat itself, then 2, 3… */
+  part: number
+  script: string
+  hook_type?: string | null
   alternates?: BeatAlternate[]
 }
+
+/** A beat's sections, in order: the beat itself, then its parts. */
+export function beatSections(beat: Beat): BeatSection[] {
+  return [
+    { beat: beat.beat, part: 1, script: beat.script, ...(beat.hook_type ? { hook_type: beat.hook_type } : {}), ...(beat.alternates?.length ? { alternates: beat.alternates } : {}) },
+    ...(beat.parts ?? []).map((part, index) => ({ beat: beat.beat, part: index + 2, script: part.script, ...(part.alternates?.length ? { alternates: part.alternates } : {}) }))
+  ]
+}
+
+/** One section of a beat by number (1 = the beat itself); undefined when it has no such section. */
+export const beatSection = (beat: Beat, part = 1): BeatSection | undefined => beatSections(beat)[part - 1]
+
+/** Every section of every beat, in order. */
+export const allSections = (beats: Beat[]): BeatSection[] => beats.flatMap(beatSections)
+
+/** How many versions a VO's wordings make: every section's wordings multiplied together. */
+export const wordingCombinations = (beats: Beat[]): number =>
+  allSections(beats).reduce((product, section) => product * Math.max(1, beatWordings(section).length), 1)
 
 /** One wording of a beat: option 1 is `script`, then each alternate in order. */
 export interface BeatWording {
@@ -35,8 +75,8 @@ export interface BeatWording {
   hook_type: string | null
 }
 
-/** Every wording of a beat, in order (option 1 first). */
-export function beatWordings(beat: Beat): BeatWording[] {
+/** Every wording of a beat (or of one of its sections), in order (option 1 first). */
+export function beatWordings(beat: Pick<Beat, 'script' | 'hook_type' | 'alternates'>): BeatWording[] {
   return [
     { option: 1, script: beat.script, hook_type: beat.hook_type ?? null },
     ...(beat.alternates ?? []).map((alternate, index) => ({ option: index + 2, script: alternate.script, hook_type: alternate.hook_type ?? null }))
@@ -44,13 +84,22 @@ export function beatWordings(beat: Beat): BeatWording[] {
 }
 
 /**
- * A take of a VO: one wording of one beat. Option 1 is just the beat's name (so takes, files and
- * recipe IDs from before alternates don't change); an alternate is `<beat>~<option>`.
+ * A take of a VO: one wording of one section of one beat. The first wording of the first section is
+ * just the beat's name (so takes, files and recipe IDs from before alternates don't change); a later
+ * section adds `#<part>`, an alternate `~<option>`: `problem`, `problem~2`, `problem#2`, `problem#2~2`.
  */
-export const takeKey = (beat: string, option = 1) => option > 1 ? `${beat}~${option}` : beat
-export function parseTakeKey(key: string): { beat: string, option: number } {
-  const match = key.match(/^(.*)~(\d+)$/)
-  return match ? { beat: match[1]!, option: Number(match[2]) } : { beat: key, option: 1 }
+export const takeKey = (beat: string, option = 1, part = 1) => `${beat}${part > 1 ? `#${part}` : ''}${option > 1 ? `~${option}` : ''}`
+export function parseTakeKey(key: string): { beat: string, option: number, part: number } {
+  const match = key.match(/^(.*?)(?:#(\d+))?(?:~(\d+))?$/)!
+  return { beat: match[1]!, option: match[3] ? Number(match[3]) : 1, part: match[2] ? Number(match[2]) : 1 }
+}
+
+/** The wording a VO take records: its beat's section's wording, by take key (undefined: no such take). */
+export function takeWording(beats: Beat[] | null | undefined, key: string): BeatWording | undefined {
+  const take = parseTakeKey(key)
+  const beat = (beats ?? []).find(entry => entry.beat === take.beat)
+  const section = beat ? beatSection(beat, take.part) : undefined
+  return section ? beatWordings(section)[take.option - 1] : undefined
 }
 
 /** Slot names used in a script: lowercased, unique, in order of first appearance. */
@@ -124,12 +173,25 @@ export function renderBeats(beats: Beat[], context: SlotContext = {}): { beats: 
     for (const name of result.unfilled) if (!unfilled.includes(name)) unfilled.push(name)
     return result.text
   }
+  const renderAlternates = (alternates: BeatAlternate[] | undefined) =>
+    alternates?.length ? { alternates: alternates.map(alternate => ({ ...alternate, script: render(alternate.script) })) } : {}
   const rendered = beats.map(beat => ({
     ...beat,
     script: render(beat.script),
-    ...(beat.alternates?.length ? { alternates: beat.alternates.map(alternate => ({ ...alternate, script: render(alternate.script) })) } : {})
+    ...renderAlternates(beat.alternates),
+    ...(beat.parts?.length ? { parts: beat.parts.map(part => ({ ...part, script: render(part.script), ...renderAlternates(part.alternates) })) } : {})
   }))
   return { beats: rendered, unfilled }
+}
+
+function parseAlternates(value: unknown): BeatAlternate[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((alternate): alternate is Record<string, unknown> => !!alternate && typeof alternate === 'object')
+    .map(alternate => ({
+      script: String(alternate.script ?? ''),
+      ...(typeof alternate.hook_type === 'string' && alternate.hook_type ? { hook_type: alternate.hook_type } : {})
+    }))
 }
 
 /** Read a `beats` jsonb value defensively. */
@@ -140,15 +202,17 @@ export function parseBeats(value: unknown): Beat[] {
     .map((entry) => {
       const beat: Beat = { beat: String(entry.beat ?? ''), script: String(entry.script ?? '') }
       if (typeof entry.hook_type === 'string' && entry.hook_type) beat.hook_type = entry.hook_type
-      const alternates = Array.isArray(entry.alternates)
-        ? entry.alternates
-            .filter((alternate): alternate is Record<string, unknown> => !!alternate && typeof alternate === 'object')
-            .map(alternate => ({
-              script: String(alternate.script ?? ''),
-              ...(typeof alternate.hook_type === 'string' && alternate.hook_type ? { hook_type: alternate.hook_type } : {})
-            }))
-        : []
+      const alternates = parseAlternates(entry.alternates)
       if (alternates.length) beat.alternates = alternates
+      const parts = Array.isArray(entry.parts)
+        ? entry.parts
+            .filter((part): part is Record<string, unknown> => !!part && typeof part === 'object')
+            .map((part) => {
+              const partAlternates = parseAlternates(part.alternates)
+              return { script: String(part.script ?? ''), ...(partAlternates.length ? { alternates: partAlternates } : {}) }
+            })
+        : []
+      if (parts.length) beat.parts = parts
       return beat
     })
 }
@@ -165,8 +229,11 @@ export function beatsMatchFormat(formatBeats: string[], beats: Beat[]): boolean 
 
 /** `[problem] … [product] … [result] …` */
 export function joinBeats(beats: Beat[]): string {
-  return beats.map(beat => `[${beat.beat}] ${beat.script}`).join(' ')
+  return beats.map(beat => `[${beat.beat}] ${beatSections(beat).map(section => section.script).join(' ')}`).join(' ')
 }
+
+/** A VO's whole script, first wordings, every section in order: what its length is worked out from. */
+export const firstWordingsScript = (beats: Beat[]): string => allSections(beats).map(section => section.script).join(' ')
 
 /** The channel slots a script uses: a line that uses one is filmed once per channel. */
 export function channelSlotsIn(text: string, channelSlots: readonly string[]): string[] {
@@ -175,7 +242,7 @@ export function channelSlotsIn(text: string, channelSlots: readonly string[]): s
 
 /** The channel slots any wording of a VO uses. */
 export function channelSlotsInBeats(beats: Beat[], channelSlots: readonly string[]): string[] {
-  return [...new Set(beats.flatMap(beat => beatWordings(beat).flatMap(wording => channelSlotsIn(wording.script, channelSlots))))]
+  return [...new Set(allSections(beats).flatMap(section => beatWordings(section).flatMap(wording => channelSlotsIn(wording.script, channelSlots))))]
 }
 
 /** Typical speaking pace: about 150 words a minute. Configurable in Settings → Defaults. */

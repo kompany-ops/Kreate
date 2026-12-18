@@ -29,8 +29,7 @@ const script = computed(() => {
   const { beat: name, option } = parseTakeKey(props.recording.beat)
   // a hook or CTA's other wording, or one wording of a VO beat
   if (!name) return resolved.alternates[option - 2] ?? ''
-  const beat = resolved.beats?.find(entry => entry.beat === name)
-  return beat ? beatWordings(beat)[option - 1]?.script ?? '' : ''
+  return takeWording(resolved.beats, props.recording.beat)?.script ?? ''
 })
 // a voiceover's length is checked against its script, at the speech pace in Settings
 const { settings } = useRefData()

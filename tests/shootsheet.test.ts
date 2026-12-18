@@ -354,6 +354,25 @@ describe('VO takes', () => {
     expect(sheetVo.beats[1]!.file).toMatch(/\/problem\/V01-2$/)
   })
 
+  it('records a beat’s further sections as their own takes, in order, each with its wordings', () => {
+    const b = bundle()
+    const vo = b.items.find(item => item.kind === 'body')!
+    vo.script_snapshot = [
+      { beat: 'problem', script: 'A', parts: [{ script: 'A, more', alternates: [{ script: 'A, more again' }] }] },
+      { beat: 'product', script: 'B' },
+      { beat: 'result', script: 'C' }
+    ]
+    expect(itemBeats(vo)).toEqual(['problem', 'problem#2', 'problem#2~2', 'product', 'result'])
+    expect(takeSpot(b, vo, 'problem#2')).toBe('topdognix/vo/joe/problem/V01-p2')
+    expect(takeSpot(b, vo, 'problem#2~2')).toBe('topdognix/vo/joe/problem/V01-p2-2')
+    expect(takeLabel('problem#2')).toBe('problem, part 2')
+    expect(takeLabel('problem#2~2')).toBe('problem, part 2 (2)')
+    const sheetVo = buildShootsheet(b).items.find(item => item.kind === 'body') as { beats: { beat: string, part?: number, option: number, script: string, file: string }[] }
+    expect(sheetVo.beats.map(beat => `${beat.beat}/${beat.part ?? 1}/${beat.option}/${beat.script}`))
+      .toEqual(['problem/1/1/A', 'problem/2/1/A, more', 'problem/2/2/A, more again', 'product/1/1/B', 'result/1/1/C'])
+    expect(sheetVo.beats[2]!.file).toMatch(/\/problem\/V01-p2-2$/)
+  })
+
   it('shows a standalone format\u2019s hook and CTA beats face to camera, never over b-roll', () => {
     const standalone = { kind: 'standalone', beat_display: { cta: 'broll', hook: 'screen' } }
     expect(beatShow(standalone, 'hook')).toBe('screen')

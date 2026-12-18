@@ -35,14 +35,19 @@ const draftBeats = ref<Beat[]>([])
 
 function startEdit() {
   draftText.value = text.value
-  draftBeats.value = beats.value.map(beat => ({ ...beat }))
+  draftBeats.value = beats.value.map(beat => ({ ...beat, ...(beat.parts ? { parts: beat.parts.map(part => ({ ...part })) } : {}) }))
   editing.value = true
 }
 
 function saveEdit() {
   emit('update', {
     script_override: props.item.kind === 'body'
-      ? draftBeats.value.map(beat => ({ beat: beat.beat, script: beat.script.trim() }))
+      // every section's first wording as edited; other wordings kept as they are
+      ? draftBeats.value.map(beat => ({
+          ...beat,
+          script: beat.script.trim(),
+          ...(beat.parts?.length ? { parts: beat.parts.map(part => ({ ...part, script: part.script.trim() })) } : {})
+        }))
       : draftText.value.trim()
   })
   editing.value = false
@@ -78,10 +83,12 @@ function saveLocation() {
           {{ item.title }}
         </p>
         <template v-if="item.kind === 'body'">
-          <p v-for="beat in beats" :key="beat.beat" class="text-sm text-highlighted">
-            <span class="mr-1 text-xs font-medium text-muted uppercase">{{ beat.beat }}</span>
-            <ScriptPreview :text="beat.script" :context="context" />
-          </p>
+          <template v-for="beat in beats" :key="beat.beat">
+            <p v-for="section in beatSections(beat)" :key="section.part" class="text-sm text-highlighted">
+              <span class="mr-1 text-xs font-medium text-muted uppercase">{{ beat.beat }}{{ section.part > 1 ? ` · ${section.part}` : '' }}</span>
+              <ScriptPreview :text="section.script" :context="context" />
+            </p>
+          </template>
         </template>
         <p v-else class="text-sm text-highlighted">
           <ScriptPreview :text="text" :context="context" />
@@ -97,9 +104,14 @@ function saveLocation() {
 
       <div v-else class="space-y-2">
         <template v-if="item.kind === 'body'">
-          <UFormField v-for="beat in draftBeats" :key="beat.beat" :label="beat.beat" size="xs">
-            <ScriptEditor v-model="beat.script" />
-          </UFormField>
+          <template v-for="beat in draftBeats" :key="beat.beat">
+            <UFormField :label="beat.parts?.length ? `${beat.beat}, part 1` : beat.beat" size="xs">
+              <ScriptEditor v-model="beat.script" />
+            </UFormField>
+            <UFormField v-for="(part, at) in beat.parts ?? []" :key="at" :label="`${beat.beat}, part ${at + 2}`" size="xs">
+              <ScriptEditor v-model="part.script" />
+            </UFormField>
+          </template>
         </template>
         <ScriptEditor v-else v-model="draftText" />
 

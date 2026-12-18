@@ -34,7 +34,7 @@ const slots = computed(() => {
   for (const item of props.bundle.items) {
     if (item.status === 'skipped') continue
     const script = resolveItemScript(props.bundle, item)
-    const line = script.beats ? script.beats.map(beat => beat.script).join(' ') : script.text ?? ''
+    const line = script.beats ? firstWordingsScript(script.beats) : script.text ?? ''
     for (const slot of script.unfilled) {
       const entry = bySlot.get(slot) ?? { codes: new Set<string>(), rank: 9, example: '' }
       entry.codes.add(item.code)

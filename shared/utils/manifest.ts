@@ -14,7 +14,7 @@ import type { BeatShow } from './shootsheet'
 import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, libraryPlan, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot } from './shootsheet'
 import type { Ingredient, KlipIndex, KlipTake, TakeBlocks, TakeRole, TakeText } from './klip'
 import { BLOCKS, ingredientsFor, isDrawable, isTextIngredient, planHash, takeRole, treatmentIngredients } from './klip'
-import { DEFAULT_WORDS_PER_SECOND, beatWordings, estimateSeconds, parseBeats, parseTakeKey, slugify } from './slots'
+import { DEFAULT_WORDS_PER_SECOND, beatSections, beatWordings, estimateSeconds, parseBeats, parseTakeKey, slugify, takeWording } from './slots'
 
 const MEDIA = new Set(['mov', 'mp4', 'm4v', 'hevc', 'webm', 'm4a', 'mp3', 'wav', 'aac', 'caf', 'aif', 'aiff'])
 
@@ -211,6 +211,10 @@ export interface TakeClip extends ClipBase {
   beat: string | null
   /** which wording: of a VO's beat (1 = the first; alternates 2, 3…), or of a hook or CTA (null = the first) */
   option?: number | null
+  /** VOs: which section of its beat (a beat extended with more to say: 2, 3…; absent or null = the first) */
+  part?: number | null
+  /** VOs: how many sections its beat has (absent = 1): a version needs every one */
+  parts?: number
   /**
    * VOs: how the beat is shown: the speaker on camera (face), their voice over b-roll (broll), a
    * voice-note bubble (voice_note), or text on screen (screen: not filmed, so no file; `script` is
@@ -314,7 +318,8 @@ export function buildManifest(
     const parsed = beat ? parseTakeKey(beat) : null
     const take = parsed?.beat ? parsed : null
     const option = parsed?.option ?? 1
-    const wording = take ? beatWordings(script.beats?.find(b => b.beat === take.beat) ?? { beat: take.beat, script: '' }).find(w => w.option === take.option) : null
+    const wording = take ? takeWording(script.beats, beat!) ?? null : null
+    const sections = take ? beatSections(script.beats?.find(b => b.beat === take.beat) ?? { beat: take.beat, script: '' }).length : 1
     // the blocks the shoot needs of this take: captions always, plus its treatments' blocks
     const blocks: TakeBlocks = { captions: indexed.files.captions }
     const text: TakeText = {}
@@ -335,6 +340,8 @@ export function buildManifest(
       code: item.code,
       beat: take?.beat ?? null,
       option: take ? take.option : option > 1 ? option : null,
+      ...(take && take.part > 1 ? { part: take.part } : {}),
+      ...(take && sections > 1 ? { parts: sections } : {}),
       show: take ? beatShow(item.format, take.beat) : null,
       ...(item.kind === 'body' ? { standalone: isStandalone(item) } : {}),
       format: item.format?.code ?? null,
@@ -362,7 +369,8 @@ export function buildManifest(
     for (const beat of parseBeats(item.script_snapshot)) {
       if (beatShow(item.format, beat.beat) !== 'screen') continue
       const resolved = script.beats?.find(b => b.beat === beat.beat) ?? beat
-      for (const wording of beatWordings(resolved)) {
+      const sections = beatSections(resolved)
+      for (const section of sections) for (const wording of beatWordings(section)) {
         clips.push({
           kind: 'vo',
           role: takeRole(item, beat.beat),
@@ -372,6 +380,8 @@ export function buildManifest(
           code: item.code,
           beat: beat.beat,
           option: wording.option,
+          ...(section.part > 1 ? { part: section.part } : {}),
+          ...(sections.length > 1 ? { parts: sections.length } : {}),
           show: 'screen',
           standalone: isStandalone(item),
           format: item.format?.code ?? null,

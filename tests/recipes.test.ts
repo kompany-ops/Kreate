@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { BrollClip, Manifest, TakeClip } from '../shared/utils/manifest'
 import type { Recipe } from '../shared/utils/recipes'
 import { elementId, elementRecords, elementState, pickBatch, recipeElements } from '../shared/utils/batchLoop'
-import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, SPEAKER_STRETCH_SECONDS, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, footageKey, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
+import { FACE_TO_CAMERA_TREATMENT, RECIPES_SCHEMA_VERSION, recipesFileVersion, SPEAKER_STRETCH_SECONDS, recipesForFile, batchCsv, batchOrder, batchSize, beatMixes, brollRepeats, recipeBroll, buildRecipes, byChannel, channelQuotas, chooseBatch, footageKey, nextBatchCode, pickCombos, renderFolder, wordingMixesAvailable } from '../shared/utils/recipes'
 
 /** every block and text Klip could make for a take, so any treatment has what it needs */
 const everything = (file: string) => ({
@@ -60,6 +60,29 @@ describe('buildRecipes', () => {
     expect([...product!.broll].sort()).toEqual(['nix/b-roll/product/pr1.mp4', 'nix/b-roll/product/pr2.mp4'])
     const all = recipe!.vo.beats.flatMap(beat => beat.broll)
     expect(new Set(all).size).toBe(all.length)
+  })
+
+  it('plays a beat’s further sections in order, each its own entry over the beat’s b-roll, none repeated', () => {
+    const sections = [
+      take('vo', 'V01', 'joe', 'nix', { beat: 'problem', duration: 2, parts: 2, file: 'nix/vo/joe/problem/V01.mp4' }),
+      take('vo', 'V01', 'joe', 'nix', { beat: 'problem', part: 2, parts: 2, duration: 2, file: 'nix/vo/joe/problem/V01-p2.mp4' }),
+      ...vo('V01', 'joe', 'nix', [['product', 2]])
+    ]
+    const [recipe] = buildRecipes(manifest([take('hook', 'H01', 'joe', 'nix'), ...sections, take('cta', 'C01', 'joe', 'nix'), ...nixBroll]))
+    expect(recipe!.vo.beats.map(beat => `${beat.beat}/${beat.part}/${beat.vo}`)).toEqual([
+      'problem/1/nix/vo/joe/problem/V01.mp4', 'problem/2/nix/vo/joe/problem/V01-p2.mp4', 'product/1/nix/vo/joe/product/V01.mp4'
+    ])
+    const [first, second] = recipe!.vo.beats
+    expect([...first!.broll, ...second!.broll].every(file => file.startsWith('nix/b-roll/problem/'))).toBe(true)
+    const all = recipeBroll(recipe!)
+    expect(new Set(all).size).toBe(all.length)
+    // a beat missing one of its sections makes no recipe
+    expect(buildRecipes(manifest([take('hook', 'H01', 'joe', 'nix'), sections[0]!, sections[2]!, take('cta', 'C01', 'joe', 'nix'), ...nixBroll]))).toEqual([])
+    // recipes.json is version 8 only with sections, so an older Klip keeps rendering other shoots
+    expect(recipesFileVersion([recipe!])).toBe(8)
+    const [plain] = buildRecipes(manifest([take('hook', 'H01', 'joe', 'nix'), ...vo('V01', 'joe', 'nix', [['problem', 2]]), take('cta', 'C01', 'joe', 'nix'), ...nixBroll]))
+    expect(plain!.vo.beats[0]!.part).toBe(1)
+    expect(recipesFileVersion([plain!])).toBe(7)
   })
 
   it('tops a beat up with general product shots only when its own clips run short', () => {
@@ -721,7 +744,7 @@ describe('the batch loop', () => {
     expect(written.every(recipe => recipe.treatment)).toBe(true)
     expect(written[0]!.treatment).toEqual(FACE_TO_CAMERA_TREATMENT)
     expect(FACE_TO_CAMERA_TREATMENT).toMatchObject({ slug: 'face-to-camera', component: 'layout', placement: 'vo', settings: { show: 'face' } })
-    expect(RECIPES_SCHEMA_VERSION).toBe(7)
+    expect(RECIPES_SCHEMA_VERSION).toBe(8)
   })
 
   it('scores every element a recipe is made of, b-roll aside', () => {

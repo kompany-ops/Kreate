@@ -9,7 +9,7 @@ import { beatShow, brollChannelIds, brollWanted, isFilmed, isStandalone, recordi
 import { combinationsOf, combinedTreatment, needsBroll } from './klip'
 import type { LibraryTick } from './brollLibrary'
 import { libraryCoveredChannels } from './brollLibrary'
-import { beatWordings, parseBeats } from './slots'
+import { allSections, parseBeats, wordingCombinations } from './slots'
 import { parseChannelSlots } from './orgProfile'
 import type { BundleText } from './textVideos'
 import { parseTextLines, parseTextShots } from './textVideos'
@@ -263,13 +263,13 @@ export function bundleToCalcInput(
       templateId: item.template_id,
       linkedHooks: item.linked_hooks,
       linkedCtas: item.linked_ctas,
-      // beats (not takes: alternates are extra takes of a beat), and how many ways the wordings combine
-      beats: item.kind === 'body' ? parseBeats(item.script_snapshot).filter(beat => isFilmed(beatShow(item.format, beat.beat))).length : undefined,
-      layoutBeats: item.kind === 'body' ? parseBeats(item.script_snapshot).filter(beat => ['face', 'broll'].includes(beatShow(item.format, beat.beat))).length : undefined,
-      wordingCombos: item.kind === 'body' ? parseBeats(item.script_snapshot).reduce((product, beat) => product * beatWordings(beat).length, 1) : undefined,
+      // beats' sections (not takes: alternates are extra takes of one), and how many ways the wordings combine
+      beats: item.kind === 'body' ? allSections(parseBeats(item.script_snapshot)).filter(beat => isFilmed(beatShow(item.format, beat.beat))).length : undefined,
+      layoutBeats: item.kind === 'body' ? allSections(parseBeats(item.script_snapshot)).filter(beat => ['face', 'broll'].includes(beatShow(item.format, beat.beat))).length : undefined,
+      wordingCombos: item.kind === 'body' ? wordingCombinations(parseBeats(item.script_snapshot)) : undefined,
       wordings: item.kind === 'body' ? undefined : 1 + (item.alternates?.length ?? 0),
       standalone: isStandalone(item),
-      faceBeats: item.kind === 'body' ? parseBeats(item.script_snapshot).filter(beat => beatShow(item.format, beat.beat) === 'face').length : undefined,
+      faceBeats: item.kind === 'body' ? allSections(parseBeats(item.script_snapshot)).filter(beat => beatShow(item.format, beat.beat) === 'face').length : undefined,
       personId: item.person_id,
       kind: item.kind,
       channelId: item.channel_id,

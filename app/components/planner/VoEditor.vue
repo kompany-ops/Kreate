@@ -52,11 +52,21 @@ const isHookBeat = (beat: string) => standalone.value && beat === 'hook'
 const hookTypeItems = computed(() => hookTypes.value.filter(type => !type.archived).map(type => ({ label: type.name, value: type.name })))
 
 // --- alternate wordings: each is its own take, combined into extra versions (wording mixes) ---
-function addAlternate(beat: Beat) {
+function addAlternate(beat: Pick<Beat, 'alternates'>) {
   beat.alternates = [...(beat.alternates ?? []), { script: '' }]
 }
-function removeAlternate(beat: Beat, index: number) {
+function removeAlternate(beat: Pick<Beat, 'alternates'>, index: number) {
   beat.alternates = (beat.alternates ?? []).filter((_, i) => i !== index)
+}
+
+// --- a beat's further sections: more to say than one take holds, each its own take, played in order ---
+/** a standalone format's hook and CTA open and close the video in one take each: they don't extend */
+const canExtend = (beat: string) => !(standalone.value && (beat === 'hook' || beat === 'cta'))
+function addPart(beat: Beat) {
+  beat.parts = [...(beat.parts ?? []), { script: '' }]
+}
+function removePart(beat: Beat, index: number) {
+  beat.parts = (beat.parts ?? []).filter((_, i) => i !== index)
 }
 // --- copy from an earlier VO in the same format ---------------------------------------
 // Formats are reusable, and scripts use slots ({{product}}…), so an earlier VO in the same
@@ -83,13 +93,13 @@ async function openCopy() {
 /** the writer's own VOs first, then everyone else's; filtered by the search */
 const copyList = computed(() => {
   const term = copySearch.value.trim().toLowerCase()
-  const text = (row: CopyRow) => `${personName(row.person_id ?? undefined)} ${row.product?.name ?? ''} ${row.feature?.name ?? ''} ${parseBeats(row.beats).map(beat => beat.script).join(' ')}`.toLowerCase()
+  const text = (row: CopyRow) => `${personName(row.person_id ?? undefined)} ${row.product?.name ?? ''} ${row.feature?.name ?? ''} ${firstWordingsScript(parseBeats(row.beats))}`.toLowerCase()
   const rows = copyRows.value.filter(row => !term || text(row).includes(term))
   const mine = (row: CopyRow) => !!form.person_id && row.person_id === form.person_id
   return [...rows.filter(mine), ...rows.filter(row => !mine(row))]
 })
 async function copyFrom(row: CopyRow) {
-  if (form.beats.some(beat => beat.script.trim() || beat.alternates?.some(alternate => alternate.script.trim())) && !(await confirmDialog({
+  if (allSections(form.beats).some(section => section.script.trim() || section.alternates?.some(alternate => alternate.script.trim())) && !(await confirmDialog({
     title: 'Replace your beats with this VO\u2019s?',
     description: 'The scripts you have written in each beat are replaced. Nothing is saved until you press Save.',
     confirmLabel: 'Replace'
@@ -193,7 +203,7 @@ const usedChannelSlots = computed(() => channelSlotsInBeats(form.beats, channelS
 
 // Length is worked out from the script at the speech pace in Settings → Defaults.
 const pace = computed(() => Number(settings.value?.words_per_second) || DEFAULT_WORDS_PER_SECOND)
-const script = computed(() => form.beats.map(beat => beat.script).join(' '))
+const script = computed(() => firstWordingsScript(form.beats))
 const words = computed(() => countWords(script.value))
 const estSeconds = computed(() => estimateSeconds(script.value, pace.value))
 const target = computed(() => formatOf(form.format_id)?.target_seconds ?? null)
@@ -201,17 +211,25 @@ const canSave = computed(() =>
   !readonly.value && !!form.person_id && !!form.format_id && form.beats.length > 0 && form.beats.every(beat => beat.script.trim() !== '')
   && isValidUrl(form.source_url)
 )
-/** a beat as saved: trimmed, empty alternates dropped, hook types only on a standalone hook beat */
+/** a beat as saved: trimmed, empty alternates and sections dropped, hook types only on a standalone hook beat */
 const cleanBeat = (beat: Beat): Beat => {
   const hookBeat = isHookBeat(beat.beat)
-  const alternates = (beat.alternates ?? [])
+  const cleanAlternates = (list: Beat['alternates']) => (list ?? [])
     .map(alternate => ({ script: alternate.script.trim(), ...(hookBeat && alternate.hook_type ? { hook_type: alternate.hook_type } : {}) }))
     .filter(alternate => alternate.script)
+  const alternates = cleanAlternates(beat.alternates)
+  const parts = canExtend(beat.beat)
+    ? (beat.parts ?? []).map((part) => {
+        const partAlternates = cleanAlternates(part.alternates)
+        return { script: part.script.trim(), ...(partAlternates.length ? { alternates: partAlternates } : {}) }
+      }).filter(part => part.script)
+    : []
   return {
     beat: beat.beat,
     script: beat.script.trim(),
     ...(hookBeat && beat.hook_type ? { hook_type: beat.hook_type } : {}),
-    ...(alternates.length ? { alternates } : {})
+    ...(alternates.length ? { alternates } : {}),
+    ...(parts.length ? { parts } : {})
   }
 }
 
@@ -366,6 +384,58 @@ async function save() {
               variant="ghost"
               @click="addAlternate(beat)"
             />
+            <!-- further sections: each filmed as its own take, played straight after the one before -->
+            <div v-for="(part, index) in beat.parts ?? []" :key="`part-${index}`" class="space-y-1.5 border-t border-default pt-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-medium text-highlighted">Part {{ index + 2 }}</span>
+                <UButton
+                  v-if="!readonly"
+                  icon="i-lucide-x"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  :aria-label="`Remove part ${index + 2}`"
+                  @click="removePart(beat, index)"
+                />
+              </div>
+              <ScriptEditor v-model="part.script" />
+              <div v-for="(alternate, at) in part.alternates ?? []" :key="at" class="space-y-1.5 border-l-2 border-primary/40 pl-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-medium text-muted">Wording {{ at + 2 }}</span>
+                  <UButton
+                    v-if="!readonly"
+                    icon="i-lucide-x"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    :aria-label="`Remove wording ${at + 2} of part ${index + 2}`"
+                    @click="removeAlternate(part, at)"
+                  />
+                </div>
+                <ScriptEditor v-model="alternate.script" />
+              </div>
+              <UButton
+                v-if="!readonly"
+                label="Another wording"
+                icon="i-lucide-plus"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                @click="addAlternate(part)"
+              />
+            </div>
+            <UButton
+              v-if="!readonly && canExtend(beat.beat)"
+              label="Extend this beat"
+              icon="i-lucide-list-plus"
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              @click="addPart(beat)"
+            />
+            <p v-if="beat.parts?.length" class="text-xs text-muted">
+              Each part is filmed as its own take and played straight after the one before, with the beat's b-roll over it.
+            </p>
           </div>
           <UAlert
             v-if="onlyMiddleAlternates"
@@ -416,7 +486,9 @@ async function save() {
           <PreviewPicker />
           <p v-for="beat in form.beats" :key="beat.beat" class="text-highlighted">
             <span class="mr-1 text-xs font-medium text-muted uppercase">{{ beat.beat }}</span>
-            <ScriptPreview :text="beat.script || '…'" :context="context" />
+            <template v-for="section in beatSections(beat)" :key="section.part">
+              <ScriptPreview :text="section.script || '…'" :context="context" />{{ ' ' }}
+            </template>
           </p>
         </div>
       </div>
@@ -449,8 +521,9 @@ async function save() {
             </span>
             <span v-for="beat in parseBeats(row.beats)" :key="beat.beat" class="block text-sm text-highlighted">
               <span class="mr-1 text-xs font-medium text-muted uppercase">{{ beat.beat }}</span>
-              <ScriptPreview :text="beat.script" />
+              <ScriptPreview :text="beatSections(beat).map(section => section.script).join(' ')" />
               <span v-if="beat.alternates?.length" class="ml-1 text-xs text-muted">+{{ beat.alternates.length }} more</span>
+              <span v-if="beat.parts?.length" class="ml-1 text-xs text-muted">({{ beat.parts.length + 1 }} parts)</span>
             </span>
           </button>
           <p v-if="!copyList.length" class="px-3 py-8 text-center text-sm text-muted">

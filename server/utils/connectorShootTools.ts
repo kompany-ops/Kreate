@@ -85,22 +85,35 @@ const findGroup = (bundle: LoadedShoot, code: string): ShotGroup => {
 }
 
 /** Beats in the format's order, matched by name; every beat needs a script. */
-function orderedBeats(formatBeats: string[], given: { beat: string, script: string, alternates?: string[], hook_type?: string }[], formatCode: string): Beat[] {
+function orderedBeats(formatBeats: string[], given: { beat: string, script: string, alternates?: string[], hook_type?: string, more?: string[] }[], formatCode: string): Beat[] {
   const byBeat = new Map(given.map(entry => [entry.beat.trim().toLowerCase(), entry]))
   const missing = formatBeats.filter(name => !byBeat.get(name.toLowerCase())?.script.trim())
   if (missing.length) throw new Error(`${formatCode} needs these beats too: ${missing.join(', ')}. Its beats are, in order: ${formatBeats.join(', ')}.`)
   return formatBeats.map((name) => {
     const entry = byBeat.get(name.toLowerCase())!
     const alternates = (entry.alternates ?? []).map(script => script.trim()).filter(Boolean).map(script => ({ script }))
-    return { beat: name, script: entry.script.trim(), ...(entry.hook_type ? { hook_type: entry.hook_type } : {}), ...(alternates.length ? { alternates } : {}) }
+    const parts = (entry.more ?? []).map(script => script.trim()).filter(Boolean).map(script => ({ script }))
+    // a standalone format's hook and cta (only a standalone format has beats by those names) are one take each
+    if (parts.length && (name === 'hook' || name === 'cta')) throw new Error(`${formatCode}'s ${name} beat opens or closes the video in one take: it can't have more sections.`)
+    return {
+      beat: name, script: entry.script.trim(), ...(entry.hook_type ? { hook_type: entry.hook_type } : {}),
+      ...(alternates.length ? { alternates } : {}), ...(parts.length ? { parts } : {})
+    }
   })
 }
+
+/** How a VO's beat is shown to the AI: its line, and its further sections' lines (`more`) when it has some. */
+const beatOut = (beat: Beat) => ({ beat: beat.beat, script: beat.script, ...(beat.parts?.length ? { more: beat.parts.map(part => part.script) } : {}) })
+
+const moreArg = z.array(z.string().min(1).max(1000)).max(5).optional()
+  .describe('A beat with more to say than one take holds: its further sections, in order, each filmed as its own take and played straight after the one before, over the beat\'s b-roll')
 
 const beatInput = z.object({
   beat: z.string().min(1).max(60).describe('The beat\'s name, exactly as the format lists it'),
   script: z.string().min(1).max(1000).describe('What\'s said in this beat, with slots'),
   alternates: z.array(z.string().min(1).max(1000)).max(5).optional().describe('Other wordings of this beat, each filmed as its own take and mixed into extra versions (best on the first and last beats)'),
-  hook_type: z.string().max(80).optional().describe('A standalone format\'s hook beat: its hook type')
+  hook_type: z.string().max(80).optional().describe('A standalone format\'s hook beat: its hook type'),
+  more: moreArg.describe('A beat with more to say than one take holds: its further sections, in order, each filmed as its own take and played straight after the one before, over the beat\'s b-roll. Every section listed; left out, the beat is one section. Not on a standalone format\'s hook or cta beat')
 })
 type BeatInput = z.infer<typeof beatInput>
 
@@ -165,7 +178,7 @@ export function registerShootTools(kit: ShootToolKit) {
         const script = resolveItemScript(bundle, { ...first, script_override: null })
         const overrides = group.items.filter(item => item.script_override !== null && item.script_override !== undefined).map((item) => {
           const own = resolveItemScript(bundle, item)
-          return { person: personName(item.person_id), channel: channelName(item.channel_id), script: own.beats ? own.beats.map(beat => ({ beat: beat.beat, script: beat.script })) : own.text }
+          return { person: personName(item.person_id), channel: channelName(item.channel_id), script: own.beats ? own.beats.map(beatOut) : own.text }
         })
         return {
           code: group.code,
@@ -178,7 +191,7 @@ export function registerShootTools(kit: ShootToolKit) {
           cta_mode: first.cta_mode,
           written_here: first.home === 'shoot',
           location: first.location,
-          script: script.beats ? script.beats.map(beat => ({ beat: beat.beat, script: beat.script })) : script.text,
+          script: script.beats ? script.beats.map(beatOut) : script.text,
           // a hook or CTA's other wordings, each filmed as its own take (H01-2…)
           other_wordings: script.alternates.length ? script.alternates : undefined,
           unfilled_slots: script.unfilled.length ? script.unfilled : undefined,
@@ -508,14 +521,14 @@ export function registerShootTools(kit: ShootToolKit) {
         location: z.string().max(200).nullable().optional().describe('Where it\'s filmed (null clears)'),
         script: z.string().min(1).max(1000).optional().describe('Hooks and CTAs: the line for everyone on this shoot only'),
         other_wordings: wordingsArg.describe('Hooks and CTAs on a draft: every other wording of the line, replacing the ones it has ([] removes them)'),
-        beats: z.array(z.object({ beat: z.string().max(60), script: z.string().min(1).max(1000) })).max(20).optional().describe('VOs: every beat\'s line for everyone on this shoot only'),
+        beats: z.array(z.object({ beat: z.string().max(60), script: z.string().min(1).max(1000), more: moreArg.describe('Its further sections\' lines, in order (left out: the sections it has keep their lines)') })).max(20).optional().describe('VOs: every beat\'s line for everyone on this shoot only'),
         library_script: z.string().min(1).max(1000).optional().describe('Hooks and CTAs: change the line in the Library itself (every shoot that uses it later)'),
         keep_for_product: z.boolean().optional().describe('A hook or CTA written here: keep it in the Library for this product\'s later shoots'),
         person_wording: z.array(z.object({
           person: z.string().max(120),
           channel: z.string().max(120).optional().describe('Only on this channel (default all of theirs)'),
           script: z.string().max(1000).nullable().optional().describe('Hooks and CTAs: their own line (null goes back to everyone\'s)'),
-          beats: z.array(z.object({ beat: z.string().max(60), script: z.string().min(1).max(1000) })).max(20).nullable().optional().describe('VOs: their own beats (null goes back to everyone\'s)')
+          beats: z.array(z.object({ beat: z.string().max(60), script: z.string().min(1).max(1000), more: moreArg.describe('Its further sections\' lines, in order (left out: the sections it has keep their lines)') })).max(20).nullable().optional().describe('VOs: their own beats (null goes back to everyone\'s)')
         })).max(20).optional()
       })).min(1).max(50),
       organisation: organisationArg
@@ -523,8 +536,8 @@ export function registerShootTools(kit: ShootToolKit) {
     annotations: { readOnlyHint: false, destructiveHint: false }
   }, guarded(async ({ shoot: code, entries }: {
     shoot: string
-    entries: { code: string, location?: string | null, script?: string, other_wordings?: string[], beats?: { beat: string, script: string }[], library_script?: string, keep_for_product?: boolean,
-      person_wording?: { person: string, channel?: string, script?: string | null, beats?: { beat: string, script: string }[] | null }[] }[]
+    entries: { code: string, location?: string | null, script?: string, other_wordings?: string[], beats?: { beat: string, script: string, more?: string[] }[], library_script?: string, keep_for_product?: boolean,
+      person_wording?: { person: string, channel?: string, script?: string | null, beats?: { beat: string, script: string, more?: string[] }[] | null }[] }[]
     organisation?: string
   }, org, db) => {
     const bundle = await loadShoot(db, code)
@@ -532,9 +545,16 @@ export function registerShootTools(kit: ShootToolKit) {
     const draft = bundle.shoot.status === 'draft'
     const done: string[] = []
     const ids = (group: ShotGroup) => group.items.map(item => item.id)
-    const beatsFor = (group: ShotGroup, given: { beat: string, script: string }[]) => {
+    // the lines given; each beat keeps its other wordings, and its sections unless new lines are given
+    // for them (a section's other wordings stay with it)
+    const beatsFor = (group: ShotGroup, given: { beat: string, script: string, more?: string[] }[]) => {
       const names = group.items[0]!.format?.beats ?? given.map(entry => entry.beat)
-      return orderedBeats(names, given, group.items[0]!.format?.code ?? 'This VO').map(beat => ({ beat: beat.beat, script: beat.script }))
+      const current = parseBeats(group.items[0]!.script_snapshot)
+      return orderedBeats(names, given, group.items[0]!.format?.code ?? 'This VO').map((beat): Beat => {
+        const was = current.find(entry => entry.beat === beat.beat)
+        const parts = beat.parts ? beat.parts.map((part, index) => ({ ...was?.parts?.[index], ...part })) : was?.parts
+        return { ...beat, ...(was?.alternates?.length ? { alternates: was.alternates } : {}), ...(parts?.length ? { parts } : {}) }
+      })
     }
     for (const entry of entries) {
       const group = findGroup(bundle, entry.code)
@@ -644,7 +664,7 @@ export function registerShootTools(kit: ShootToolKit) {
       const format = vo.format as { code: string, beats: string[] } | null
       const beats = orderedBeats(format?.beats ?? input.beats.map(beat => beat.beat), input.beats, format?.code ?? 'Its format')
       patch.beats = beats as unknown as Json
-      patch.est_seconds = estimateSeconds(beats.map(beat => beat.script).join(' '), await pace(db)) || null
+      patch.est_seconds = estimateSeconds(firstWordingsScript(beats), await pace(db)) || null
     }
     if (input.title !== undefined) patch.title = input.title?.trim() || null
     if (input.notes !== undefined) patch.notes = input.notes?.trim() || null

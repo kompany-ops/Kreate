@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   alignBeats,
+  allSections,
+  beatSections,
   beatWordings,
   beatsMatchFormat,
   buildSlotContext,
@@ -9,6 +11,7 @@ import {
   countWords,
   estimateSeconds,
   extractSlots,
+  firstWordingsScript,
   joinBeats,
   parseBeats,
   parseTakeKey,
@@ -16,7 +19,9 @@ import {
   renderScript,
   renderSegments,
   slugify,
-  takeKey
+  takeKey,
+  takeWording,
+  wordingCombinations
 } from '../shared/utils/slots'
 
 const context = buildSlotContext({
@@ -141,8 +146,32 @@ describe('beat wordings', () => {
   it('names a take by its beat, and an alternate wording by its number', () => {
     expect(takeKey('problem')).toBe('problem')
     expect(takeKey('problem', 2)).toBe('problem~2')
-    expect(parseTakeKey('product reveal~3')).toEqual({ beat: 'product reveal', option: 3 })
-    expect(parseTakeKey('problem')).toEqual({ beat: 'problem', option: 1 })
+    expect(parseTakeKey('product reveal~3')).toEqual({ beat: 'product reveal', option: 3, part: 1 })
+    expect(parseTakeKey('problem')).toEqual({ beat: 'problem', option: 1, part: 1 })
+  })
+
+  it('names a beat\'s further section by its part, with its own wordings', () => {
+    expect(takeKey('problem', 1, 2)).toBe('problem#2')
+    expect(takeKey('problem', 2, 3)).toBe('problem#3~2')
+    expect(parseTakeKey('product reveal#2~3')).toEqual({ beat: 'product reveal', option: 3, part: 2 })
+    expect(parseTakeKey('problem#2')).toEqual({ beat: 'problem', option: 1, part: 2 })
+  })
+
+  it('reads, renders and counts a beat\'s sections', () => {
+    const beats = parseBeats([
+      { beat: 'problem', script: 'The bowl splashes.', alternates: [{ script: 'Water everywhere.' }], parts: [{ script: 'And {{product}} fixes it.', alternates: [{ script: 'Then {{product}} came.' }] }, { script: 'Every day.' }] },
+      { beat: 'result', script: 'Clean floors.' }
+    ])
+    expect(beatSections(beats[0]!).map(section => [section.part, section.script])).toEqual([[1, 'The bowl splashes.'], [2, 'And {{product}} fixes it.'], [3, 'Every day.']])
+    expect(allSections(beats)).toHaveLength(4)
+    // 2 wordings × 2 × 1 × 1
+    expect(wordingCombinations(beats)).toBe(4)
+    expect(takeWording(beats, 'problem#2~2')?.script).toBe('Then {{product}} came.')
+    expect(takeWording(beats, 'problem#4')).toBeUndefined()
+    expect(firstWordingsScript(beats)).toBe('The bowl splashes. And {{product}} fixes it. Every day. Clean floors.')
+    const rendered = renderBeats(beats, { product: 'DoggySpout' })
+    expect(rendered.beats[0]!.parts![0]).toEqual({ script: 'And DoggySpout fixes it.', alternates: [{ script: 'Then DoggySpout came.' }] })
+    expect(channelSlotsInBeats(parseBeats([{ beat: 'problem', script: 'Hi', parts: [{ script: 'My {{pet}}' }] }]), ['pet'])).toEqual(['pet'])
   })
 
   it('checks every wording for channel slots', () => {

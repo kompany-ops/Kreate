@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 8
+contract_version: 9
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -33,6 +33,7 @@ Klip finds the takes from `manifest.json` → `plan.items`, at the spot Kreate's
 - hook: `<channel>/hooks/<person>/<code>`; its other wordings (the plan item's `alternates`, each with its `option`) are `<code>-<option>` beside it
 - CTA: `<channel>/ctas/<person>/<code>`; its other wordings likewise `<code>-<option>`
 - VO beat: `<channel>/vo/<person>/<beat folder>/<code>`, where the beat folder is `slugify(beat name)`; wordings 2+ are `<code>-<option>`
+- a VO beat's further sections (version 9, §7c): `<code>-p<part>` in the same beat folder, their wordings 2+ `<code>-p<part>-<option>`. Each plan beat entry gives its own `file` and `raw_file`, so Klip can take every spot from there
 
 Each take's **role** sets the editing rules Klip applies (length, camera move, sound effect, captions):
 
@@ -309,6 +310,18 @@ interface TextRecipe {
 - **Results.** `_klip.json` doesn't change (it has no recipes). `renders/<batch>/report.json` gives a text entry `kind: "text"` and `{ text: { id, code }, format: { code }, music, shots }` in place of hook, VO and CTA, plus the style used. Kreate reads results for scoring from there.
 - **Older Klip builds.** A Klip before version 8 doesn't check `recipes.json`'s `schema_version` and would fail on a text recipe. Klip from version 8 refuses a `recipes.json` newer than it knows, saying to update Klip. Kreate puts no text recipe in a batch until the organisation confirms a version 8 Klip is installed. Batches with only structured recipes are unaffected.
 
+## 7c. Beat sections (version 9)
+
+A VO beat can have more to say than one take holds (Joe, 2026-12-17), so it can be extended with further sections. Each section is its own take, played straight after the one before, under the same beat.
+
+**The plan.** In `plan.items[i].beats`, a section after the first is an entry with the same `beat` and `part: 2`, `3`… (no `part` means 1). It has its own `option`, `script`, `file` and `raw_file`, at the spot in §3 (`problem/V01-p2`, its second wording `problem/V01-p2-2`). The role is the beat's (§3): a section of a `problem` beat is `beat`. A standalone VO's `hook` and `cta` beats never have sections.
+
+**Klip** edits each section like any other take: same role, same rules, its own captions and blocks. The index is unchanged (`schema_version` 9 for a Klip that has this contract; Kreate also reads 2–8).
+
+**The manifest.** A section's `TakeClip` has `part` (absent or null means 1) and `parts`, the number of sections its beat has (absent means 1).
+
+**Recipes** (`recipes.json` `schema_version` 8). `vo.beats` lists every section in order, each as its own entry with the same `beat` and `part: 1`, `2`… Every entry now carries `part`; a beat without sections is just `part: 1`. The renderer plays each entry as it plays a beat today, with its own `vo`, `blocks`, `broll`, `speaker_from` and `show`, and never keys anything by `beat` alone: two entries can share a beat name. B-roll comes from the beat's own clips, and no clip plays twice in the video (as §7). A recipe is made only when every section of every beat is edited. A version 7 recipe has no `part`, which the renderer reads as 1. Kreate writes `schema_version` 8 only when a recipe in the file has a section after the first; otherwise it writes 7 (with `part: 1` on every beat), so a Klip before version 9, which refuses a newer file, keeps rendering every shoot without sections and refuses, with its message to update, one that has them.
+
 ## 8. What the renderer composes
 
 Captions are always laid on last, over whatever picture plays, unless the treatment hides them.
@@ -347,6 +360,7 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 - **Product-page backdrop** (Joe, 2026-11-15): greenscreen uses b-roll for now. `product_page` waits for a product image upload in Kreate.
 - **Retro captions**: a second captions block, which keeps Klip's emphasis and corrections.
 - **Master copy**: identical copies in both repos plus the shared example, with drift tests.
+- **Beat sections** (Joe, 2026-12-17, version 9): a VO beat can go on in further sections, each its own take (`<code>-p<part>`), played in order under the same beat with its b-roll (§7c). Each section has its own wordings, mixed like any beat's.
 - **Hook and CTA wordings** (Joe, 2026-11-20, version 3): a hook or CTA can have more than one wording on a shoot, each filmed as its own take at `<code>-<option>`, mixed into recipes up to the shoot's wording mixes and scored as one hook or CTA.
 - **B-roll never repeats** (Joe, 2026-11-30, version 5): b-roll never repeats in a video; the speaker shows full frame, untreated, where it runs out.
 - **B-roll libraries** (Joe, 2026-11-30, version 6): b-roll outlives its shoot. Recipes play library clips from the library (no copy into the shoot); library clips are archived, never deleted; Klip re-edits a stale one when it edits a shoot that uses it, never at render.

@@ -342,7 +342,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
     ])
     // VOs (their words are in beats) and formats are matched here
     const words = query.trim().toLowerCase()
-    const voRows = vos ? (must(vos) ?? []).filter(row => `${row.title ?? ''} ${parseBeats(row.beats).map(beat => beat.script).join(' ')}`.toLowerCase().includes(words)).slice(0, max) : null
+    const voRows = vos ? (must(vos) ?? []).filter(row => `${row.title ?? ''} ${firstWordingsScript(parseBeats(row.beats))}`.toLowerCase().includes(words)).slice(0, max) : null
     const formatRows = formats ? (must(formats) ?? []).filter(row => `${row.code} ${row.name} ${row.description ?? ''}`.toLowerCase().includes(words)).slice(0, max) : null
     return text({
       organisation: org.name,
@@ -351,7 +351,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       vos: voRows
         ? voRows.map((row) => {
             const code = (row.shoot as { code: string } | null)?.code
-            return { id: row.id, title: row.title, format: (row.format as { code: string } | null)?.code, shoot: code, beats: parseBeats(row.beats).map(beat => ({ beat: beat.beat, script: beat.script })), link: code ? link(paths.vo(code, row.id)) : null }
+            return { id: row.id, title: row.title, format: (row.format as { code: string } | null)?.code, shoot: code, beats: parseBeats(row.beats).map(beat => ({ beat: beat.beat, script: beat.script, ...(beat.parts?.length ? { more: beat.parts.map(part => part.script) } : {}) })), link: code ? link(paths.vo(code, row.id)) : null }
           })
         : undefined,
       formats: formatRows ? formatRows.map(row => ({ ...row, link: link(paths.format(row.id)) })) : undefined
@@ -367,7 +367,8 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       format: z.string().min(1).max(20).describe('The format code, e.g. F03'),
       beats: z.array(z.object({
         beat: z.string().min(1).max(60).describe('The beat\'s name, exactly as the format lists it'),
-        script: z.string().min(1).max(1000).describe('What\'s said in this beat, with slots')
+        script: z.string().min(1).max(1000).describe('What\'s said in this beat, with slots'),
+        more: z.array(z.string().min(1).max(1000)).max(5).optional().describe('A beat with more to say than one take holds: its further sections, in order, each filmed as its own take and played straight after the one before, over the beat\'s b-roll. Not on a standalone format\'s hook or cta beat')
       })).min(1).max(20).describe('Every beat of the format, in order'),
       title: z.string().max(120).optional().describe('A short name for it'),
       feature: z.string().max(120).optional().describe('The product feature it\'s about (name), if just one'),
@@ -376,7 +377,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       organisation: organisationArg
     }),
     annotations: { readOnlyHint: false, destructiveHint: false }
-  }, guarded(async ({ shoot: code, format: formatCode, beats, title, feature, writer, on_plan }: { shoot: string, format: string, beats: { beat: string, script: string }[], title?: string, feature?: string, writer?: string, on_plan?: boolean, organisation?: string }, org, db) => {
+  }, guarded(async ({ shoot: code, format: formatCode, beats, title, feature, writer, on_plan }: { shoot: string, format: string, beats: { beat: string, script: string, more?: string[] }[], title?: string, feature?: string, writer?: string, on_plan?: boolean, organisation?: string }, org, db) => {
     const shoot = must(await db.from('shoots').select('id, code, status, product_id').eq('code', code.trim().toUpperCase()).maybeSingle())
     if (!shoot) return failure(`There's no shoot ${code}. Use a code from list_shoots.`)
     const format = must(await db.from('formats').select('id, code, beats').eq('code', formatCode.trim().toUpperCase()).eq('archived', false).maybeSingle())
@@ -384,7 +385,11 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
     // every beat of the format, by name
     const expected = (format.beats as string[]) ?? []
     const given = new Map(beats.map(entry => [entry.beat.trim().toLowerCase(), entry.script.trim()]))
+    const moreOf = new Map(beats.map(entry => [entry.beat.trim().toLowerCase(), (entry.more ?? []).map(line => line.trim()).filter(Boolean)]))
     const missing = expected.filter(name => !given.get(name.toLowerCase()))
+    // a standalone format's hook and cta (only a standalone format has beats by those names) are one take each
+    const extendedEnds = expected.filter(name => (name === 'hook' || name === 'cta') && moreOf.get(name)?.length)
+    if (extendedEnds.length) return failure(`${format.code}'s ${extendedEnds.join(' and ')} beat${extendedEnds.length > 1 ? 's open and close' : ' opens or closes'} the video in one take: no more sections there.`)
     if (missing.length) return failure(`${format.code} needs these beats too: ${missing.join(', ')}. Its beats are, in order: ${expected.join(', ')}.`)
     // on the shoot's formats (a draft shoot gets it added)
     const onShoot = must(await db.from('shoot_formats').select('format_id').eq('shoot_id', shoot.id).eq('format_id', format.id).maybeSingle())
@@ -411,7 +416,10 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       : null
     if (feature?.trim() && !featureRow) return failure(`The product has no feature called "${feature}" (list_brands shows its features).`)
     const wps = await pace(db)
-    const ordered = expected.map(name => ({ beat: name, script: given.get(name.toLowerCase())! }))
+    const ordered = expected.map((name) => {
+      const more = moreOf.get(name.toLowerCase()) ?? []
+      return { beat: name, script: given.get(name.toLowerCase())!, ...(more.length ? { parts: more.map(script => ({ script })) } : {}) }
+    })
     const vo = must(await db.from('body_templates').insert({
       shoot_id: shoot.id,
       product_id: shoot.product_id,
@@ -421,7 +429,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
       title: title?.trim() || null,
       beats: ordered,
       tags: [DRAFT_TAG],
-      est_seconds: estimateSeconds(ordered.map(entry => entry.script).join(' '), wps)
+      est_seconds: estimateSeconds(firstWordingsScript(ordered), wps)
     }).select('*').single())!
     let planCode: string | null = null
     if (on_plan) {
@@ -721,7 +729,7 @@ export function buildConnectorServer(event: H3Event, token: string, clientId: st
     } else if (type === 'vo') {
       const row = must(await db.from('body_templates').select('id, title, beats, shoot:shoots(code), format:formats(code)').eq('id', id).maybeSingle())
       const code = (row?.shoot as { code: string } | null)?.code
-      if (row && code) card = { id: row.id, title: row.title || `VO · ${(row.format as { code: string } | null)?.code ?? ''} · ${code}`, preview: parseBeats(row.beats).map(beat => beat.script).join(' '), path: paths.vo(code, row.id) }
+      if (row && code) card = { id: row.id, title: row.title || `VO · ${(row.format as { code: string } | null)?.code ?? ''} · ${code}`, preview: firstWordingsScript(parseBeats(row.beats)), path: paths.vo(code, row.id) }
     } else if (type === 'format') {
       const row = must(await db.from('formats').select('id, code, name, description').eq('id', id).maybeSingle())
       if (row) card = { id: row.id, title: `${row.code} · ${row.name}`, preview: row.description ?? undefined, path: paths.format(row.id) }

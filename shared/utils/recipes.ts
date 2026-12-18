@@ -39,7 +39,7 @@ import type { BrollClip, Manifest, TakeClip } from './manifest'
 import type { BeatShow } from './shootsheet'
 import type { TakeBlocks, TakeRole, TakeText } from './klip'
 import { COMPANION_COMPONENTS, backdropRoles, combinationsOf, combinedTreatment, hasIngredient, isDrawable, isLoneCompanion, treatmentIngredients } from './klip'
-import { beatWordings, parseBeats, slugify } from './slots'
+import { parseBeats, slugify, takeKey, wordingCombinations } from './slots'
 
 /**
  * The most wording mixes a shoot can make: every combination of a VO's beats' wordings other than
@@ -49,7 +49,7 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
   const wordings = (kind: string) => Math.max(1, ...items.filter(item => item.kind === kind).map(item => 1 + (item.alternates?.length ?? 0)))
   return Math.max(0, wordings('hook') * wordings('cta') - 1, ...items
     .filter(item => item.kind === 'body')
-    .map(item => parseBeats(item.script_snapshot).reduce((product, beat) => product * Math.max(1, beatWordings(beat).length), 1) - 1))
+    .map(item => wordingCombinations(parseBeats(item.script_snapshot)) - 1))
 }
 
 /**
@@ -72,8 +72,19 @@ export function wordingMixesAvailable(items: { kind: string, script_snapshot: un
  * 2: treated versions, with files swapped for Klip's treated copies.
  * 7 (2026-12-04, contract v8): text videos, `kind: "text"` (shared/utils/textRecipes.ts), beside the
  * structured recipes, which are unchanged (no `kind`).
+ * 8 (2026-12-17, contract v9): beat sections. Every `vo.beats` entry carries `part`; a beat extended
+ * with more to say is an entry per section, in order, with the same `beat`.
  */
-export const RECIPES_SCHEMA_VERSION = 7
+export const RECIPES_SCHEMA_VERSION = 8
+/** the recipes.json version before beat sections: a Klip before contract 9 refuses anything newer */
+const BEFORE_BEAT_SECTIONS = 7
+
+/**
+ * recipes.json's version for these recipes: 8 only when one has a beat's further section, so a Klip
+ * before contract 9 (which refuses a newer file) keeps rendering every shoot without them.
+ */
+export const recipesFileVersion = (recipes: Recipe[]) =>
+  recipes.some(recipe => recipe.vo.beats.some(beat => beat.part > 1)) ? RECIPES_SCHEMA_VERSION : BEFORE_BEAT_SECTIONS
 
 /** the manifest schema from which treatments on different sections are combined automatically */
 export const AUTO_COMBINATIONS_FROM = 15
@@ -84,7 +95,12 @@ export const FORMAT_BROLL_ONLY_FROM = 18
 
 export interface RecipeBeat {
   beat: string
-  /** which wording of the beat (1 = the first) */
+  /**
+   * which section of the beat (1 = the beat itself): a beat extended with more to say is several
+   * takes, each its own entry here, in order, with the same `beat` (contract v9)
+   */
+  part: number
+  /** which wording of the beat's section (1 = the first) */
   option: number
   /** who recorded this beat (a mixed VO's beats come from different people) */
   person: string
@@ -386,22 +402,33 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
     const named = (take: TakeClip) => (take.option ?? 1) > 1 ? `${take.code}-${take.option}` : take.code
     const channelBrollAll = broll.filter(clip => clip.channel === channel)
 
-    // each person's takes of each VO (by code): beat -> its wordings, in order
+    // each person's takes of each VO (by code): each section of each beat (the beat's name, then
+    // `<beat>#2`… for a beat extended with more to say) -> its wordings, in order
+    const sectionKey = (take: TakeClip) => takeKey(take.beat ?? '', 1, take.part ?? 1)
     const performances = new Map<string, Map<string, Map<string, TakeClip[]>>>()
     for (const take of onChannel.filter(take => take.kind === 'vo')) {
       const byPerson = performances.get(take.code) ?? new Map<string, Map<string, TakeClip[]>>()
       const byBeat = byPerson.get(take.person) ?? new Map<string, TakeClip[]>()
-      byBeat.set(take.beat ?? '', [...(byBeat.get(take.beat ?? '') ?? []), take].sort((a, b) => (a.option ?? 1) - (b.option ?? 1)))
+      const key = sectionKey(take)
+      byBeat.set(key, [...(byBeat.get(key) ?? []), take].sort((a, b) => (a.option ?? 1) - (b.option ?? 1)))
       byPerson.set(take.person, byBeat)
       performances.set(take.code, byPerson)
     }
-    /** a person's VO with every beat of its format recorded, with a length, in the format's order */
+    /**
+     * a person's VO with every section of every beat of its format recorded, with a length, in the
+     * format's order (each beat's sections in turn)
+     */
     const beatOrder = (byBeat: Map<string, TakeClip[]>): string[] | null => {
       const first = [...byBeat.values()][0]?.[0]
       if (!first) return null
-      const formatBeats = manifest.plan.formats?.find(format => format.code === first.format)?.beats ?? [...byBeat.keys()]
-      if (formatBeats.some(name => !byBeat.get(name)?.some(take => (take.option ?? 1) === 1 && take.duration))) return null
-      return formatBeats
+      const formatBeats = manifest.plan.formats?.find(format => format.code === first.format)?.beats
+        ?? [...new Set([...byBeat.values()].map(list => list[0]!.beat ?? ''))]
+      const order = formatBeats.flatMap((name) => {
+        const sections = Math.max(1, ...[...byBeat.values()].flat().filter(take => take.beat === name).map(take => take.parts ?? 1))
+        return Array.from({ length: sections }, (_, index) => takeKey(name, 1, index + 1))
+      })
+      if (order.some(key => !byBeat.get(key)?.some(take => (take.option ?? 1) === 1 && take.duration))) return null
+      return order
     }
 
     /**
@@ -485,9 +512,10 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
             const filled: RecipeBeat[] = []
             for (const beat of body) {
               // general product shots top a beat up only when its own clips run short
-              const beatCover = showOf(beat) === 'broll' ? cover(beat, sectionOf(beat.beat ?? ''), productShots, beat.beat ?? '') : none
+              // a beat's further sections draw on its b-roll too (never a clip already in the video)
+              const beatCover = showOf(beat) === 'broll' ? cover(beat, sectionOf(beat.beat ?? ''), productShots, sectionKey(beat)) : none
               filled.push({
-                beat: beat.beat ?? '', option: beat.option ?? 1, person: beat.person, show: showOf(beat), vo: beat.file,
+                beat: beat.beat ?? '', part: beat.part ?? 1, option: beat.option ?? 1, person: beat.person, show: showOf(beat), vo: beat.file,
                 blocks: beat.blocks ?? null, klip_text: beat.text ?? null,
                 text: showOf(beat) === 'screen' ? beat.script : null, duration: beat.duration!, broll: beatCover.files, speaker_from: beatCover.speakerFrom
               })
@@ -543,7 +571,7 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
                   return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, topUp, !take.audio_only, ownBeatOnly)
                 }
                 const hookBack = back(hook, 'hook', sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
-                const beatBacks = body.map(beat => back(beat, 'beat', sectionOf(beat.beat ?? ''), productShots, beat.beat ?? ''))
+                const beatBacks = body.map(beat => back(beat, 'beat', sectionOf(beat.beat ?? ''), productShots, sectionKey(beat)))
                 const ctaBack = back(cta, 'cta', productShots, channelBroll.filter(clip => clip.section !== 'general'), 'cta')
                 // nothing to put the speaker over: the version would be the untreated one
                 if (![hookBack, ...beatBacks, ctaBack].some(entry => entry.files.length)) continue

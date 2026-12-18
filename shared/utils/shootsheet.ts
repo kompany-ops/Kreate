@@ -7,7 +7,7 @@ import type { LibraryTick } from './brollLibrary'
 import { libraryChannels } from './brollLibrary'
 import { buildStaticPlan } from './kanvas'
 import type { Beat, SlotContext } from './slots'
-import { beatWordings, buildSlotContext, channelSlotsIn, estimateSeconds, joinBeats, parseBeats, parseTakeKey, renderBeats, renderScript, slugify, takeKey } from './slots'
+import { allSections, beatSections, beatWordings, buildSlotContext, channelSlotsIn, estimateSeconds, joinBeats, parseBeats, parseTakeKey, renderBeats, renderScript, slugify, takeKey } from './slots'
 import { parseSlotValues } from './orgProfile'
 import type { ItemKind } from './calculator'
 import { backdropRoles, isDrawable, needsBroll, planHash } from './klip'
@@ -499,7 +499,8 @@ export function channelFolder(bundle: Pick<ShootBundle, 'channels'>, channelId: 
  * A hook, VO or CTA within raw/ or edited/, as a file without extension:
  * `<channel>/<kind>/<person>/<code>`. A VO is recorded beat by beat, each beat in its own
  * folder as with b-roll: `<channel>/vo/<person>/problem/V01`; an alternate wording of a beat is
- * its own take beside it, numbered: `problem/V01-2`. `beat` is a take key (see takeKey).
+ * its own take beside it, numbered: `problem/V01-2`; a beat's further section too, `problem/V01-p2`
+ * (its wordings `problem/V01-p2-2`). `beat` is a take key (see takeKey).
  */
 export function takeSpot(bundle: ShootBundle, item: BundleItem, beat: string | null = null): string {
   const person = bundle.people.find(p => p.id === item.person_id)?.slug ?? 'unknown'
@@ -508,7 +509,7 @@ export function takeSpot(bundle: ShootBundle, item: BundleItem, beat: string | n
   const take = parseTakeKey(beat)
   // a hook or CTA's other wordings sit beside it: H01-2
   if (!take.beat) return `${folder}/${item.code}-${take.option}`
-  return `${folder}/${slugify(take.beat) || 'beat'}/${item.code}${take.option > 1 ? `-${take.option}` : ''}`
+  return `${folder}/${slugify(take.beat) || 'beat'}/${item.code}${take.part > 1 ? `-p${take.part}` : ''}${take.option > 1 ? `-${take.option}` : ''}`
 }
 
 /** A hook, VO or CTA for its channel, relative to the Dropbox `UGC/` root (see takeSpot). */
@@ -555,8 +556,9 @@ export const isVoiceover = (item: Pick<BundleItem, 'kind' | 'cta_mode'>) =>
   item.kind === 'body' || (item.kind === 'cta' && item.cta_mode === 'vo')
 
 /**
- * The takes a VO is recorded in, one file each: every wording of every filmed beat, as take keys
- * (the beat's name for its first wording, `<beat>~2`… for alternates). A beat shown on screen is
+ * The takes a VO is recorded in, one file each: every wording of every section of every filmed beat,
+ * as take keys (the beat's name for its first wording, `<beat>~2`… for alternates, `<beat>#2`… for
+ * its further sections). A beat shown on screen is
  * text, not filmed, so it has none. A hook or CTA is a take per wording: the line (null), then
  * `~2`, `~3`… for its alternates.
  */
@@ -564,15 +566,15 @@ export function itemBeats(item: Pick<BundleItem, 'kind' | 'script_snapshot' | 'f
   if (item.kind !== 'body') return [null, ...(item.alternates ?? []).map((_, index) => takeKey('', index + 2))]
   const takes = parseBeats(item.script_snapshot)
     .filter(beat => isFilmed(beatShow(item.format, beat.beat)))
-    .flatMap(beat => beatWordings(beat).map(wording => takeKey(beat.beat, wording.option)))
+    .flatMap(beat => beatSections(beat).flatMap(section => beatWordings(section).map(wording => takeKey(beat.beat, wording.option, section.part))))
   return takes.length ? takes : [null]
 }
 
-/** "problem", or "problem (2)" for its second wording: how a take is labelled. */
+/** "problem", "problem (2)" for its second wording, "problem, part 2" for its second section: how a take is labelled. */
 export function takeLabel(key: string): string {
   const take = parseTakeKey(key)
   if (!take.beat) return `wording ${take.option}`
-  return take.option > 1 ? `${take.beat} (${take.option})` : take.beat
+  return `${take.beat}${take.part > 1 ? `, part ${take.part}` : ''}${take.option > 1 ? ` (${take.option})` : ''}`
 }
 
 /**
@@ -695,7 +697,7 @@ export function brollShortfalls(
       && (!shot.feature || shot.feature.slug === (item.feature_slug ?? null))
       && brollChannelIds(bundle, shot).includes(item.channel_id))
     const under = brollBeats(item.format)
-    const length = parseBeats(scriptOf(item))
+    const length = allSections(parseBeats(scriptOf(item)))
       .filter(beat => under.includes(beat.beat))
       .reduce((total, beat) => total + estimateSeconds(beat.script, wordsPerSecond), 0)
     const have = seconds(shots.length)
@@ -882,17 +884,18 @@ export function buildShootsheet(bundle: ShootBundle) {
         return { ...base, hook_type: item.hook_type, script: script.text ?? '', caption, ...folders, alternates: wordingTakes() }
       }
       if (item.kind === 'body') {
-        // a take per wording of each beat
-        const beats = (script.beats ?? []).flatMap(beat => beatWordings(beat).map(wording => ({
+        // a take per wording of each section of each beat (a beat's further sections carry `part`, 2…)
+        const beats = (script.beats ?? []).flatMap(beat => beatSections(beat).flatMap(section => beatWordings(section).map(wording => ({
           beat: beat.beat,
+          ...(section.part > 1 ? { part: section.part } : {}),
           option: wording.option,
           script: wording.script,
           hook_type: wording.hook_type,
           show: beatShow(item.format, beat.beat),
           // a beat shown on screen is text: there's no file
-          file: isFilmed(beatShow(item.format, beat.beat)) ? itemPath(bundle, item, 'edited', takeKey(beat.beat, wording.option)) : null,
-          raw_file: isFilmed(beatShow(item.format, beat.beat)) ? itemPath(bundle, item, 'raw', takeKey(beat.beat, wording.option)) : null
-        })))
+          file: isFilmed(beatShow(item.format, beat.beat)) ? itemPath(bundle, item, 'edited', takeKey(beat.beat, wording.option, section.part)) : null,
+          raw_file: isFilmed(beatShow(item.format, beat.beat)) ? itemPath(bundle, item, 'raw', takeKey(beat.beat, wording.option, section.part)) : null
+        }))))
         // linked hooks / CTAs: the only ones it goes with (null = any); a standalone VO goes with none
         return {
           ...base, format: item.format?.code ?? null, standalone: isStandalone(item), feature: item.feature_slug ?? null,
