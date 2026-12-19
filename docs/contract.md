@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 9
+contract_version: 10
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -51,7 +51,7 @@ Files in `raw/`:
 
 - A raw media file at a take's spot (any extension) is that take.
 - **Two or more** media files at one spot: Klip edits neither and lists each under `unknown` with reason `duplicate`.
-- A raw media file under `<channel>/b-roll/…` is b-roll. Its folder path (`<channel>/b-roll/<beat>[/<feature>]` or `…/general`) is kept unchanged in `edited/`; only the extension changes.
+- A raw media file under `<channel>/b-roll/…`, at any depth, is b-roll. Its folder path (`<channel>/b-roll/<VO code>/<beat>[-p<part>]/<NN>` from version 10, §7d; an older shoot's `<channel>/b-roll/<beat>[/<feature>]` or `…/general`) is kept unchanged in `edited/`; only the extension changes.
 - Any other media file is listed under `unknown` with reason `no spot` and not edited.
 - Non-media files (`.srt` and the like) are ignored.
 
@@ -322,6 +322,20 @@ A VO beat can have more to say than one take holds (Joe, 2026-12-17), so it can 
 
 **Recipes** (`recipes.json` `schema_version` 8). `vo.beats` lists every section in order, each as its own entry with the same `beat` and `part: 1`, `2`… Every entry now carries `part`; a beat without sections is just `part: 1`. The renderer plays each entry as it plays a beat today, with its own `vo`, `blocks`, `broll`, `speaker_from` and `show`, and never keys anything by `beat` alone: two entries can share a beat name. B-roll comes from the beat's own clips, and no clip plays twice in the video (as §7). A recipe is made only when every section of every beat is edited. A version 7 recipe has no `part`, which the renderer reads as 1. Kreate writes `schema_version` 8 only when a recipe in the file has a section after the first; otherwise it writes 7 (with `part: 1` on every beat), so a Klip before version 9, which refuses a newer file, keeps rendering every shoot without sections and refuses, with its message to update, one that has them.
 
+## 7d. B-roll under the VOs (version 10)
+
+B-roll is written under the VOs (Joe, 2026-12-18): a structured video's b-roll shot belongs to one VO's beat (and one section of it, §7c), in the order it plays. It's filmed on every channel with that VO. Hooks and CTAs have no b-roll, and there are no general product shots or feature folders. Shoots planned before keep their b-roll as it was.
+
+**Folders.** A VO shot's clips go in `<channel>/b-roll/<VO code>/<beat>[-p<part>]/<NN>/`, NN being the shot's number under that beat (01, 02…). The number never changes, so moving a shot only changes the order, never the folder. A shot used under two VOs is filmed once, into one of their folders, and the checklist ticks the file for both.
+
+**Klip** edits these clips as any b-roll (§3): the folder path is kept in `edited/`. Nothing else changes: the index is unchanged (`schema_version` 10 for a Klip that has this contract; Kreate also reads 2–9), and recipes are unchanged.
+
+**The plan.** A VO shot's `plan.broll` entries (one per channel) add `vo` (the VO's code), `part` (its beat's section, 1 when there's one) and `position` (its place in the order, from 1). Only VO shots have them, so older plans and their hashes don't change.
+
+**The manifest** (`schema_version` 20). A VO shot's clips carry the same `vo`, `part` and `position`, with `section` the beat and `feature` null.
+
+**Recipes.** Each VO beat (section) plays its own shots, in order, one clip each, never a clip from another VO or beat, and never one already played in the video. Kreate lists as many as fit at the renderer's shortest hold (0.8 s each); the renderer cuts them to fit as it does today (§8), so a beat with more shots than that loses the last ones, and one with too few shows the speaker where they run out (§7). A CTA in `vo` mode has no b-roll: the speaker plays it.
+
 ## 8. What the renderer composes
 
 Captions are always laid on last, over whatever picture plays, unless the treatment hides them.
@@ -361,6 +375,7 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 - **Retro captions**: a second captions block, which keeps Klip's emphasis and corrections.
 - **Master copy**: identical copies in both repos plus the shared example, with drift tests.
 - **Beat sections** (Joe, 2026-12-17, version 9): a VO beat can go on in further sections, each its own take (`<code>-p<part>`), played in order under the same beat with its b-roll (§7c). Each section has its own wordings, mixed like any beat's.
+- **B-roll under the VOs** (Joe, 2026-12-18, version 10): b-roll is written under each VO's beats, in the order it plays, so the VO reads as the video it makes (§7d). Each beat plays its own shots in order; hooks and CTAs have none; there are no general product shots or feature tags. Draft shoots moved over; shoots past draft keep their b-roll.
 - **Hook and CTA wordings** (Joe, 2026-11-20, version 3): a hook or CTA can have more than one wording on a shoot, each filmed as its own take at `<code>-<option>`, mixed into recipes up to the shoot's wording mixes and scored as one hook or CTA.
 - **B-roll never repeats** (Joe, 2026-11-30, version 5): b-roll never repeats in a video; the speaker shows full frame, untreated, where it runs out.
 - **B-roll libraries** (Joe, 2026-11-30, version 6): b-roll outlives its shoot. Recipes play library clips from the library (no copy into the shoot); library clips are archived, never deleted; Klip re-edits a stale one when it edits a shoot that uses it, never at render.

@@ -3,6 +3,7 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
 import type { Beat } from '#shared/utils/slots'
+import type { ShotLibrary } from '~/composables/useShotLibrary'
 
 // One entry on the shared shot list: a hook, VO or CTA that everyone on the shoot films.
 // Code, channel and location are shared; each person can still have their own reworded
@@ -17,12 +18,16 @@ const props = defineProps<{
   bundle: LoadedShoot
   draft: boolean
   productId: string
+  /** a VO's b-roll, written under it (when something on the shoot plays b-roll) */
+  broll?: { library: ShotLibrary, locked: boolean, libraryOpen: boolean } | null
 }>()
 const emit = defineEmits<{
   updateGroup: [patch: { channel_id?: string | null, location?: string | null, script_snapshot?: string | Beat[], alternates?: string[] }]
   remove: []
   updateItem: [item: BundleItem, patch: { channel_id?: string | null, location?: string | null, script_override?: string | Beat[] | null, script_snapshot?: string | Beat[] }]
   editVo: []
+  /** its b-roll changed */
+  changed: []
 }>()
 
 const primary = computed(() => props.group.items[0]!)
@@ -346,6 +351,16 @@ const editItems = computed<DropdownMenuItem[]>(() => [
             @keydown.enter="saveLocation"
           />
         </div>
+        <PlannerVoBroll
+          v-if="group.kind === 'body' && props.broll"
+          :group="group"
+          :bundle="bundle"
+          :library="props.broll.library"
+          :draft="draft"
+          :locked="props.broll.locked"
+          :library-open="props.broll.libraryOpen"
+          @changed="emit('changed')"
+        />
       </div>
 
       <div class="flex shrink-0 items-center gap-1">

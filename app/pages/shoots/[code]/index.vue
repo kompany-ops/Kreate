@@ -3,7 +3,7 @@ import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Row, Update } from '#shared/types/models'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
-import { brollChannelIds, brollNeeds, brollReasonsFor, brollShortfalls } from '#shared/utils/shootsheet'
+import { brollChannelIds, brollNeeds, brollReasonsFor, brollShortfalls, voOfShot } from '#shared/utils/shootsheet'
 import type { Beat } from '#shared/utils/slots'
 import type { EditsCheck } from '#shared/utils/manifest'
 import { wordingMixesAvailable } from '#shared/utils/recipes'
@@ -77,6 +77,25 @@ const brollReasons = computed(() => brollReasonsFor(bundle.value))
 /** treatments that play structured b-roll; with none, the B-roll tab is greyed out */
 const structuredBroll = computed(() => brollNeeds(bundle.value))
 const structuredShots = computed(() => bundle.value.broll.filter(shot => !shot.text_format_id))
+/**
+ * B-roll under the VOs (Joe, 2026-12-18): a draft writes its b-roll under each VO's beats, in the
+ * order it plays, and the B-roll tab is the filming list. A shoot past draft with older format-beat
+ * b-roll keeps the old B-roll tab.
+ */
+const voBroll = computed(() => isDraft.value || bundle.value.broll.some(shot => !!shot.body_template_id))
+const shotLibrary = useShotLibrary({
+  shootId: () => shoot.value.id,
+  productId: () => shoot.value.product_id,
+  channelIds: () => bundle.value.channels.map(channel => channel.id),
+  ticks: () => bundle.value.libraryBroll ?? [],
+  changed: () => refresh(),
+  nextOrder: () => Math.max(0, ...bundle.value.broll.map(shot => shot.sort_order)) + 1,
+  shots: () => bundle.value.broll
+})
+/** what a VO row needs to show its b-roll: only when something on the shoot plays b-roll */
+const voBrollRow = computed(() => voBroll.value && structuredBroll.value.length
+  ? { library: shotLibrary, locked: live.value, libraryOpen: !['editing', 'edited'].includes(shoot.value.status) }
+  : null)
 const tab = computed<ShootTab>({
   // the old Text videos → Formats tab is the one Text videos tab now
   get: () => route.query.tab === 'text-formats' ? 'text' : TAB_VALUES.includes(route.query.tab as ShootTab) && (live.value || route.query.tab !== 'batches') && (structuredBroll.value.length || route.query.tab !== 'broll') ? route.query.tab as ShootTab : defaultTab.value,
@@ -509,7 +528,11 @@ async function runClear() {
 
 const brollCounts = computed(() => {
   const counts: Record<string, number> = {}
-  for (const shot of bundle.value.broll) if (shot.format_id) counts[shot.format_id] = (counts[shot.format_id] ?? 0) + 1
+  for (const shot of bundle.value.broll) {
+    // a VO's shots count for its format
+    const formatId = shot.format_id ?? voOfShot(bundle.value.items, shot)?.format?.id
+    if (formatId) counts[formatId] = (counts[formatId] ?? 0) + 1
+  }
   return counts
 })
 /**
@@ -1325,8 +1348,10 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
                   :product-id="shoot.product_id"
                   @update-group="updateGroup(group, $event)"
                   @update-item="updateItem"
+                  :broll="voBrollRow"
                   @remove="removeGroup(group)"
                   @edit-vo="editVo(group)"
+                  @changed="refresh"
                 />
                 <div v-if="!vosOfFormat(format.id).length" class="flex flex-wrap items-center gap-2 px-4 py-3 text-xs text-dimmed">
                   No {{ format.code }} VOs yet.
@@ -1338,6 +1363,7 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
               No VOs yet. Write one (its format joins the plan), or pick formats in the Formats tab first.
             </p>
           </template>
+          <PlannerLibraryPicker v-if="voBrollRow" :library="shotLibrary" :library-open="voBrollRow.libraryOpen" />
         </UCard>
 
         <!-- Statics: static formats, their copy, and the stills to take (docs/spec-statics.md) -->
@@ -1349,7 +1375,13 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
           <template #header>
             <div class="flex items-start justify-between gap-2">
               <p class="text-sm text-muted">
-                A section for each format, by beat. Shared by every channel. Text video shots are planned with their format, in Text videos → Formats.
+                <template v-if="voBroll">
+                  What to film: every VO's shots, by beat, in the order they play. Write and order them under each VO in the VOs tab.
+                </template>
+                <template v-else>
+                  A section for each format, by beat. Shared by every channel.
+                </template>
+                Text video shots are planned with their format, in Text videos → Formats.
               </p>
               <UButton
                 v-if="isDraft && structuredShots.length"
@@ -1362,7 +1394,15 @@ const actionItems = computed<DropdownMenuItem[][]>(() => {
               />
             </div>
           </template>
+          <PlannerBrollFilming
+            v-if="voBroll"
+            :bundle="bundle"
+            :draft="isDraft"
+            :library="shotLibrary"
+            @changed="refresh"
+          />
           <PlannerBroll
+            v-else
             :shoot-id="shoot.id"
             :shoot-code="shoot.code"
             :product-id="shoot.product_id"

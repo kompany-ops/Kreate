@@ -41,7 +41,7 @@ describe('text format shots', () => {
     const overBroll = [{ name: 'Over b-roll', kind: 'layout', placement: 'vo', needs: [], component: 'layout', settings: { show: 'broll' } }]
     const many = Array.from({ length: 10 }, () => textShot)
     const warnings = brollShortfalls({ ...bundle, items: [vo], broll: many, treatments: overBroll } as unknown as Parameters<typeof brollShortfalls>[0], 2.5)
-    expect(warnings[0]).toContain('0 shots')
+    expect(warnings[0]).toContain('problem has 0 of')
   })
   it('are named by format and position on the checklist', () => {
     expect(clipSpotInfo(bundle, 'broll:s1:c1:0')?.label).toBe('TF01 shot 2 "Slow pan" · Well by Mak')

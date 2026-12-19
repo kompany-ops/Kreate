@@ -12,7 +12,7 @@ import { libraryClipFits, libraryMatches } from '#shared/utils/brollLibrary'
 // the clip ticked on it; a text format's shot (a fixed place in its order) has clips ticked on it
 // instead (pickFor).
 /** What the picker is choosing clips for: a shot, or a beat to add library shots under (id "new:…"). */
-export type PickTarget = Pick<Row<'broll_shots'>, 'id' | 'description' | 'beat' | 'format_id' | 'feature_id' | 'still'>
+export type PickTarget = Pick<Row<'broll_shots'>, 'id' | 'description' | 'beat' | 'format_id' | 'feature_id' | 'still'> & Partial<Pick<Row<'broll_shots'>, 'body_template_id' | 'part'>>
 export function useShotLibrary(options: {
   shootId: () => string
   productId: () => string
@@ -22,7 +22,7 @@ export function useShotLibrary(options: {
   /** the next b-roll sort order, for shots added from the library */
   nextOrder?: () => number
   /** the shoot's b-roll shots: where each clip already plays */
-  shots?: () => Pick<Row<'broll_shots'>, 'id' | 'format_id' | 'text_format_id' | 'feature_id'>[]
+  shots?: () => (Pick<Row<'broll_shots'>, 'id' | 'format_id' | 'text_format_id' | 'feature_id'> & Partial<Pick<Row<'broll_shots'>, 'body_template_id' | 'beat' | 'part' | 'position' | 'shot_number'>>)[]
 }) {
   const db = useDb()
   const run = useAction()
@@ -56,9 +56,18 @@ export function useShotLibrary(options: {
     adding.value = false
     picking.value = shot
   }
-  function pickNew(target: Pick<PickTarget, 'beat' | 'format_id'> & Partial<Pick<PickTarget, 'description' | 'feature_id'>>) {
+  function pickNew(target: Pick<PickTarget, 'beat' | 'format_id'> & Partial<Pick<PickTarget, 'description' | 'feature_id' | 'body_template_id' | 'part'>>) {
     adding.value = true
-    picking.value = { id: `new:${target.format_id ?? ''}:${target.beat}`, description: target.description ?? '', beat: target.beat, format_id: target.format_id, feature_id: target.feature_id ?? null, still: false }
+    picking.value = {
+      id: `new:${target.body_template_id ?? target.format_id ?? ''}:${target.beat}:${target.part ?? 1}`,
+      description: target.description ?? '',
+      beat: target.beat,
+      format_id: target.format_id,
+      feature_id: target.feature_id ?? null,
+      still: false,
+      body_template_id: target.body_template_id ?? null,
+      part: target.part ?? 1
+    }
   }
   /** every library clip already on the shoot (on any shot) */
   const onShoot = computed(() => new Set(options.ticks().map(tick => tick.clip.id)))
@@ -69,7 +78,7 @@ export function useShotLibrary(options: {
   function canAdd(clipId: string, target: PickTarget & { text_format_id?: string | null }, exceptShotId?: string) {
     const shots = options.shots?.() ?? []
     const places = options.ticks().filter(tick => tick.clip.id === clipId && tick.shot_id !== exceptShotId).map(tick => shots.find(shot => shot.id === tick.shot_id)).filter(shot => !!shot)
-    return libraryClipFits(places, { format_id: target.format_id, text_format_id: target.text_format_id ?? null, feature_id: target.feature_id })
+    return libraryClipFits(places, { format_id: target.format_id, text_format_id: target.text_format_id ?? null, feature_id: target.feature_id, body_template_id: target.body_template_id ?? null })
   }
   /**
    * Add each chosen clip as a shot of its own under the target's beat (as if added to the list by
@@ -79,15 +88,22 @@ export function useShotLibrary(options: {
     const chosen = clipIds.map(id => clips.value.find(clip => clip.id === id)).filter((clip): clip is Row<'broll_library'> => !!clip)
     if (!chosen.length) return 0
     let order = options.nextOrder?.() ?? 0
+    // under a VO's beat: after its last shot, each with the next number there
+    const under = target.body_template_id
+      ? (options.shots?.() ?? []).filter(shot => shot.body_template_id === target.body_template_id && shot.beat === target.beat && (shot.part ?? 1) === (target.part ?? 1))
+      : []
+    let place = Math.max(0, ...under.map(shot => shot.position ?? 0))
+    let number = Math.max(0, ...under.map(shot => shot.shot_number ?? 0))
     const ok = await run(async () => {
       for (const clip of chosen) {
         const shot = must(await db.from('broll_shots').insert({
           shoot_id: options.shootId(),
           channel_id: null,
-          format_id: target.format_id,
           beat: target.beat,
-          // for the target's feature (a shot for one): only under VOs about it
-          feature_id: target.feature_id,
+          ...(target.body_template_id
+            ? { body_template_id: target.body_template_id, part: target.part ?? 1, position: ++place, shot_number: ++number }
+            // for the target's feature (a shot for one): only under VOs about it
+            : { format_id: target.format_id, feature_id: target.feature_id }),
           description: clip.description,
           product_visible: clip.product_visible,
           from_library: true,

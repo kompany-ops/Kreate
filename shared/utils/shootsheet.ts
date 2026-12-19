@@ -157,8 +157,14 @@ export const isFilmed = (show: BeatShow) => show !== 'screen'
 export interface BundleBroll {
   id?: string
   channel_id: string | null
-  /** null = a general product shot */
+  /** an older shoot's format-beat b-roll: its format (null on a VO's shot, a text format's, or older general product shots) */
   format_id?: string | null
+  /** the VO it plays under (b-roll under the VOs, Joe 2026-12-18): its template; null on older shots and text shots */
+  body_template_id?: string | null
+  /** a VO shot's section of its beat (1, or 2, 3… for a beat with more to say) */
+  part?: number
+  /** a VO shot's number under its beat and part, never changed: its folder (…/b-roll/<VO>/<beat>/<NN>) */
+  shot_number?: number | null
   beat: string
   description: string
   status: string
@@ -169,7 +175,7 @@ export interface BundleBroll {
   text_format_id?: string | null
   /** the text format (its code names the shot's folder) */
   text_format?: { code: string, name: string } | null
-  /** its place in the text format, from 1 */
+  /** the order it plays in: a VO shot's under its beat and part, a text format shot's place in its format (from 1) */
   position?: number | null
   /** a photo, not a clip (text format shots only) */
   still?: boolean
@@ -177,6 +183,45 @@ export interface BundleBroll {
 
 /** A text video format's shot (not a structured format's b-roll). */
 export const isTextShot = (shot: Pick<BundleBroll, 'text_format_id'>) => !!shot.text_format_id
+
+/** A shot under a VO's beat (b-roll under the VOs, Joe 2026-12-18), not an older shoot's format-beat b-roll. */
+export const isVoShot = (shot: Pick<BundleBroll, 'body_template_id'>) => !!shot.body_template_id
+
+/** A VO shot's place under its VO: the beat's folder name, `-p2`… for a further section ("problem", "problem-p2"). */
+export const voShotSection = (shot: Pick<BundleBroll, 'beat' | 'part'>) =>
+  `${slugify(shot.beat) || 'misc'}${(shot.part ?? 1) > 1 ? `-p${shot.part}` : ''}`
+
+/** A VO shot's VO on the shoot (its first item: every person's copy has the code and format), if it's still on it. */
+export const voOfShot = <I extends Pick<BundleItem, 'kind' | 'template_id'>>(items: I[], shot: Pick<BundleBroll, 'body_template_id'>): I | undefined =>
+  shot.body_template_id ? items.find(item => item.kind === 'body' && item.template_id === shot.body_template_id) : undefined
+
+/**
+ * A VO beat's shots in the order they play (position, then number). `shots` is the shoot's b-roll;
+ * skipped shots are left out unless `skipped`.
+ */
+export function voBeatShots<S extends Pick<BundleBroll, 'body_template_id' | 'beat' | 'part' | 'position' | 'shot_number' | 'status'>>(
+  shots: S[], templateId: string, beat: string, part = 1, { skipped = true }: { skipped?: boolean } = {}
+): S[] {
+  return shots
+    .filter(shot => shot.body_template_id === templateId && shot.beat === beat && (shot.part ?? 1) === part && (skipped || shot.status !== 'skipped'))
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || (a.shot_number ?? 0) - (b.shot_number ?? 0))
+}
+
+/**
+ * Klip holds each b-roll clip on screen for 0.8 to 1.6 s (its shot_min and shot_max), dropping the
+ * last clips that don't fit at the minimum and showing the speaker where they run out (docs/contract.md §8).
+ */
+export const BROLL_SHOT_MIN_SECONDS = 0.8
+export const BROLL_SHOT_MAX_SECONDS = 1.6
+
+/**
+ * How many shots a VO beat (one section) wants for its length: at least enough to cover it at the
+ * longest a clip holds, at most what fits at the shortest (more are dropped). Null for no length.
+ */
+export function beatShotRange(seconds: number): { min: number, max: number } | null {
+  if (!(seconds > 0)) return null
+  return { min: Math.max(1, Math.ceil(seconds / BROLL_SHOT_MAX_SECONDS - 1e-9)), max: Math.max(1, Math.floor(seconds / BROLL_SHOT_MIN_SECONDS + 1e-9)) }
+}
 
 /** A Library treatment that's on: applied to every recipe that has what it needs (§12b). */
 export interface BundleTreatment {
@@ -518,13 +563,20 @@ export function itemPath(bundle: ShootBundle, item: BundleItem, stage: ClipStage
 }
 
 /**
- * A b-roll shot's folder for one channel, each channel filming its own:
+ * A b-roll shot's folder for one channel, each channel filming its own. A VO's shot (b-roll under
+ * the VOs, Joe 2026-12-18): `<channel>/b-roll/<VO code>/<beat>[-p<part>]/<NN>`. An older shoot's:
  * `<channel>/b-roll/<beat>` for a format's shots (beats are filed by name, so the same beat in
  * different formats shares a folder) and `<channel>/b-roll/general` for general product shots.
  * B-roll for one product feature goes a level down, `…/b-roll/<beat>/<feature slug>`, and only
  * under VOs about that feature; what's directly in the beat folder is generic.
  */
-export function brollFolder(bundle: ShootBundle, shot: Pick<BundleBroll, 'format_id' | 'beat' | 'feature'> & Partial<Pick<BundleBroll, 'text_format_id' | 'text_format' | 'position'>>, channelId: string | null, stage: ClipStage = 'raw'): string {
+export function brollFolder(bundle: Pick<ShootBundle, 'brand' | 'product' | 'shoot' | 'channels' | 'items'>, shot: Pick<BundleBroll, 'format_id' | 'beat' | 'feature'> & Partial<Pick<BundleBroll, 'text_format_id' | 'text_format' | 'position' | 'body_template_id' | 'part' | 'shot_number'>>, channelId: string | null, stage: ClipStage = 'raw'): string {
+  // a VO's shot: b-roll/<VO code>/<beat>[-p<part>]/<NN>, NN its number (never its place in the order)
+  if (shot.body_template_id) {
+    const code = voOfShot(bundle.items, shot)?.code ?? 'V00'
+    const number = String(shot.shot_number ?? shot.position ?? 1).padStart(2, '0')
+    return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, channelId)}/b-roll/${code}/${voShotSection(shot)}/${number}`
+  }
   // a text format's shot: b-roll/_text/<format code>/<position> (the underscore keeps it apart from
   // any beat's folder, so a structured VO never draws on it)
   if (shot.text_format_id) return `${shootFolder(bundle)}/${stage}/${channelFolder(bundle, channelId)}/b-roll/_text/${shot.text_format?.code ?? 'TF'}/${shot.position ?? 1}`
@@ -625,12 +677,18 @@ function sortedItems(bundle: ShootBundle): BundleItem[] {
  * 2026-12-02; Live shoots can still have them) is filmed everywhere.
  */
 export function brollChannelIds(
-  bundle: { channels: { id: string }[], items: (Pick<BundleItem, 'kind' | 'status' | 'feature_slug' | 'channel_id'> & { format?: { beats: string[] } | null })[] },
-  shot: Pick<BundleBroll, 'channel_id' | 'feature' | 'format_id' | 'beat'> & Partial<Pick<BundleBroll, 'text_format_id'>>
+  bundle: { channels: { id: string }[], items: (Pick<BundleItem, 'kind' | 'status' | 'feature_slug' | 'channel_id'> & { template_id?: string, format?: { beats: string[] } | null })[] },
+  shot: Pick<BundleBroll, 'channel_id' | 'feature' | 'format_id' | 'beat'> & Partial<Pick<BundleBroll, 'text_format_id' | 'body_template_id'>>
 ): (string | null)[] {
   const channels = shot.channel_id || !bundle.channels.length ? [shot.channel_id] : bundle.channels.map(channel => channel.id)
   // a text format's shot is filmed on every channel: each channel's text videos use its own footage
   if (shot.text_format_id) return channels
+  // a VO's shot: on each channel with that VO
+  if (shot.body_template_id) {
+    return channels.filter(channelId => bundle.items.some(item =>
+      item.kind === 'body' && item.status !== 'skipped' && item.template_id === shot.body_template_id
+      && (channelId === null || item.channel_id === channelId)))
+  }
   const feature = shot.feature?.slug
   if (!feature && !shot.format_id) return channels
   return channels.filter(channelId => bundle.items.some(item =>
@@ -688,6 +746,25 @@ export function brollShortfalls(
   const round = (value: number) => Math.round(value)
   const warnings: string[] = []
   const checked = new Set<string>()
+  // b-roll under the VOs (Joe, 2026-12-18): each beat (section) plays its own shots, so say which
+  // beats have too few for their length, once per VO
+  if (bundle.broll.some(isVoShot) || bundle.shoot.status === 'draft') {
+    for (const item of bundle.items) {
+      if (item.kind !== 'body' || item.status === 'skipped' || !item.format || checked.has(item.template_id)) continue
+      checked.add(item.template_id)
+      const under = brollBeats(item.format)
+      const thin = allSections(parseBeats(scriptOf(item)))
+        .filter(section => under.includes(section.beat))
+        .flatMap((section) => {
+          const range = beatShotRange(estimateSeconds(section.script, wordsPerSecond))
+          const have = voBeatShots(bundle.broll, item.template_id, section.beat, section.part, { skipped: false }).length
+          return range && have < range.min ? [`${section.beat}${section.part > 1 ? `, part ${section.part}` : ''} has ${have} of the ${range.min}+ it needs`] : []
+        })
+      if (!thin.length) continue
+      warnings.push(`${item.code}: ${named} play${names.length > 1 ? '' : 's'} b-roll under every VO beat, and the speaker shows where a beat's shots run out: ${thin.join('; ')}. Add shots under those beats (VOs tab), or turn ${names.length > 1 ? 'them' : 'it'} off for this shoot.`)
+    }
+    return warnings
+  }
   for (const item of bundle.items) {
     if (item.kind !== 'body' || item.status === 'skipped' || !item.channel_id || !item.format) continue
     const key = `${item.code}|${item.channel_id}`
@@ -931,10 +1008,13 @@ export function buildShootsheet(bundle: ShootBundle) {
     broll: bundle.broll.filter(shot => shot.status !== 'skipped').flatMap(shot =>
       brollChannelIds(bundle, shot).map(channelId => ({
         channel: channelSlug(bundle, channelId),
-        general: !shot.format_id && !shot.text_format_id,
+        general: !shot.format_id && !shot.text_format_id && !shot.body_template_id,
         // a text video format's shot (contract §7b): its format and place in it; a still is a photo,
         // which Klip leaves unedited (only on text shots, so other plans and their hashes don't change)
         ...(shot.text_format_id ? { text_format: shot.text_format?.code ?? null, position: shot.position ?? null, kind: shot.still ? 'still' as const : 'clip' as const } : {}),
+        // a VO's shot (contract v10): its VO, the beat's section and its place in the order there
+        // (only on VO shots, so older plans and their hashes don't change)
+        ...(shot.body_template_id ? { vo: voOfShot(bundle.items, shot)?.code ?? null, part: shot.part ?? 1, position: shot.position ?? null } : {}),
         beat: shot.beat,
         /** the feature slug (its folder); null = generic */
         feature: shot.feature?.slug ?? null,
@@ -1015,7 +1095,7 @@ export function buildCsv(bundle: ShootBundle): string {
         '',
         '',
         '',
-        `[${shot.format_id ? shot.beat : 'general'}] ${shot.description}`,
+        `[${shot.body_template_id ? `${voOfShot(bundle.items, shot)?.code ?? 'VO'} ${shot.beat}${(shot.part ?? 1) > 1 ? ` part ${shot.part}` : ''} #${shot.position ?? 1}` : shot.format_id ? shot.beat : 'general'}] ${shot.description}`,
         shot.status,
         brollFolder(bundle, shot, channelId, 'raw')
       ])
@@ -1072,6 +1152,10 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * 8: the plan carries the treatments that are on (shoot sheet 7).
  * 7: VO clips are takes: `option` (which wording of the beat), `show` (face or broll) and, for a
  * standalone hook beat, `hook_type`; the plan follows shoot sheet 6.
+ * 20 (2026-12-18): b-roll under the VOs (contract v10). A shoot's structured b-roll shots belong to a
+ * VO's beat (and section), in the order they play: the plan's `broll` entries for them carry `vo`,
+ * `part` and `position` (folders `<channel>/b-roll/<VO>/<beat>[-pN]/<NN>`), and their clips carry the
+ * same, so recipes play each beat's shots in order. Older shoots' b-roll keeps its shape.
  * 19 (2026-12-04): text videos (contract v8 §7b). The plan has `text` (formats with their shots,
  * text with its lines on each channel) and its text shots in `broll` (with `text_format`, `position`
  * and `kind`); the Live manifest lists text shots' clips as b-roll clips in section
@@ -1091,7 +1175,7 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * longer carry product_visible. 3: clips carry `feature` (VOs the feature they're about, b-roll its
  * feature folder or null).
  */
-export const MANIFEST_SCHEMA_VERSION = 19
+export const MANIFEST_SCHEMA_VERSION = 20
 
 /**
  * The manifest before the edits are in (spec §14): just the plan, version 0, no clips. Written

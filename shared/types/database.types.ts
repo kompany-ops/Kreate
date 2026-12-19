@@ -588,6 +588,9 @@ export type Database = {
       }
       broll_shots: {
         Row: {
+          body_template_id: string | null
+          part: number
+          shot_number: number | null
           beat: string
           channel_id: string | null
           clips_filmed: number
@@ -610,6 +613,9 @@ export type Database = {
           text_format_id: string | null
         }
         Insert: {
+          body_template_id?: string | null
+          part?: number
+          shot_number?: number | null
           beat: string
           channel_id?: string | null
           clips_filmed?: number
@@ -632,6 +638,9 @@ export type Database = {
           text_format_id?: string | null
         }
         Update: {
+          body_template_id?: string | null
+          part?: number
+          shot_number?: number | null
           beat?: string
           channel_id?: string | null
           clips_filmed?: number

@@ -71,13 +71,18 @@ export function libraryEntries(shoot: LibraryShoot, manifest: Pick<Manifest, 'cl
     byFile.set(clip.file, [...(byFile.get(clip.file) ?? []), clip])
   }
   // two files with one name on a channel (in different beat folders) would land on one library
-  // path: those take their folder's name too, e.g. S008_result_IMG_1446.mp4
+  // path: those take their folder's name too, e.g. S008_result_IMG_1446.mp4 (a VO shot's folder,
+  // b-roll/V03/problem/02, its whole place: S008_V03-problem-02_IMG_1446.mp4)
   // (decided by the edited file, and the raw file gets the same prefix, so the two keep one stem)
   const named = new Map<string, number>()
   const nameKey = (channel: string, file: string) => `${channel}/${baseName(file)}`
   for (const [file, places] of byFile) named.set(nameKey(places[0]!.channel, file), (named.get(nameKey(places[0]!.channel, file)) ?? 0) + 1)
+  const folderName = (file: string) => {
+    const vo = file.match(/\/b-roll\/([A-Z]+\d+\/[^/]+\/\d+)\/[^/]+$/)
+    return vo ? vo[1]!.replace(/\//g, '-') : baseName(file.slice(0, file.lastIndexOf('/')))
+  }
   const prefixOf = (channel: string, file: string) => (named.get(nameKey(channel, file)) ?? 0) > 1
-    ? `${baseName(file.slice(0, file.lastIndexOf('/')))}_`
+    ? `${folderName(file)}_`
     : ''
   const entries: LibraryEntry[] = []
   for (const [file, places] of byFile) {
@@ -210,18 +215,20 @@ export function libraryCoveredChannels(groupIds: string[], channels: (string | n
 }
 
 /** Where a shot plays: its structured format's videos, or its text video format's. */
-export interface LibraryPlace { format_id: string | null, text_format_id?: string | null, feature_id: string | null }
+export interface LibraryPlace { format_id: string | null, text_format_id?: string | null, feature_id: string | null, body_template_id?: string | null }
 
 /**
  * Can a library clip go on this place too, given the shots it's on already (Joe, 2026-12-11: as long
  * as it never plays twice in one video)? Shots of different formats are never in one video, so
  * anything goes there. Within one structured format a VO is about one feature, so two shots for
  * different features never meet, but generic b-roll goes under every VO. A text video format's
- * shots all play in each of its videos.
+ * shots all play in each of its videos. A VO's shot (b-roll under the VOs) plays only in that VO's
+ * videos, so a clip can be under any other VO, never twice under one.
  */
 export function libraryClipFits(onShots: LibraryPlace[], place: LibraryPlace): boolean {
   return onShots.every((shot) => {
     if (shot.text_format_id || place.text_format_id) return shot.text_format_id !== place.text_format_id
+    if (shot.body_template_id || place.body_template_id) return shot.body_template_id !== place.body_template_id
     return shot.format_id !== place.format_id
       || (!!shot.feature_id && !!place.feature_id && shot.feature_id !== place.feature_id)
   })

@@ -11,7 +11,7 @@
 
 import type { BundleItem, ShootBundle } from './shootsheet'
 import type { BeatShow } from './shootsheet'
-import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, libraryPlan, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot } from './shootsheet'
+import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, libraryPlan, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot, voOfShot, voShotSection } from './shootsheet'
 import type { Ingredient, KlipIndex, KlipTake, TakeBlocks, TakeRole, TakeText } from './klip'
 import { BLOCKS, ingredientsFor, isDrawable, isTextIngredient, planHash, takeRole, treatmentIngredients } from './klip'
 import { DEFAULT_WORDS_PER_SECOND, beatSections, beatWordings, estimateSeconds, parseBeats, parseTakeKey, slugify, takeWording } from './slots'
@@ -253,6 +253,14 @@ export interface BrollClip extends ClipBase {
   feature: string | null
   /** the b-roll shot it was filmed for, when it was added in the checklist */
   shot: { id: string, description: string, beat: string, general: boolean } | null
+  /**
+   * b-roll under the VOs (manifest 20): the VO whose beat it plays under (its code), the beat's
+   * section (1, 2…) and the shot's place in the order there; `section` is the beat. Absent on older
+   * shoots' b-roll, which pools by `section` and `feature`.
+   */
+  vo?: string
+  part?: number
+  position?: number
 }
 
 export type ManifestClip = TakeClip | BrollClip
@@ -408,38 +416,26 @@ export function buildManifest(
   const shots = new Map(bundle.broll.filter(shot => shot.id).map(shot => [shot.id!, shot]))
   const ticksByName = new Map([...(options.brollShots ?? [])].map(([path, ticks]) => [withoutExtension(path).toLowerCase(), ticks]))
   const channelSlugOf = (id: string | null) => bundle.channels.find(channel => channel.id === id)?.slug ?? null
-  for (const clip of index.broll) {
-    if (clip.status !== 'edited' || !clip.file) continue
-    // a text format shot's folder: <channel>/b-roll/_text/<format code>/<position>/
-    const text = clip.file.match(/^([^/]+)\/b-roll\/_text\/([^/]+)\/(\d+)\/[^/]+$/)
-    const match = text ? null : clip.file.match(/^([^/]+)\/b-roll\/([^/]+)\/(?:([^/]+)\/)?[^/]+$/)
-    if (!match && !text) continue
-    const [, folderChannel, folderSection, folderFeature] = (text
-      ? [text[0], text[1], textSection(text[2]!, Number(text[3])), undefined]
-      : match) as unknown as [string, string, string, string | undefined]
-    const places: { channel: string, section: string, feature: string | null, shot: BrollClip['shot'] }[] = (ticksByName.get(withoutExtension(clip.raw_file).toLowerCase()) ?? []).flatMap((tick) => {
-      const shot = shots.get(tick.shot)
-      if (!shot) return []
-      // a text format's shot is never under a VO: its clips are in their own section (contract §7b)
-      if (shot.text_format_id) {
-        return [{
-          channel: channelSlugOf(tick.channel) ?? folderChannel,
-          section: textSection(shot.text_format?.code ?? 'TF', shot.position ?? 1),
-          feature: null,
-          shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: false }
-        }]
-      }
-      return [{
-        channel: channelSlugOf(tick.channel) ?? folderChannel,
-        section: shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
-        feature: shot.feature?.slug ?? null,
-        shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: !shot.format_id }
-      }]
-    })
-    if (!places.length) places.push({ channel: folderChannel, section: folderSection, feature: folderFeature ?? null, shot: null })
+  type Shot = (typeof bundle.broll)[number]
+  type Place = { channel: string, section: string, feature: string | null, shot: BrollClip['shot'], vo?: string, part?: number, position?: number }
+  // where a shot's clips go: a VO's shot under its VO, beat section and place in the order (b-roll
+  // under the VOs); an older shoot's under its beat (or general) and feature; a text format's in its
+  // own section, never under a VO (contract §7b)
+  const placeOf = (shot: Shot): Omit<Place, 'channel'> => ({
+    section: shot.text_format_id ? textSection(shot.text_format?.code ?? 'TF', shot.position ?? 1) : shot.format_id || shot.body_template_id ? slugify(shot.beat) || 'misc' : 'general',
+    feature: shot.body_template_id || shot.text_format_id ? null : shot.feature?.slug ?? null,
+    shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: !shot.format_id && !shot.body_template_id && !shot.text_format_id },
+    ...(shot.body_template_id ? { vo: voOfShot(bundle.items, shot)?.code ?? 'V00', part: shot.part ?? 1, position: shot.position ?? shot.shot_number ?? 1 } : {})
+  })
+  // a VO shot's folder (<channel>/b-roll/<VO>/<beat>[-pN]/<NN>/): the shot with that number there
+  const voFolderShot = (code: string, section: string, number: number) => bundle.broll.find(shot => !!shot.body_template_id
+    && voOfShot(bundle.items, shot)?.code === code && voShotSection(shot) === section && (shot.shot_number ?? shot.position) === number)
+  // each place once: a VO's shot by its own place (one file can fill shots under several VOs), an
+  // older shoot's by channel, section and feature
+  const pushPlaces = (clip: { file: string, raw_file: string, duration?: number | null }, places: Place[]) => {
     const listed = new Set<string>()
     for (const place of places) {
-      const key = `${place.channel}|${place.section}|${place.feature ?? ''}`
+      const key = place.vo ? `${place.channel}|vo|${place.shot?.id}` : `${place.channel}|${place.section}|${place.feature ?? ''}`
       if (listed.has(key)) continue
       listed.add(key)
       clips.push({
@@ -450,9 +446,34 @@ export function buildManifest(
         file: clip.file,
         raw_file: clip.raw_file,
         duration: clip.duration ?? null,
-        shot: place.shot
+        shot: place.shot,
+        ...(place.vo ? { vo: place.vo, part: place.part, position: place.position } : {})
       })
     }
+  }
+  for (const clip of index.broll) {
+    if (clip.status !== 'edited' || !clip.file) continue
+    const file = clip.file
+    // a text format shot's folder: <channel>/b-roll/_text/<format code>/<position>/
+    const text = file.match(/^([^/]+)\/b-roll\/_text\/([^/]+)\/(\d+)\/[^/]+$/)
+    // a VO shot's folder: <channel>/b-roll/<VO code>/<beat>[-pN]/<NN>/
+    const vo = text ? null : file.match(/^([^/]+)\/b-roll\/([A-Z]+\d+)\/([^/]+)\/(\d+)\/[^/]+$/)
+    const match = text || vo ? null : file.match(/^([^/]+)\/b-roll\/([^/]+)\/(?:([^/]+)\/)?[^/]+$/)
+    if (!match && !text && !vo) continue
+    const ticked: Place[] = (ticksByName.get(withoutExtension(clip.raw_file).toLowerCase()) ?? []).flatMap((tick) => {
+      const shot = shots.get(tick.shot)
+      return shot ? [{ channel: channelSlugOf(tick.channel) ?? file.split('/')[0]!, ...placeOf(shot) }] : []
+    })
+    if (vo) {
+      // dropped in by hand: the shot its folder names
+      const shot = voFolderShot(vo[2]!, vo[3]!, Number(vo[4]))
+      pushPlaces({ ...clip, file }, ticked.length ? ticked : shot ? [{ channel: vo[1]!, ...placeOf(shot) }] : [])
+      continue
+    }
+    const [, folderChannel, folderSection, folderFeature] = (text
+      ? [text[0], text[1], textSection(text[2]!, Number(text[3])), undefined]
+      : match) as unknown as [string, string, string, string | undefined]
+    pushPlaces({ ...clip, file }, ticked.length ? ticked : [{ channel: folderChannel, section: folderSection, feature: folderFeature ?? null, shot: null }])
   }
 
   // library b-roll (contract v6): each ticked clip Klip has edited, by full Dropbox path, under the
@@ -466,12 +487,10 @@ export function buildManifest(
       clips.push({
         kind: 'broll',
         channel,
-        section: shot.text_format_id ? textSection(shot.text_format?.code ?? 'TF', shot.position ?? 1) : shot.format_id ? slugify(shot.beat) || 'misc' : 'general',
-        feature: shot.feature?.slug ?? null,
+        ...placeOf(shot),
         file: clip.file,
         raw_file: clip.raw_file,
-        duration: sidecar.duration ?? (tick?.clip.duration === null || tick?.clip.duration === undefined ? null : Number(tick.clip.duration)),
-        shot: { id: shot.id!, description: shot.description, beat: shot.beat, general: !shot.format_id }
+        duration: sidecar.duration ?? (tick?.clip.duration === null || tick?.clip.duration === undefined ? null : Number(tick.clip.duration))
       })
     }
   }

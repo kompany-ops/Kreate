@@ -3,7 +3,7 @@ import type { BrollShot } from '#shared/utils/loadShoot'
 import type { LoadedShoot } from '#shared/utils/loadShoot'
 import type { BundleItem, ShotGroup } from '#shared/utils/shootsheet'
 import type { Beat } from '#shared/utils/slots'
-import { PRODUCT_STILL_OWNER, brollChannelIds, brollWanted, clipSpotInfo, stillFolder } from '#shared/utils/shootsheet'
+import { PRODUCT_STILL_OWNER, brollChannelIds, brollWanted, clipSpotInfo, stillFolder, voOfShot } from '#shared/utils/shootsheet'
 import { libraryCoveredChannels } from '#shared/utils/brollLibrary'
 import type { Row } from '#shared/types/models'
 
@@ -174,16 +174,29 @@ const cardShots = (shot: Row<'broll_shots'>) => filmGroupOf(visibleBroll.value, 
 const cardDone = (card: BrollCard) => card.shots.every(shot => shot.status === 'skipped' || brollDoneInView(shot))
 const cardSkipped = (card: BrollCard) => card.shots.every(shot => shot.status === 'skipped')
 
-/** B-roll by beat, then each text video format's shots in order; shots filmed together are one card. */
+/**
+ * B-roll by VO and beat, in the order it plays (b-roll under the VOs; an older shoot's by beat),
+ * then each text video format's shots in order; shots filmed together are one card, under the first.
+ */
 const brollGroups = computed(() => {
-  const groupOfShot = (shot: Row<'broll_shots'>) => shot.text_format_id ?? `beat:${shot.beat}`
-  const keys = [...new Set(visibleBroll.value.map(groupOfShot))].sort((a, b) => Number(!a.startsWith('beat:')) - Number(!b.startsWith('beat:')))
+  const voCode = (shot: Row<'broll_shots'>) => voOfShot(bundle.value.items, shot)?.code ?? 'VO'
+  const groupOfShot = (shot: Row<'broll_shots'>) => shot.text_format_id
+    ?? (shot.body_template_id ? `vo:${voCode(shot)}:${shot.beat}:${shot.part ?? 1}` : `beat:${shot.beat}`)
+  // a VO's beats in its format's order
+  const beatIndex = (shot: Row<'broll_shots'>) => voOfShot(bundle.value.items, shot)?.format?.beats.indexOf(shot.beat) ?? 0
+  const rank = (key: string) => key.startsWith('vo:') ? 0 : key.startsWith('beat:') ? 1 : 2
+  const firstOf = new Map(visibleBroll.value.map(shot => [groupOfShot(shot), shot]))
+  const keys = [...firstOf.keys()].sort((a, b) => rank(a) - rank(b) || (rank(a) === 0
+    ? voCode(firstOf.get(a)!).localeCompare(voCode(firstOf.get(b)!), 'en', { numeric: true })
+      || beatIndex(firstOf.get(a)!) - beatIndex(firstOf.get(b)!)
+      || (firstOf.get(a)!.part ?? 1) - (firstOf.get(b)!.part ?? 1)
+    : 0))
   const placed = new Set<string>()
   return keys.map((key) => {
     const format = bundle.value.text?.formats.find(entry => entry.id === key)
     const shots = visibleBroll.value
       .filter(shot => groupOfShot(shot) === key)
-      .sort((a, b) => format ? (a.position ?? 0) - (b.position ?? 0) : a.sort_order - b.sort_order)
+      .sort((a, b) => format || key.startsWith('vo:') ? (a.position ?? 0) - (b.position ?? 0) || (a.shot_number ?? 0) - (b.shot_number ?? 0) : a.sort_order - b.sort_order)
     const cards: BrollCard[] = []
     for (const shot of shots) {
       if (shot.film_group && placed.has(shot.film_group)) continue
@@ -191,7 +204,13 @@ const brollGroups = computed(() => {
       const card = { key: shot.film_group ?? shot.id, shots: cardShots(shot) }
       if (stillToDo(card.key, cardDone(card))) cards.push(card)
     }
-    return { title: format ? `${format.code} · ${format.name} (text video)` : key.slice(5), cards }
+    const vo = key.startsWith('vo:') ? firstOf.get(key)! : null
+    return {
+      title: format ? `${format.code} · ${format.name} (text video)`
+        : vo ? `${voCode(vo)} · ${vo.beat}${(vo.part ?? 1) > 1 ? `, part ${vo.part}` : ''}`
+          : key.slice(5),
+      cards
+    }
   }).filter(group => group.cards.length)
 })
 
