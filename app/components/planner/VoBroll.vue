@@ -3,6 +3,7 @@ import type { Row, Update } from '#shared/types/models'
 import type { LoadedShoot, BrollShot } from '#shared/utils/loadShoot'
 import type { ShotGroup } from '#shared/utils/shootsheet'
 import type { ShotLibrary } from '~/composables/useShotLibrary'
+import type { ClipPatch } from '~/components/library/ClipEditor.vue'
 import { brollBeats, brollChannelIds, voBeatShots, voOfShot } from '#shared/utils/shootsheet'
 
 // A VO's b-roll, written under it (Joe, 2026-12-18): each beat filmed over b-roll (and each further
@@ -150,6 +151,21 @@ async function useFrom(section: Section, id: string) {
 
 const libraryClipOf = (shot: Row<'broll_shots'>) => props.library.tickedFor(shot)[0]?.clip ?? null
 const libraryOpenHere = computed(() => props.libraryOpen && !props.locked)
+const channelName = (id: string) => props.bundle.channels.find(entry => entry.id === id)?.name
+// a library clip's details (description, channels) are edited from here as in the Library (admins);
+// this shoot's library shots of it take its new description
+const editingClip = ref<Row<'broll_library'> | null>(null)
+async function clipEdited(patch: ClipPatch) {
+  const clip = editingClip.value
+  if (!clip) return
+  props.library.updateClip(clip.id, patch)
+  const ids = (props.bundle.libraryBroll ?? []).filter(tick => tick.clip.id === clip.id).map(tick => tick.shot_id)
+  const shots = props.bundle.broll.filter(shot => shot.from_library && ids.includes(shot.id)).map(shot => shot.id)
+  await run(async () => {
+    if (shots.length) must(await db.from('broll_shots').update({ description: patch.description }).in('id', shots))
+    emit('changed')
+  })
+}
 const filmedOn = (shot: BrollShot) => brollChannelIds(props.bundle, shot)
 
 const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
@@ -215,6 +231,24 @@ const noProductTitle = 'No product in this shot: its clips go to the general b-r
               <UIcon name="i-lucide-library" class="size-4 shrink-0 text-primary" />
               <span class="min-w-40 flex-1 text-sm text-default" :title="shot.description">{{ libraryClipOf(shot)?.description || shot.description || 'Library clip' }}</span>
               <UBadge label="Library" color="primary" variant="subtle" size="sm" title="A clip an earlier shoot filmed: nobody films it" />
+              <UBadge
+                v-if="libraryClipOf(shot)"
+                :label="libraryChannelsLabel(libraryClipOf(shot)!, channelName)"
+                title="The channels whose videos use it (Edit to change)"
+                color="neutral"
+                variant="outline"
+                size="sm"
+              />
+              <UButton
+                v-if="isAdmin && libraryClipOf(shot) && props.library.clipById(libraryClipOf(shot)!.id)"
+                icon="i-lucide-tag"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                aria-label="Edit this library clip"
+                title="Edit the clip: its channels and description"
+                @click="editingClip = props.library.clipById(libraryClipOf(shot)!.id)"
+              />
               <UButton
                 v-if="libraryClipOf(shot)"
                 icon="i-lucide-play"
@@ -277,5 +311,6 @@ const noProductTitle = 'No product in this shot: its clips go to the general b-r
         </div>
       </div>
     </div>
+    <LibraryClipEditor v-model:clip="editingClip" @saved="clipEdited" />
   </div>
 </template>
