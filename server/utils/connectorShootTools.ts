@@ -124,7 +124,7 @@ const wordingsArg = z.array(z.string().min(1).max(1000)).max(5).optional()
  * When linking b-roll shots saves filming and when it costs b-roll: a clip never plays twice in
  * one video, so one clip only fills places that are never in the same video.
  */
-const BROLL_SHARING = 'Shots are never linked: one clip that fits several shots (structured or text) is ticked against each on the checklist when filming, so it\'s filmed once.'
+const BROLL_SHARING = 'One clip that fits several shots (structured or text) can be ticked against each on the checklist when filming, so it\'s filmed once; shots used under several VOs are filmed together (same_as, film_with).'
 /** b-roll under the VOs (Joe, 2026-12-18) */
 const BROLL_UNDER_VOS = 'B-roll is written under the VOs: each shot belongs to one VO\'s beat (and section, for a beat with more to say), in the order it plays (order 1, 2…), and is filmed on every channel with that VO. Each beat plays its own shots in order, cut to fit (Klip holds a clip 0.8 to 1.6 s: fewer shots than the beat\'s length needs leave the speaker showing, more are dropped from the end); hooks and CTAs have no b-roll, and there are no general product shots or feature tags. The same shot under another VO is one shot filmed together (same_as on add_broll, or film_with). Older shoots past draft keep b-roll by format and beat (section, feature).'
 
@@ -845,7 +845,7 @@ export function registerShootTools(kit: ShootToolKit) {
       added: added.map(shot => ({ id: shot.id, section: codeOf(shot.format_id), beat: shot.beat, description: shot.description })),
       organisation: org.name,
       shoot: bundle.shoot.code,
-      link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
+      link: link(`${paths.shoot(bundle.shoot.code)}?tab=${underVos(bundle) ? 'vos' : 'broll'}`)
     })
   }))
 
@@ -942,7 +942,7 @@ export function registerShootTools(kit: ShootToolKit) {
       updated: changed.length,
       organisation: org.name,
       shoot: bundle.shoot.code,
-      link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
+      link: link(`${paths.shoot(bundle.shoot.code)}?tab=${underVos(bundle) ? 'vos' : 'broll'}`)
     })
   }))
 
@@ -979,13 +979,13 @@ export function registerShootTools(kit: ShootToolKit) {
     }
     if (!targets.length) return failure('Nothing to remove.')
     for (let i = 0; i < targets.length; i += 200) check(await db.from('broll_shots').delete().in('id', targets.slice(i, i + 200).map(shot => shot.id)))
-    return text({ removed: targets.length, organisation: org.name, shoot: bundle.shoot.code, link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`) })
+    return text({ removed: targets.length, organisation: org.name, shoot: bundle.shoot.code, link: link(`${paths.shoot(bundle.shoot.code)}?tab=${underVos(bundle) ? 'vos' : 'broll'}`) })
   }))
 
   // --- the b-roll libraries -----------------------------------------------------------------------------
   server.registerTool('get_broll_library', {
     title: 'Get b-roll library',
-    description: 'B-roll earlier shoots filmed that this shoot can use instead of filming it again (B-roll libraries: the product\'s library, and the general one for clips without the product in them). For each of the shoot\'s b-roll shots, the library clips that fit it, best first: the most alike description, then this product\'s before general ones; `good` ones are worth suggesting, `on_shoot` ones are on the shoot already. Library clips have no beats or features: a shoot puts one under whatever beat suits it. Library shots (a library clip on the list as a shot of its own) say so, with their feature (the VOs they play under) and the clip\'s channels. Add clips with use_library_broll; list_broll_library shows the whole library.',
+    description: 'B-roll earlier shoots filmed that this shoot can use instead of filming it again (B-roll libraries: the product\'s library, and the general one for clips without the product in them). For each of the shoot\'s b-roll shots, the library clips that fit it, best first: the most alike description, then this product\'s before general ones; `good` ones are worth suggesting, `on_shoot` ones are on the shoot already. Library clips have no beats or features: a shoot puts one under whatever beat suits it. Library shots (a library clip on the list as a shot of its own) say so, with the VO and beat they play under (an older shoot\'s: their feature) and the clip\'s channels. Add clips with use_library_broll; list_broll_library shows the whole library.',
     inputSchema: z.object({ shoot: shootArg, organisation: organisationArg }),
     annotations: { readOnlyHint: true }
   }, guarded(async ({ shoot: code }: { shoot: string, organisation?: string }, org, db) => {
@@ -1003,7 +1003,9 @@ export function registerShootTools(kit: ShootToolKit) {
         beat: shot.beat,
         description: shot.description,
         library_shot: true,
-        feature: features.find(feature => feature.id === shot.feature_id)?.name ?? 'generic',
+        ...(shot.body_template_id
+          ? { vo: voOfShot(bundle.items, shot)?.code ?? null, part: (shot.part ?? 1) > 1 ? shot.part : undefined }
+          : { feature: features.find(feature => feature.id === shot.feature_id)?.name ?? 'generic' }),
         clip_id: clip?.id,
         channels: clip ? channelsOf(clip) : undefined
       }
@@ -1027,7 +1029,7 @@ export function registerShootTools(kit: ShootToolKit) {
           good: match.good
         }))
       }),
-      link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
+      link: link(`${paths.shoot(bundle.shoot.code)}?tab=${underVos(bundle) ? 'vos' : 'broll'}`)
     })
   }))
 
@@ -1279,7 +1281,7 @@ export function registerShootTools(kit: ShootToolKit) {
       ...(added.length ? { library_shots_added: added } : {}),
       ...(filled ? { text_shots_filled: filled } : {}),
       ...(removed ? { removed } : {}),
-      link: link(`${paths.shoot(bundle.shoot.code)}?tab=broll`)
+      link: link(`${paths.shoot(bundle.shoot.code)}?tab=${underVos(bundle) ? 'vos' : 'broll'}`)
     })
   }))
 
