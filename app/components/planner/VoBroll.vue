@@ -3,15 +3,15 @@ import type { Row, Update } from '#shared/types/models'
 import type { LoadedShoot, BrollShot } from '#shared/utils/loadShoot'
 import type { ShotGroup } from '#shared/utils/shootsheet'
 import type { ShotLibrary } from '~/composables/useShotLibrary'
-import { beatShotRange, brollBeats, brollChannelIds, voBeatShots, voOfShot } from '#shared/utils/shootsheet'
+import { brollBeats, brollChannelIds, voBeatShots, voOfShot } from '#shared/utils/shootsheet'
 
 // A VO's b-roll, written under it (Joe, 2026-12-18): each beat filmed over b-roll (and each further
 // section of one) lists its shots in the order they play, so the VO reads as the video it makes.
 // A shot is filmed on every channel with this VO, into b-roll/<VO>/<beat>[-pN]/<NN> (NN never
 // changes, so moving a shot only changes the order). "Use one from another VO" puts the same shot
 // here too: one shot filmed together (Film with…), one clip for both. Library clips are shots of
-// their own, never filmed. Each beat says how many shots its length wants: Klip holds a clip 0.8
-// to 1.6 s, so fewer leave the speaker showing, more are dropped from the end.
+// their own, never filmed. How many shots a beat's length wants is the calculator's warning, not a
+// badge here (Joe, 2026-12-19: Film with… says enough at a glance).
 const props = defineProps<{
   group: ShotGroup
   bundle: LoadedShoot
@@ -26,36 +26,27 @@ const emit = defineEmits<{ changed: [] }>()
 
 const db = useDb()
 const run = useAction()
-const { settings } = useRefData()
 const { isAdmin } = useAccess()
 const primary = computed(() => props.group.items[0]!)
 const templateId = computed(() => props.group.template_id)
 /** the team writes b-roll (cast tick it off on set) */
 const editable = computed(() => isAdmin.value && !props.locked)
-const pace = computed(() => Number(settings.value?.words_per_second) || DEFAULT_WORDS_PER_SECOND)
 
-/** the VO's beats filmed over b-roll, each section on its own: its words, length and shots */
+/** the VO's beats filmed over b-roll, each section on its own: its words and shots */
 const sections = computed(() => {
   const format = primary.value.format
   if (!format) return []
   const under = brollBeats(format)
   return allSections(parseBeats(primary.value.script_snapshot))
     .filter(section => under.includes(section.beat))
-    .map((section) => {
-      const seconds = estimateSeconds(section.script, pace.value)
-      const shots = voBeatShots(props.bundle.broll, templateId.value, section.beat, section.part)
-      return {
-        key: `${section.beat}#${section.part}`,
-        beat: section.beat,
-        part: section.part,
-        label: section.part > 1 ? `${section.beat}, part ${section.part}` : section.beat,
-        script: section.script,
-        seconds,
-        range: beatShotRange(seconds),
-        shots,
-        playing: shots.filter(shot => shot.status !== 'skipped').length
-      }
-    })
+    .map(section => ({
+      key: `${section.beat}#${section.part}`,
+      beat: section.beat,
+      part: section.part,
+      label: section.part > 1 ? `${section.beat}, part ${section.part}` : section.beat,
+      script: section.script,
+      shots: voBeatShots(props.bundle.broll, templateId.value, section.beat, section.part)
+    }))
 })
 /** this VO's shots under a beat or section it no longer has (a section taken off): listed to remove */
 const strays = computed(() => props.bundle.broll.filter(shot => shot.body_template_id === templateId.value
@@ -156,24 +147,11 @@ async function useFrom(section: Section, id: string) {
     emit('changed')
   }, other.from_library ? 'Library clip added here too' : `Filmed together with ${codeOf(other)}'s shot`)
 }
-/** the other VOs' beats a shot is also under (filmed together) */
-const alsoUnder = (shot: BrollShot) => shot.film_group
-  ? props.bundle.broll.filter(other => other.film_group === shot.film_group && other.id !== shot.id).map(other => `${codeOf(other)} ${other.beat}${(other.part ?? 1) > 1 ? ` part ${other.part}` : ''}`)
-  : []
 
 const libraryClipOf = (shot: Row<'broll_shots'>) => props.library.tickedFor(shot)[0]?.clip ?? null
 const libraryOpenHere = computed(() => props.libraryOpen && !props.locked)
 const filmedOn = (shot: BrollShot) => brollChannelIds(props.bundle, shot)
 
-function coverage(section: Section): { text: string, color: 'warning' | 'neutral' | 'success' } | null {
-  if (!section.range) return null
-  const { min, max } = section.range
-  const wants = min === max ? `${min}` : `${min}–${max}`
-  const text = `about ${Math.round(section.seconds)}s · ${section.playing} shot${section.playing === 1 ? '' : 's'} · wants ${wants}`
-  if (section.playing < min) return { text: `${text}: the speaker shows where they run out`, color: 'warning' }
-  if (section.playing > max) return { text: `${text}: the last ${section.playing - max} won't fit`, color: 'warning' }
-  return { text, color: 'success' }
-}
 const productTitle = 'The product is in this shot: its clips go to this product\'s b-roll library when the shoot goes Live. Click if it isn\'t.'
 const noProductTitle = 'No product in this shot: its clips go to the general b-roll library, for any product. Click if the product is in it.'
 </script>
@@ -195,7 +173,6 @@ const noProductTitle = 'No product in this shot: its clips go to the general b-r
       <div v-for="section in sections" :key="section.key" class="space-y-1.5 px-3 py-2">
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-semibold text-highlighted uppercase">{{ section.label }}</span>
-          <UBadge v-if="coverage(section)" :label="coverage(section)!.text" :color="coverage(section)!.color" variant="subtle" size="sm" />
           <div v-if="editable" class="ml-auto flex flex-wrap gap-1">
             <USelectMenu
               v-if="otherShots(section).length"
@@ -269,15 +246,6 @@ const noProductTitle = 'No product in this shot: its clips go to the general b-r
                 :title="shot.product_visible === false ? noProductTitle : productTitle"
                 :aria-label="shot.product_visible === false ? 'Mark the product as in this shot' : 'Mark this shot as having no product in it'"
                 @click="update(shot, { product_visible: shot.product_visible === false })"
-              />
-              <UBadge
-                v-if="alsoUnder(shot).length"
-                :label="`Also ${alsoUnder(shot).join(', ')}`"
-                icon="i-lucide-link"
-                color="secondary"
-                variant="subtle"
-                size="sm"
-                title="Filmed together: one clip plays under each"
               />
               <UBadge v-if="!filmedOn(shot).length" label="Nobody films it: the VO is skipped everywhere" icon="i-lucide-triangle-alert" color="warning" variant="subtle" size="sm" />
               <PlannerFilmWith v-if="editable" :shot="shot" :shots="props.bundle.broll" :label-of="(entry) => shotLabel(props.bundle.broll.find(row => row.id === entry.id) ?? { body_template_id: null, beat: '', part: 1, description: '' })" @changed="emit('changed')" />

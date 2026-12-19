@@ -51,9 +51,6 @@ const leadPlace = (shot: BrollShot) => {
   const lead = props.bundle.broll.find(other => other.id === leadOf.value.get(shot.film_group ?? ''))
   return lead ? placeOf(lead) : null
 }
-const alsoUnder = (shot: BrollShot) => shot.film_group
-  ? props.bundle.broll.filter(other => other.film_group === shot.film_group && other.id !== shot.id && other.body_template_id).map(placeOf)
-  : []
 
 /** shots to film: VO shots that aren't library clips, each filmed-together group once */
 const toFilm = computed(() => props.bundle.broll.filter(shot => shot.body_template_id && !shot.from_library && shot.status !== 'skipped' && isLead(shot)).length)
@@ -108,7 +105,6 @@ async function remove(shot: BrollShot) {
               </template>
               <template v-else>
                 <span class="min-w-40 flex-1" :class="shot.description ? 'text-default' : 'text-warning'">{{ shot.description || 'Not described yet' }}</span>
-                <UBadge v-if="alsoUnder(shot).length" :label="`Also ${alsoUnder(shot).join(', ')}`" icon="i-lucide-link" color="secondary" variant="subtle" size="sm" />
                 <UBadge v-if="shot.product_visible === false" label="No product" icon="i-lucide-eye-off" color="neutral" variant="subtle" size="sm" />
                 <UBadge
                   v-if="props.bundle.channels.length > 1 && filmedOn(shot).length"
