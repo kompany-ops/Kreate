@@ -544,7 +544,7 @@ function skipCard(card: BrollCard) {
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 const reloadSoon = () => {
   clearTimeout(reloadTimer)
-  reloadTimer = setTimeout(() => refresh().catch(() => {}), 400)
+  reloadTimer = setTimeout(() => refresh().then(healTicks).catch(() => {}), 400)
 }
 const shootRef = () => ({ code: shoot.value.code, id: shoot.value.id, revertedAt: shoot.value.reverted_at })
 // reverted (on any phone) while this one has the checklist open: drop the clips saved before
@@ -566,7 +566,30 @@ onMounted(async () => {
     .subscribe()
   document.addEventListener('visibilitychange', onVisible)
   stopClips = await loadClips(shootRef(), reloadSoon).catch(() => undefined)
+  await healTicks()
 })
+
+/**
+ * Ticks that never landed: a clip is saved and shared, then ticking its take off fails (the phone
+ * lost its connection in between) and nothing tries again (Joe 2026-12-26: S016's 42 VOs stayed
+ * planned with every clip in). Each time the checklist loads, every item with a clip for each of
+ * its takes is ticked off: an admin's for everyone, a member's for their own.
+ */
+let healing = false
+async function healTicks() {
+  if (healing || !['shooting', 'filmed'].includes(shoot.value.status)) return
+  const due = bundle.value.items.filter(item => item.status === 'planned'
+    && (isAdmin.value || (!!mine.value && item.person_id === mine.value.id))
+    && itemBeats(item).every(beat => taken(clipTarget.item(item.id, beat))))
+  if (!due.length) return
+  healing = true
+  try {
+    const { error } = await db.from('shoot_items').update({ status: 'filmed' }).in('id', due.map(item => item.id)).eq('status', 'planned')
+    if (!error) for (const item of due) item.status = 'filmed'
+  } finally {
+    healing = false
+  }
+}
 onBeforeUnmount(() => {
   stopClips?.()
   if (live) db.removeChannel(live)
