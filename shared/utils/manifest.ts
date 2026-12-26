@@ -31,10 +31,14 @@ export const isClip = (path: string) => isMedia(path) && !isBlockFile(path)
 /** A take's file relative to raw/ or edited/, without extension: "topdognix/vo/joe/problem/V01". */
 export const spotPath = (bundle: ShootBundle, item: BundleItem, beat: string | null): string => takeSpot(bundle, item, beat)
 
-/** Every take the shoot's filmed items need: one per item per beat (hooks and CTAs one). */
+/**
+ * Every take the shoot's items need: one per item per beat (hooks and CTAs one). Every item that
+ * isn't skipped, as in the plan Klip is given (a take filmed but not ticked off on the checklist
+ * still counts: Joe 2026-12-26, S016 went Live with no recipes because none was ticked).
+ */
 export function expectedSpots(bundle: ShootBundle) {
   return bundle.items
-    .filter(item => item.status === 'filmed')
+    .filter(item => item.status !== 'skipped')
     .flatMap(item => itemBeats(item).map(beat => ({ item, beat, spot: spotPath(bundle, item, beat), role: takeRole(item, beat) })))
 }
 

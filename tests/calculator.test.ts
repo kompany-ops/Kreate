@@ -100,6 +100,14 @@ describe('calculate: time and recordings', () => {
 })
 
 describe('calculate: warnings and b-roll', () => {
+  it('doesn\'t ask for hooks on a channel whose VOs are all standalone (they have their own)', () => {
+    const result = calculate(base([
+      { personId: 'joe', channelId: 'nix', kind: 'body', standalone: true, beats: 3 },
+      { personId: 'joe', channelId: 'whiskey', kind: 'body', beats: 3 }
+    ], { people: [people[0]!] }))
+    expect(result.warnings.filter(warning => warning.includes('has no hooks'))).toEqual(['whiskey has no hooks', 'both has no hooks'])
+  })
+
   it('warns about items off the shoot\'s channels and channels with no hooks', () => {
     const result = calculate(base([
       { personId: 'joe', channelId: 'nix', kind: 'hook' },

@@ -307,7 +307,10 @@ export function calculate(input: CalcInput): CalcResult {
 
   for (const channel of perChannel) {
     channel.submissions = Math.round(channel.recipes * input.submissionRate)
-    if (channel.hooks === 0 && items.length) warn(`${channel.name} has no hooks`)
+    // a standalone VO has its own hook: a channel whose VOs are all standalone needs no Library hooks
+    const vos = items.filter(item => item.kind === 'body' && item.channelId === channel.id)
+    const ownHooks = vos.length > 0 && vos.every(item => item.standalone)
+    if (channel.hooks === 0 && items.length && !ownHooks) warn(`${channel.name} has no hooks`)
   }
   const sum = <T>(rows: T[], pick: (row: T) => number) => rows.reduce((total, row) => total + pick(row), 0)
   const recipes = sum(perChannel, c => c.recipes)

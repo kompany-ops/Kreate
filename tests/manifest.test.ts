@@ -124,6 +124,18 @@ describe('checkEdits', () => {
 })
 
 describe('buildManifest', () => {
+  it('takes every item that isn\'t skipped, ticked off on the checklist or not (as the plan Klip edits)', () => {
+    const b = bundle()
+    // nothing ticked off: the clips were uploaded, the ticks never landed (S016, 2026-12-26)
+    const unticked = { ...b, items: b.items.map(entry => entry.status === 'skipped' ? entry : { ...entry, status: 'planned' }) }
+    const manifest = buildManifest(unticked, index(unticked), { version: 1, generatedAt: '2026-10-21T10:00:00Z' })
+    expect(manifest.clips.filter(clip => clip.kind !== 'broll').map(clip => `${clip.code} ${clip.beat ?? ''}`.trim())).toEqual(['H01', 'V01 problem', 'V01 product', 'C01'])
+    // and Check edits looks for them all
+    const klip = index(unticked)
+    expect(checkEdits(unticked, raw, editedOf(klip), { ...klip, takes: klip.takes.filter(take => !take.spot.endsWith('C01')) }).problems)
+      .toEqual(['C01 (Joe, topdognix): not edited yet (no take at topdognix/ctas/joe/C01)', 'Not edited yet: topdognix/ctas/joe/C01.mov'])
+  })
+
   it('indexes every take with its role, script, files, blocks and length, and the b-roll with its shot', () => {
     const b = bundle()
     const manifest = buildManifest(b, index(b), {
