@@ -147,9 +147,22 @@ async function check() {
       dropboxListFiles(`${base.value}/raw`),
       dropboxListFiles(`${base.value}/edited`),
       dropboxReadText(`${base.value}/edited/_klip.json`),
-      db.from('shoot_clips').select('target, path, state').eq('shoot_id', shoot.value.id)
+      db.from('shoot_clips').select('target, path, state, file_name').eq('shoot_id', shoot.value.id)
     ])
     const rows = clipRows.data ?? []
+    // a b-roll clip still marked saved on a phone whose file is already in its channel's b-roll in
+    // raw/ finished uploading (the phone closed before it said so): count it as uploaded, there
+    for (const row of rows) {
+      if (row.state !== 'saved' || row.path || !row.target.startsWith('broll:') || !row.file_name) continue
+      const channelId = row.target.split(':')[2]
+      const slug = channelId && channelId !== 'shared' ? channelFolder(props.bundle, channelId) : null
+      const name = row.file_name.toLowerCase()
+      const found = raw.filter((file) => {
+        const relative = relativeToStage(props.bundle, file.path, status.root, 'raw')?.toLowerCase()
+        return !!relative && relative.endsWith(`/${name}`) && relative.includes('/b-roll/') && (!slug || relative.startsWith(`${slug}/`))
+      })
+      if (found.length === 1) Object.assign(row, { state: 'uploaded', path: found[0]!.path })
+    }
     // every b-roll shot (and channel) each uploaded clip is ticked for, by its place in raw/: one
     // file can fill shots on several channels and beats
     brollShots = new Map()
@@ -187,7 +200,8 @@ async function check() {
       parseLibrarySidecar(await dropboxReadText(`${file.startsWith(rootPrefix) ? file.slice(rootPrefix.length) : file}.klip.json`).catch(() => null))
     ] as const)))
     result.value = checkEdits(handedOff.value, raw.map(file => file.path), edited.map(file => file.path), read, {
-      onPhones: rows.filter(row => row.state === 'saved').length,
+      // by name, each clip once (a clip filmed for several shots has a row for each)
+      onPhones: [...new Set(rows.filter(row => row.state === 'saved').map(row => row.file_name || 'a clip'))],
       // the plan Klip was given
       planHash: latest.value?.data.plan_hash ?? planHash(handedOff.value),
       librarySidecars

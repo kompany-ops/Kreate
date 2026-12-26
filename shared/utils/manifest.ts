@@ -11,7 +11,7 @@
 
 import type { BundleItem, ShootBundle } from './shootsheet'
 import type { BeatShow } from './shootsheet'
-import { MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, libraryPlan, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot, voOfShot, voShotSection } from './shootsheet'
+import { KIND_FOLDER, MANIFEST_SCHEMA_VERSION, beatShow, brollFolder, buildShootsheet, channelFolder, isStandalone, itemBeats, libraryPlan, linkedCodes, resolveItemScript, shootFolder, takeLabel, takeSpot, voOfShot, voShotSection } from './shootsheet'
 import type { Ingredient, KlipIndex, KlipTake, TakeBlocks, TakeRole, TakeText } from './klip'
 import { BLOCKS, ingredientsFor, isDrawable, isTextIngredient, planHash, takeRole, treatmentIngredients } from './klip'
 import { DEFAULT_WORDS_PER_SECOND, beatSections, beatWordings, estimateSeconds, parseBeats, parseTakeKey, slugify, takeWording } from './slots'
@@ -95,12 +95,35 @@ export function parseLibrarySidecar(text: string | null): LibrarySidecar | null 
   }
 }
 
+/**
+ * The skipped take a raw file is filed under, as "V11 (Jess, topdogarlo)", or null. A take's files
+ * sit at `<channel>/<kind>/<person>/[<beat>/]<code>[-…].<ext>` (takeSpot), so a file matches a
+ * skipped item with the same channel, kind, person and code. Only when no take on the plan has it.
+ */
+export function skippedTakeOf(bundle: ShootBundle, file: string): string | null {
+  const parts = file.split('/')
+  if (parts.length < 4) return null
+  const [channel, kind, person] = parts
+  const code = parts.at(-1)!.replace(/\.[^.]+$/, '').split('-')[0]!.toUpperCase()
+  const live = (item: BundleItem) => item.status !== 'skipped'
+  const matches = bundle.items.filter(item => item.code.toUpperCase() === code
+    && KIND_FOLDER[item.kind] === kind
+    && channelFolder(bundle, item.channel_id) === channel
+    && (bundle.people.find(p => p.id === item.person_id)?.slug ?? 'unknown') === person)
+  const skipped = matches.find(item => !live(item))
+  if (!skipped || matches.some(live)) return null
+  const name = bundle.people.find(p => p.id === skipped.person_id)?.name ?? 'someone'
+  const channelName = bundle.channels.find(c => c.id === skipped.channel_id)?.name ?? 'no channel'
+  return `${skipped.code} (${name}, ${channelName})`
+}
+
 export function checkEdits(
   bundle: ShootBundle,
   raw: string[],
   edited: string[],
   index: KlipIndex | null | { error: string },
-  options: { onPhones?: number, planHash?: string, librarySidecars?: Map<string, LibrarySidecar | null> } = {}
+  /** `onPhones`: the clips saved on a phone and not uploaded yet, by name (one clip filling several spots once), or how many */
+  options: { onPhones?: number | string[], planHash?: string, librarySidecars?: Map<string, LibrarySidecar | null> } = {}
 ): EditsCheck {
   const problems: string[] = []
   const warnings: string[] = []
@@ -109,7 +132,11 @@ export function checkEdits(
   const list = (files: string[]) => files.slice(0, 6).join(', ') + (files.length > 6 ? `… (${files.length - 6} more)` : '')
   const rawMedia = raw.filter(isMedia)
   const done = (editedClips = 0) => ({ ok: !problems.length, problems, warnings, rawClips: rawMedia.length, editedClips })
-  if (options.onPhones) problems.push(`${options.onPhones} clip${options.onPhones === 1 ? ' is' : 's are'} still on phones: upload them first`)
+  const onPhones = Array.isArray(options.onPhones) ? options.onPhones.length : options.onPhones ?? 0
+  if (onPhones) {
+    const named = Array.isArray(options.onPhones) ? ` (${list(options.onPhones)})` : ''
+    problems.push(`${onPhones} clip${onPhones === 1 ? ' is' : 's are'} still on phones${named}: upload them from the checklist on the phone that has them`)
+  }
 
   if (!index) {
     problems.push('Klip hasn\'t finished: there\'s no edited/_klip.json yet')
@@ -180,7 +207,21 @@ export function checkEdits(
   const duplicates = index.unknown.filter(entry => entry.reason === 'duplicate').map(entry => entry.raw_file)
   const noSpot = index.unknown.filter(entry => entry.reason === 'no spot').map(entry => entry.raw_file)
   if (duplicates.length) problems.push(`More than one file at the same place in raw/, so Klip edited none of them: ${list(duplicates)}`)
-  if (noSpot.length) problems.push(`In raw/ but not where any take or b-roll goes (renamed or misplaced?): ${list(noSpot)}`)
+  // a file filed under a take that was skipped on the checklist (its folder and code match) isn't
+  // misplaced: the plan leaves skipped takes out, so Klip had nowhere to put it. It can't break a video.
+  const skippedFiles = new Map<string, string[]>()
+  const misplaced: string[] = []
+  for (const file of noSpot) {
+    const take = skippedTakeOf(bundle, file)
+    if (!take) misplaced.push(file)
+    else skippedFiles.set(take, [...(skippedFiles.get(take) ?? []), file])
+  }
+  if (misplaced.length) problems.push(`In raw/ but not where any take or b-roll goes (renamed or misplaced?): ${list(misplaced)}`)
+  if (skippedFiles.size) {
+    const files = [...skippedFiles.values()].flat()
+    const it = files.length === 1 ? 'it' : 'them'
+    warnings.push(`Filed under ${skippedFiles.size === 1 ? 'a take' : 'takes'} skipped on the checklist, so Klip left ${it} out: ${[...skippedFiles.keys()].join(', ')} (${list(files)}). Move ${it} out of raw/ if ${files.length === 1 ? 'it isn\'t' : 'they aren\'t'} needed.`)
+  }
   const failedBroll = index.broll.filter(clip => clip.status === 'failed').map(clip => clip.raw_file)
   if (failedBroll.length) problems.push(`Klip couldn't edit this b-roll: ${list(failedBroll)}`)
 

@@ -84,7 +84,7 @@ describe('checkEdits', () => {
       : take.spot.endsWith('H01') ? { ...take, files: { ...take.files, captions: null } } : take)
     const edited = editedOf(klip).filter(file => !file.includes('problem/V01.mp4'))
     expect(checkEdits(bundle(), raw, edited, klip, { onPhones: 1 }).problems).toEqual([
-      '1 clip is still on phones: upload them first',
+      '1 clip is still on phones: upload them from the checklist on the phone that has them',
       'H01 (Joe, topdognix): no captions yet',
       'V01 problem (Joe, topdognix): edited/topdognix/vo/joe/problem/V01.mp4 isn\'t in Dropbox',
       'C01 (Joe, topdognix): Klip couldn\'t edit it (no speech found)'
@@ -103,6 +103,18 @@ describe('checkEdits', () => {
       'More than one file at the same place in raw/, so Klip edited none of them: topdognix/ctas/joe/C02.mov, topdognix/ctas/joe/C02 (1).mov',
       'In raw/ but not where any take or b-roll goes (renamed or misplaced?): topdognix/hooks/joe/H1.mov'
     ])
+  })
+
+  it('names files left from a skipped take, as a warning that doesn’t stop the shoot going Live', () => {
+    const klip = { ...index(bundle()), unknown: [
+      { raw_file: 'topdognix/hooks/joe/H02.mov', reason: 'no spot' as const },
+      { raw_file: 'topdognix/hooks/joe/H02-2.mov', reason: 'no spot' as const },
+      // a skipped code in someone else's folder is still misplaced
+      { raw_file: 'topdognix/hooks/amy/H02.mov', reason: 'no spot' as const }
+    ] }
+    const check = checkEdits(bundle(), [...raw, ...klip.unknown.map(entry => entry.raw_file)], editedOf(klip), klip)
+    expect(check.problems).toEqual(['In raw/ but not where any take or b-roll goes (renamed or misplaced?): topdognix/hooks/amy/H02.mov'])
+    expect(check.warnings).toEqual(['Filed under a take skipped on the checklist, so Klip left them out: H02 (Joe, topdognix) (topdognix/hooks/joe/H02.mov, topdognix/hooks/joe/H02-2.mov). Move them out of raw/ if they aren\'t needed.'])
   })
 
   it('shows what Klip wants a person to look at, without stopping the shoot going Live', () => {
