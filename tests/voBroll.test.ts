@@ -133,6 +133,36 @@ describe('recipes', () => {
     expect(recipe!.cta.broll).toEqual([])
     expect(recipe!.cta.speaker_from).toBe(0)
   })
+
+  // S016 (Joe, 2027-01-01): V03's beat had one shot of two, covering under half of it, and lost both
+  const beats = (schemaVersion: number, clips: Manifest['clips']) => {
+    const [recipe] = buildRecipes({ ...manifest(clips), schema_version: schemaVersion }).filter(entry => !entry.treatment)
+    return recipe!.vo.beats.map(beat => ({ broll: beat.broll.map(file => file.split('/').slice(-2).join('/')), speaker_from: beat.speaker_from }))
+  }
+  const takes = [take('hook', 'H01'), take('vo', 'V01', { beat: 'problem', duration: 8, show: 'broll' }), take('vo', 'V01', { beat: 'product', duration: 4, show: 'broll' }), take('cta', 'C01')]
+
+  it('from manifest 21 plays every shot a beat has, however little of it they cover, then the speaker', () => {
+    const clips = [...takes, clip('V01', 'problem', 2, 'b', 2), clip('V01', 'product', 1, 'p', 1)]
+    expect(beats(21, clips)).toEqual([
+      { broll: ['02/b.mp4'], speaker_from: 2 },
+      { broll: ['01/p.mp4'], speaker_from: 1 }
+    ])
+    // before 21 (Live shoots keep their recipes) a beat covered under half went to the speaker
+    expect(beats(20, clips)).toEqual([
+      { broll: [], speaker_from: 0 },
+      { broll: [], speaker_from: 0 }
+    ])
+  })
+
+  it('from manifest 21 cuts the shots down to give the speaker 1.5 s, rather than dropping the last', () => {
+    // product, 4 s: 3 s of shots leave the speaker 1 s, so it starts at 2.5 s and both shots play
+    const clips = [...takes, clip('V01', 'problem', 1, 'a', 3), clip('V01', 'problem', 2, 'b', 3), clip('V01', 'problem', 3, 'c', 3), clip('V01', 'product', 1, 'p1', 1.5), clip('V01', 'product', 2, 'p2', 1.5)]
+    expect(beats(21, clips)).toEqual([
+      { broll: ['01/a.mp4', '02/b.mp4', '03/c.mp4'], speaker_from: null },
+      { broll: ['01/p1.mp4', '02/p2.mp4'], speaker_from: 2.5 }
+    ])
+    expect(beats(20, clips)[1]).toEqual({ broll: ['01/p1.mp4'], speaker_from: 1.5 })
+  })
 })
 
 describe('library clips', () => {

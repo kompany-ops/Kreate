@@ -1,6 +1,6 @@
 # Kreate ↔ Klip contract
 
-contract_version: 10
+contract_version: 11
 
 Agreed 2026-11-15 · reviewed by Kreate (kreate-47), decisions by Joe · not yet implemented on either side
 
@@ -65,6 +65,7 @@ All in `edited/`, at the take's spot. `<spot>` is the path without extension.
 | `captions` | `<spot>.captions.webm` | The take's captions alone on transparency. No person, no audio. VP9 with alpha. | every take, always |
 | `cutout` | `<spot>.cutout.webm` | The speaker alone, background removed, full frame, in place. No audio. VP9 with alpha. | takes in scope of a treatment that needs it |
 | `captions-retro` | `<spot>.captions-retro.webm` | The captions in the retro look's throwback style. | takes in scope of a treatment that needs it |
+| `words` | `<spot>.words.json` | The take's captions as data: each caption page with its words, timed in seconds on the `clip`, the caption style and where the captions sit, and a hook's text hook. Not media: for revising a video by hand (Klip's Revise in CapCut). | every take, always |
 | b-roll | `<same path>.mp4` | Graded, trimmed, muted. | every b-roll clip |
 
 Rules:
@@ -73,6 +74,37 @@ Rules:
 - Picture-in-picture needs no block: the renderer scales the `clip` into the box.
 - The block names (`captions`, `cutout`, `captions-retro`) are reserved: Kreate never counts `<spot>.<block>.<ext>` as a clip. New blocks come with a contract version bump.
 - B-roll gets no blocks.
+- `words` matches the `captions` block: the same pages at the same times, with none past the `clip`'s end. A take with no captions has an empty `pages` list. Kreate never reads it and never counts it as a clip.
+- On a hook, the `captions` block also draws the hook's text hook: a short line Klip writes, shown still for the whole hook, clear of the captions. It's in `words.json` as `textHook`.
+
+## 4a. The words file (version 11)
+
+`<spot>.words.json`, beside the take's other blocks:
+
+```json
+{
+  "schema_version": 1,
+  "duration": 4.2,
+  "style": "bold-pop",
+  "placement": { "x": 0.5, "y": 0.85 },
+  "pages": [
+    {
+      "start": 0.1,
+      "end": 0.65,
+      "words": [
+        { "text": "Meet", "start": 0.1, "end": 0.4 },
+        { "text": "Whiskey.", "start": 0.4, "end": 0.6, "emphasis": "color-swap" }
+      ]
+    }
+  ],
+  "textHook": { "text": "he has never cared about a toy before", "placement": { "x": 0.5, "y": 0.15 } }
+}
+```
+
+- `duration` is the `clip`'s length in seconds. `style` and `placement` are the caption style and where its pages sit (0–1 across the safe area); both are null when the take has no captions.
+- Each page shows from `start` to `end`. Its words keep their own times, and `emphasis` names the design system's treatment on an emphasised word.
+- `textHook` is only on hooks, and only when the design system has the text hook on. It's absent everywhere else.
+- It's written whenever the take is edited. A take edited before Klip wrote words files has none, so a revision falls back to the `captions` block as a picture.
 
 ## 5. Which blocks a shoot needs
 
@@ -336,6 +368,8 @@ B-roll is written under the VOs (Joe, 2026-12-18): a structured video's b-roll s
 
 **Recipes.** Each VO beat (section) plays its own shots, in order, one clip each, never a clip from another VO or beat, and never one already played in the video. Kreate lists as many as fit at the renderer's shortest hold (0.8 s each); the renderer cuts them to fit as it does today (§8), so a beat with more shots than that loses the last ones, and one with too few shows the speaker where they run out (§7). A CTA in `vo` mode has no b-roll: the speaker plays it.
 
+From manifest `schema_version` 21 (Kreate's picks only; nothing changes for the renderer) a beat keeps every shot that fits: its shots are never all given to the speaker for covering under half of it, and when they end within 1.5 s of its end, `speaker_from` is 1.5 s before the end and the renderer cuts them to fit, rather than Kreate dropping the last ones. Shoots already Live keep their recipes.
+
 ## 8. What the renderer composes
 
 Captions are always laid on last, over whatever picture plays, unless the treatment hides them.
@@ -382,5 +416,6 @@ From a part's `speaker_from` on (§7, version 5), the picture is the part's own 
 - **Every video is treated** (Joe, 2026-12-01, version 7): what was untreated is the built-in Face to camera treatment, balanced and scored like any other; recipes.json carries it as a `layout` treatment instead of `null`. The search bar and unusual text placement are companions: batched only in a combination with a VO or CTA treatment.
 
 - **Text videos** (Joe, 2026-12-04, version 8): no talent and no voiceover, only text and music over shots. Text and format are separate and written in the Library or a shoot. A format carries a set of songs that suit it, and each recipe gets one of them. Stills are allowed and never move. The look is Klip's design system's. Shots are filmed per channel, and text videos get their own batches (TB##).
+- **Text hooks** (Joe, 2026-12-26, version 11): every hook gets a short line of text Klip's editor writes, shown still for the whole hook and clear of the captions, in the design system's text hook style (an Instagram look by default). It's drawn in the `captions` block and given as data in `words.json`.
 
 No open questions.

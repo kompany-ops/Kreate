@@ -1152,6 +1152,9 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * 8: the plan carries the treatments that are on (shoot sheet 7).
  * 7: VO clips are takes: `option` (which wording of the beat), `show` (face or broll) and, for a
  * standalone hook beat, `hook_type`; the plan follows shoot sheet 6.
+ * 21 (2027-01-01): a beat under the VOs plays every shot it has (recipes only, same shape): never the
+ * speaker throughout because its clips cover under half of it, and cut down, not dropped, to give the
+ * speaker its 1.5 s (Joe). Live shoots before it keep their recipes and batches.
  * 20 (2026-12-18): b-roll under the VOs (contract v10). A shoot's structured b-roll shots belong to a
  * VO's beat (and section), in the order they play: the plan's `broll` entries for them carry `vo`,
  * `part` and `position` (folders `<channel>/b-roll/<VO>/<beat>[-pN]/<NN>`), and their clips carry the
@@ -1175,7 +1178,7 @@ export function skeletonFolders(bundle: ShootBundle): string[] {
  * longer carry product_visible. 3: clips carry `feature` (VOs the feature they're about, b-roll its
  * feature folder or null).
  */
-export const MANIFEST_SCHEMA_VERSION = 20
+export const MANIFEST_SCHEMA_VERSION = 21
 
 /**
  * The manifest before the edits are in (spec §14): just the plan, version 0, no clips. Written

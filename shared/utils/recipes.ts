@@ -92,6 +92,8 @@ export const AUTO_COMBINATIONS_FROM = 15
 export const FOOTAGE_AGNOSTIC_FROM = 16
 /** the manifest schema from which b-roll only goes under its own beat: no product shots or other beats' clips topping a beat up */
 export const FORMAT_BROLL_ONLY_FROM = 18
+/** From this manifest version a beat under the VOs plays every shot it has: see fill's `keepAll` */
+export const KEEP_ALL_BROLL_FROM = 21
 
 export interface RecipeBeat {
   beat: string
@@ -260,8 +262,12 @@ export interface BrollCover {
  * A take sent as sound only (`speaker` false) has no speaker to cut to: it plays what clips there are.
  * With `stretch` (manifest 18) a part never holds its last frame: any shortfall is the speaker, for
  * at least SPEAKER_STRETCH_SECONDS, or the speaker throughout.
+ * With `keepAll` (manifest 21, b-roll under the VOs) a beat never loses its shots to the speaker: it
+ * plays every one that fits at Klip's shortest hold, however little of the beat they cover, and when
+ * they fall just short the speaker still gets SPEAKER_STRETCH_SECONDS by cutting them down, not by
+ * dropping the last ones (Joe, 2027-01-01: a missing shot had cost V03 and V05 on S016 all theirs).
  */
-function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = [], speaker = true, stretch = false, ordered = false): BrollCover {
+function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: BrollState, seed: string, rest: BrollClip[] = [], speaker = true, stretch = false, ordered = false, keepAll = false): BrollCover {
   const order = (clips: BrollClip[]) => [...clips].sort((a, b) => hash(`${seed}|${a.file}`) - hash(`${seed}|${b.file}`))
   const usable = (clip: BrollClip) => (clip.duration ?? 0) > 0 && !state.uses.has(footageKey(clip.file))
   // b-roll under the VOs: the beat's shots in the order they play, one clip each (the first of its
@@ -289,6 +295,21 @@ function fill(duration: number, own: BrollClip[], extra: BrollClip[], state: Bro
     if (ordered ? picks.length >= most : covered >= duration) break
     picks.push(clip)
     covered += clip.duration!
+  }
+  if (keepAll && ordered && speaker && picks.length) {
+    const take = (kept: BrollClip[], speakerFrom: number | null) => {
+      for (const clip of kept) state.uses.set(footageKey(clip.file), 1)
+      return { files: kept.map(clip => clip.file), speakerFrom }
+    }
+    if (covered >= duration) return take(picks, null)
+    // the speaker plays from where the clips end, and never for a split second: when they end
+    // within SPEAKER_STRETCH_SECONDS of the beat's end, it starts that long before, and Klip cuts the
+    // clips down to fit (as many as fit at its shortest hold keep their place)
+    const speakerFrom = duration - covered >= SPEAKER_STRETCH_SECONDS ? covered : duration - SPEAKER_STRETCH_SECONDS
+    const fit = Math.floor(speakerFrom / KLIP_SHOT_MIN_SECONDS + 1e-9)
+    // a beat too short for both: b-roll to its end is impossible (no held frame), so the speaker
+    if (fit < 1) return { files: [], speakerFrom: 0 }
+    return take(picks.slice(0, fit), Math.round(speakerFrom * 1000) / 1000)
   }
   if (speaker && covered < duration / 2) return { files: [], speakerFrom: 0 }
   // from manifest 18 a part never holds its last frame (Joe, 2026-12-02): any shortfall goes to the
@@ -464,6 +485,8 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
       // then the channel's other b-roll (other beats' clips); from 18 b-roll only goes under its own
       // beat, so a beat that runs out shows the speaker (Joe, 2026-12-02)
       const ownBeatOnly = underVos || (manifest.schema_version ?? 0) >= FORMAT_BROLL_ONLY_FROM
+      // from manifest 21 a beat under the VOs keeps all its shots (fill); older Live shoots keep their recipes
+      const keepAll = underVos && (manifest.schema_version ?? 0) >= KEEP_ALL_BROLL_FROM
       const productShots = ownBeatOnly ? [] : channelBroll.filter(clip => clip.section === 'general')
       const topUp = ownBeatOnly ? [] : channelBroll
       /** a beat's own clips: under the VOs, that section's shots (in fill's order); else the beat folder's */
@@ -528,7 +551,7 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
             // the first selection keeps the seed recipes always had, so their IDs don't change
             const seed = variation ? `${base}|v${variation}` : base
             const played: BrollState = { uses: new Map() }
-            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, topUp, !take.audio_only, ownBeatOnly, underVos)
+            const cover = (take: TakeClip, own: BrollClip[], extra: BrollClip[], key: string) => fill(take.duration!, own, extra, played, `${seed}|${key}`, topUp, !take.audio_only, ownBeatOnly, underVos, keepAll)
             const none: BrollCover = { files: [], speakerFrom: null }
             const sectionOf = (name: string) => channelBroll.filter(clip => clip.section === slugify(name))
 
@@ -594,7 +617,7 @@ export function buildRecipes(manifest: Manifest): Recipe[] {
                 const under: BrollState = { uses: new Map() }
                 const back = (take: TakeClip, role: TakeRole, own: BrollClip[], extra: BrollClip[], key: string): BrollCover => {
                   if (!roles.includes(roleOf(take, role)) || !take.duration || showOf(take) === 'screen' || showOf(take) === 'voice_note') return none
-                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, topUp, !take.audio_only, ownBeatOnly, underVos)
+                  return fill(take.duration, own, extra, under, `${seed}|${treatment.slug}|${key}`, topUp, !take.audio_only, ownBeatOnly, underVos, keepAll)
                 }
                 const hookBack = back(hook, 'hook', underVos ? [] : sectionOf(HOOK_BEAT), productShots, HOOK_BEAT)
                 const beatBacks = body.map(beat => back(beat, 'beat', beatClips(beat), productShots, sectionKey(beat)))
